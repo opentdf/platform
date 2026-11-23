@@ -10,7 +10,7 @@ import (
 	"connectrpc.com/connect"
 	connectv2 "connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
-	"github.com/lestrrat-go/jwx/v2/jwt"
+	"github.com/lestrrat-go/jwx/v3/jwt"
 	"github.com/opentdf/platform/protocol/go/kas"
 	"github.com/opentdf/platform/protocol/go/kas/kasconnect"
 	"github.com/opentdf/platform/protocol/go/kas/kasconnectv2"
@@ -175,7 +175,9 @@ func (s *AuthSuite) Test_IPCReusesParsedAccessToken() {
 	_, err = legacy.CallUnary(s.T().Context(), req)
 	s.Require().NoError(err)
 	s.Require().NotNil(received)
-	s.Equal("ipc-user", received.Subject(), "metadata-only callers can still recover their auth context")
+	subject, ok := received.Subject()
+	s.True(ok)
+	s.Equal("ipc-user", subject, "metadata-only callers can still recover their auth context")
 	s.NotSame(parsed, received)
 
 	// A handoff cannot substitute for authentication on an IPC reauth route.

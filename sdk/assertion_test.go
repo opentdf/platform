@@ -14,11 +14,11 @@ import (
 	"time"
 
 	"github.com/gowebpki/jcs"
-	"github.com/lestrrat-go/jwx/v2/cert"
-	"github.com/lestrrat-go/jwx/v2/jwa"
-	"github.com/lestrrat-go/jwx/v2/jwk"
-	"github.com/lestrrat-go/jwx/v2/jws"
-	"github.com/lestrrat-go/jwx/v2/jwt"
+	"github.com/lestrrat-go/jwx/v3/cert"
+	"github.com/lestrrat-go/jwx/v3/jwa"
+	"github.com/lestrrat-go/jwx/v3/jwk"
+	"github.com/lestrrat-go/jwx/v3/jws"
+	"github.com/lestrrat-go/jwx/v3/jwt"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -253,7 +253,7 @@ func signBinding(t *testing.T, alg jwa.SignatureAlgorithm, signer any, headers j
 // jwkHeader returns protected headers carrying the public key of k as a jwk.
 func jwkHeader(t *testing.T, k *rsa.PrivateKey) jws.Headers {
 	t.Helper()
-	publicKey, err := jwk.FromRaw(k.Public())
+	publicKey, err := jwk.Import(k.Public())
 	require.NoError(t, err)
 	headers := jws.NewHeaders()
 	require.NoError(t, headers.Set(jws.JWKKey, publicKey))
@@ -291,7 +291,7 @@ func TestVerifyUsesOnlyTheGivenKey(t *testing.T) {
 	payloadKey := AssertionKey{Alg: AssertionKeyAlgHS256, Key: []byte("payload key for the test")}
 
 	t.Run("jwk of the given key verifies", func(t *testing.T) {
-		assertion := signBinding(t, jwa.RS256, signer, jwkHeader(t, signer))
+		assertion := signBinding(t, jwa.RS256(), signer, jwkHeader(t, signer))
 		hash, sig, err := assertion.Verify(signerKey)
 		require.NoError(t, err)
 		assert.Equal(t, "testhash", hash)
@@ -299,7 +299,7 @@ func TestVerifyUsesOnlyTheGivenKey(t *testing.T) {
 	})
 
 	t.Run("x5c of the given key verifies", func(t *testing.T) {
-		assertion := signBinding(t, jwa.RS256, signer, x5cHeader(t, signer))
+		assertion := signBinding(t, jwa.RS256(), signer, x5cHeader(t, signer))
 		_, _, err := assertion.Verify(signerKey)
 		require.NoError(t, err)
 	})
@@ -315,7 +315,7 @@ func TestVerifyUsesOnlyTheGivenKey(t *testing.T) {
 		{"x5c is not used with the payload key", x5cHeader, payloadKey},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			assertion := signBinding(t, jwa.RS256, other, tc.headers(t, other))
+			assertion := signBinding(t, jwa.RS256(), other, tc.headers(t, other))
 			_, _, err := assertion.Verify(tc.key)
 			require.ErrorIs(t, err, errAssertionVerifyKeyFailure)
 		})
@@ -337,7 +337,7 @@ func TestVerifyUsesOnlyTheGivenKey(t *testing.T) {
 	})
 
 	t.Run("HS256 binding fails with an RSA key", func(t *testing.T) {
-		assertion := signBinding(t, jwa.HS256, []byte("payload key for the test"), jws.NewHeaders())
+		assertion := signBinding(t, jwa.HS256(), []byte("payload key for the test"), jws.NewHeaders())
 		_, _, err := assertion.Verify(signerKey)
 		require.ErrorIs(t, err, errAssertionVerifyKeyFailure)
 		_, _, err = assertion.Verify(payloadKey)

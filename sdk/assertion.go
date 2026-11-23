@@ -10,9 +10,9 @@ import (
 	"time"
 
 	"github.com/gowebpki/jcs"
-	"github.com/lestrrat-go/jwx/v2/jwa"
-	"github.com/lestrrat-go/jwx/v2/jws"
-	"github.com/lestrrat-go/jwx/v2/jwt"
+	"github.com/lestrrat-go/jwx/v3/jwa"
+	"github.com/lestrrat-go/jwx/v3/jws"
+	"github.com/lestrrat-go/jwx/v3/jwt"
 	"github.com/opentdf/platform/lib/ocrypto"
 )
 
@@ -114,7 +114,11 @@ func (a *Assertion) Sign(hash, sig string, key AssertionKey) error {
 	}
 
 	// sign the hash and signature
-	signedTok, err := jwt.Sign(tok, jwt.WithKey(jwa.KeyAlgorithmFrom(key.Alg.String()), key.Key))
+	alg, err := jwa.KeyAlgorithmFrom(key.Alg.String())
+	if err != nil {
+		return fmt.Errorf("invalid assertion signing algorithm: %w", err)
+	}
+	signedTok, err := jwt.Sign(tok, jwt.WithKey(alg, key.Key))
 	if err != nil {
 		return fmt.Errorf("signing assertion failed: %w", err)
 	}
@@ -141,15 +145,19 @@ func (a Assertion) Verify(key AssertionKey) (string, string, error) {
 	if len(sigs) != 1 {
 		return "", "", fmt.Errorf("%w: binding has %d signatures, expected 1", errAssertionVerifyKeyFailure, len(sigs))
 	}
-	if alg := sigs[0].ProtectedHeaders().Algorithm(); alg.String() != key.Alg.String() {
+	if alg, ok := sigs[0].ProtectedHeaders().Algorithm(); !ok || alg.String() != key.Alg.String() {
 		return "", "", fmt.Errorf("%w: binding alg %q does not match verification key alg %q", errAssertionVerifyKeyFailure, alg, key.Alg)
 	}
 
-	tok, err := jwt.Parse([]byte(a.Binding.Signature), jwt.WithKey(jwa.KeyAlgorithmFrom(key.Alg.String()), key.Key))
+	alg, err := jwa.KeyAlgorithmFrom(key.Alg.String())
+	if err != nil {
+		return "", "", fmt.Errorf("%w: invalid assertion verification algorithm: %w", errAssertionVerifyKeyFailure, err)
+	}
+	tok, err := jwt.Parse([]byte(a.Binding.Signature), jwt.WithKey(alg, key.Key))
 	if err != nil {
 		return "", "", fmt.Errorf("%w: %w", errAssertionVerifyKeyFailure, err)
 	}
-	hashClaim, found := tok.Get(kAssertionHash)
+	hashClaim, found := jwtField(tok, kAssertionHash)
 	if !found {
 		return "", "", errors.New("hash claim not found")
 	}
@@ -158,7 +166,7 @@ func (a Assertion) Verify(key AssertionKey) (string, string, error) {
 		return "", "", errors.New("hash claim is not a string")
 	}
 
-	sigClaim, found := tok.Get(kAssertionSignature)
+	sigClaim, found := jwtField(tok, kAssertionSignature)
 	if !found {
 		return "", "", errors.New("signature claim not found")
 	}

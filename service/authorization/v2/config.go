@@ -7,7 +7,18 @@ import (
 	"time"
 )
 
-var ErrInvalidRequestLimitConfig = errors.New("invalid request limit configuration")
+const (
+	// SubjectConditionCaseExact preserves exact, case-sensitive claim comparison (default).
+	SubjectConditionCaseExact = "exact"
+	// SubjectConditionCaseFold applies Unicode simple case folding (strings.EqualFold)
+	// on both sides of string claim comparisons for IN, IN_CONTAINS, and NOT_IN.
+	SubjectConditionCaseFold = "fold"
+)
+
+var (
+	ErrInvalidRequestLimitConfig         = errors.New("invalid request limit configuration")
+	ErrInvalidSubjectConditionCaseConfig = errors.New("invalid subject_condition_case configuration")
+)
 
 // Manage config for EntitlementPolicyCache: attributes, subject mappings, and registered resources
 // Default: caching disabled, and if enabled, refresh interval defaulted to 30 seconds.
@@ -61,6 +72,16 @@ type Config struct {
 
 	// enforce strict namespaced entitlement evaluation behavior in access decisioning
 	EnforceNamespacedEntitlements bool `mapstructure:"enforce_namespaced_entitlements" json:"enforce_namespaced_entitlements" default:"false"`
+
+	// controls how string claim values are compared against subject-condition values:
+	// "" or "exact" (default) preserves exact comparison; "fold" applies Unicode simple case folding.
+	SubjectConditionCase string `mapstructure:"subject_condition_case" json:"subject_condition_case" default:"exact"`
+}
+
+// SubjectConditionCaseFold reports whether Unicode simple case folding is enabled
+// for subject-condition claim comparisons.
+func (c *Config) SubjectConditionCaseFold() bool {
+	return c.SubjectConditionCase == SubjectConditionCaseFold
 }
 
 // Validate tests for a sensible configuration
@@ -89,6 +110,17 @@ func (c *Config) Validate() error {
 	if err := c.RequestLimits.Validate(); err != nil {
 		return fmt.Errorf("invalid authorization request limits config: %w", err)
 	}
+	switch c.SubjectConditionCase {
+	case "", SubjectConditionCaseExact, SubjectConditionCaseFold:
+		// valid
+	default:
+		return fmt.Errorf("subject_condition_case [%q] must be %q or %q: %w",
+			c.SubjectConditionCase,
+			SubjectConditionCaseExact,
+			SubjectConditionCaseFold,
+			ErrInvalidSubjectConditionCaseConfig,
+		)
+	}
 	return nil
 }
 
@@ -112,5 +144,6 @@ func (c *Config) LogValue() slog.Value {
 		slog.Bool("allow_direct_entitlements", c.AllowDirectEntitlements),
 		slog.Bool("allow_dynamic_value_mappings", c.AllowDynamicValueMappings),
 		slog.Bool("enforce_namespaced_entitlements", c.EnforceNamespacedEntitlements),
+		slog.String("subject_condition_case", c.SubjectConditionCase),
 	)
 }

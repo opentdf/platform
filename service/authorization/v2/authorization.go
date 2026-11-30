@@ -146,7 +146,7 @@ func (as *Service) GetEntitlements(ctx context.Context, req *authzV2.GetEntitlem
 	withComprehensiveHierarchy := req.GetWithComprehensiveHierarchy()
 
 	// When authorization service can consume cached policy, switch to the other PDP (process based on policy passed in)
-	pdp, err := access.NewJustInTimePDP(ctx, as.logger, as.sdk, as.cache, as.config.AllowDirectEntitlements, as.config.AllowDynamicValueMappings, as.config.EnforceNamespacedEntitlements)
+	pdp, err := as.newJustInTimePDP(ctx)
 	if err != nil {
 		return nil, statusifyError(ctx, as.logger, errors.Join(ErrFailedToGetEntitlements, ErrFailedToInitPDP, err))
 	}
@@ -173,7 +173,7 @@ func (as *Service) GetDecision(ctx context.Context, req *authzV2.GetDecisionRequ
 		return nil, err
 	}
 
-	pdp, err := access.NewJustInTimePDP(ctx, as.logger, as.sdk, as.cache, as.config.AllowDirectEntitlements, as.config.AllowDynamicValueMappings, as.config.EnforceNamespacedEntitlements)
+	pdp, err := as.newJustInTimePDP(ctx)
 	if err != nil {
 		return nil, statusifyError(ctx, as.logger, errors.Join(ErrFailedToInitPDP, err))
 	}
@@ -223,7 +223,7 @@ func (as *Service) GetDecisionMultiResource(ctx context.Context, req *authzV2.Ge
 		return nil, err
 	}
 
-	pdp, err := access.NewJustInTimePDP(ctx, as.logger, as.sdk, as.cache, as.config.AllowDirectEntitlements, as.config.AllowDynamicValueMappings, as.config.EnforceNamespacedEntitlements)
+	pdp, err := as.newJustInTimePDP(ctx)
 	if err != nil {
 		return nil, statusifyError(ctx, as.logger, errors.Join(ErrFailedToInitPDP, err))
 	}
@@ -276,7 +276,7 @@ func (as *Service) GetDecisionBulk(ctx context.Context, req *authzV2.GetDecision
 		return nil, err
 	}
 
-	pdp, err := access.NewJustInTimePDP(ctx, as.logger, as.sdk, as.cache, as.config.AllowDirectEntitlements, as.config.AllowDynamicValueMappings, as.config.EnforceNamespacedEntitlements)
+	pdp, err := as.newJustInTimePDP(ctx)
 	if err != nil {
 		return nil, statusifyError(ctx, as.logger, errors.Join(ErrFailedToInitPDP, err))
 	}
@@ -320,6 +320,19 @@ func (as *Service) GetDecisionBulk(ctx context.Context, req *authzV2.GetDecision
 		DecisionResponses: decisionResponses,
 	}
 	return rsp, nil
+}
+
+func (as *Service) newJustInTimePDP(ctx context.Context) (*access.JustInTimePDP, error) {
+	return access.NewJustInTimePDP(
+		ctx,
+		as.logger,
+		as.sdk,
+		as.cache,
+		as.config.AllowDirectEntitlements,
+		as.config.AllowDynamicValueMappings,
+		as.config.EnforceNamespacedEntitlements,
+		access.WithSubjectConditionCaseFold(as.config.SubjectConditionCaseFold()),
+	)
 }
 
 // Builds a decision request context out of contextual metadata for the downstream obligation trigger/fulfillment decisioning

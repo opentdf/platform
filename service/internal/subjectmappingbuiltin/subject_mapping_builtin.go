@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/open-policy-agent/opa/v1/ast"
 	"github.com/open-policy-agent/opa/v1/rego"
@@ -17,6 +18,33 @@ import (
 	"github.com/opentdf/platform/protocol/go/policy/attributes"
 	"google.golang.org/protobuf/encoding/protojson"
 )
+
+type evalConfig struct {
+	caseFold bool
+}
+
+// EvalOption configures subject-condition evaluation behavior.
+type EvalOption func(*evalConfig)
+
+// WithCaseFold controls whether Unicode simple case folding (strings.EqualFold)
+// is applied on both sides of string claim comparisons for IN, IN_CONTAINS,
+// and NOT_IN subject conditions. When false (the default), exact byte-for-byte
+// comparison is used.
+func WithCaseFold(fold bool) EvalOption {
+	return func(c *evalConfig) {
+		c.caseFold = fold
+	}
+}
+
+func buildEvalConfig(opts []EvalOption) evalConfig {
+	var cfg evalConfig
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+	return cfg
+}
 
 func SubjectMappingBuiltin() {
 	rego.RegisterBuiltin2(&rego.Function{
@@ -138,11 +166,15 @@ func EvaluateSubjectMappings(attributeMappings map[string]*attributes.GetAttribu
 	return entitlements, nil
 }
 
-func EvaluateSubjectSet(subjectSet *policy.SubjectSet, entity flattening.Flattened) (bool, error) {
+func EvaluateSubjectSet(subjectSet *policy.SubjectSet, entity flattening.Flattened, opts ...EvalOption) (bool, error) {
+	return evaluateSubjectSet(subjectSet, entity, buildEvalConfig(opts))
+}
+
+func evaluateSubjectSet(subjectSet *policy.SubjectSet, entity flattening.Flattened, cfg evalConfig) (bool, error) {
 	// condition groups anded together
 	subjectSetConditionResult := true
 	for _, conditionGroup := range subjectSet.GetConditionGroups() {
-		conditionGroupResult, err := EvaluateConditionGroup(conditionGroup, entity)
+		conditionGroupResult, err := evaluateConditionGroup(conditionGroup, entity, cfg)
 		if err != nil {
 			return false, err
 		}
@@ -157,7 +189,11 @@ func EvaluateSubjectSet(subjectSet *policy.SubjectSet, entity flattening.Flatten
 	return subjectSetConditionResult, nil
 }
 
-func EvaluateConditionGroup(conditionGroup *policy.ConditionGroup, entity flattening.Flattened) (bool, error) {
+func EvaluateConditionGroup(conditionGroup *policy.ConditionGroup, entity flattening.Flattened, opts ...EvalOption) (bool, error) {
+	return evaluateConditionGroup(conditionGroup, entity, buildEvalConfig(opts))
+}
+
+func evaluateConditionGroup(conditionGroup *policy.ConditionGroup, entity flattening.Flattened, cfg evalConfig) (bool, error) {
 	// get boolean operator for condition group
 	var conditionGroupResult bool
 	switch conditionGroup.GetBooleanOperator() {
@@ -174,7 +210,7 @@ func EvaluateConditionGroup(conditionGroup *policy.ConditionGroup, entity flatte
 
 ConditionEval:
 	for _, condition := range conditionGroup.GetConditions() {
-		conditionResult, err := EvaluateCondition(condition, entity)
+		conditionResult, err := evaluateCondition(condition, entity, cfg)
 		if err != nil {
 			return false, err
 		}
@@ -203,7 +239,11 @@ ConditionEval:
 	return conditionGroupResult, nil
 }
 
-func EvaluateCondition(condition *policy.Condition, entity flattening.Flattened) (bool, error) {
+func EvaluateCondition(condition *policy.Condition, entity flattening.Flattened, opts ...EvalOption) (bool, error) {
+	return evaluateCondition(condition, entity, buildEvalConfig(opts))
+}
+
+func evaluateCondition(condition *policy.Condition, entity flattening.Flattened, cfg evalConfig) (bool, error) {
 	mappedValues := flattening.GetFromFlattened(entity, condition.GetSubjectExternalSelectorValue())
 	// slog.Debug("mapped values", "", mappedValues)
 	result := false
@@ -214,7 +254,7 @@ func EvaluateCondition(condition *policy.Condition, entity flattening.Flattened)
 			// slog.Debug("possible value", "", possibleValue)
 			for _, mappedValue := range mappedValues {
 				// slog.Debug("comparing values: ", "possible=", possibleValue, "mapped=", mappedValue)
-				if possibleValue == mappedValue {
+				if matchConditionValue(possibleValue, mappedValue, cfg.caseFold) {
 					// slog.Debug("comparison true")
 					result = true
 					break
@@ -229,7 +269,7 @@ func EvaluateCondition(condition *policy.Condition, entity flattening.Flattened)
 		for _, possibleValue := range condition.GetSubjectExternalValues() {
 			for _, mappedValue := range mappedValues {
 				// slog.Debug("comparing values: ", "possible=", possibleValue, "mapped=", mappedValue)
-				if possibleValue == mappedValue {
+				if matchConditionValue(possibleValue, mappedValue, cfg.caseFold) {
 					// slog.Debug("comparison true")
 					notInResult = false
 					break
@@ -249,7 +289,7 @@ func EvaluateCondition(condition *policy.Condition, entity flattening.Flattened)
 			for _, mappedValue := range mappedValues {
 				mappedValueStr := fmt.Sprintf("%v", mappedValue)
 				// slog.Debug("comparing values: ", "possible=", possibleValue, "mapped=", mappedValueStr)
-				if strings.Contains(mappedValueStr, possibleValue) {
+				if matchConditionContains(mappedValueStr, possibleValue, cfg.caseFold) {
 					result = true
 					break
 				}
@@ -266,4 +306,51 @@ func EvaluateCondition(condition *policy.Condition, entity flattening.Flattened)
 		return false, errors.New("unsupported subject mapping operator: " + condition.GetOperator().String())
 	}
 	return result, nil
+}
+
+func matchConditionValue(possibleValue string, mappedValue any, caseFold bool) bool {
+	if !caseFold {
+		return possibleValue == mappedValue
+	}
+	mappedStr, ok := mappedValue.(string)
+	if !ok {
+		return false
+	}
+	return strings.EqualFold(possibleValue, mappedStr)
+}
+
+func matchConditionContains(haystack, needle string, caseFold bool) bool {
+	if !caseFold {
+		return strings.Contains(haystack, needle)
+	}
+	return containsFold(haystack, needle)
+}
+
+// containsFold reports whether substr is within s under Unicode simple case folding,
+// matching strings.EqualFold semantics on every contiguous rune window of s.
+func containsFold(s, substr string) bool {
+	if substr == "" {
+		return true
+	}
+	substrRunes := utf8.RuneCountInString(substr)
+	start, end := 0, 0
+	for range substrRunes {
+		if end >= len(s) {
+			return false
+		}
+		_, width := utf8.DecodeRuneInString(s[end:])
+		end += width
+	}
+	for {
+		if strings.EqualFold(s[start:end], substr) {
+			return true
+		}
+		if end >= len(s) {
+			return false
+		}
+		_, startWidth := utf8.DecodeRuneInString(s[start:])
+		start += startWidth
+		_, endWidth := utf8.DecodeRuneInString(s[end:])
+		end += endWidth
+	}
 }

@@ -39,11 +39,13 @@ func EvaluateDynamicValueMappingsWithActions(
 	decisionableAttributes map[string]*attributes.GetAttributeValuesByFqnsResponse_AttributeAndValue,
 	entityRepresentation *entityresolutionV2.EntityRepresentation,
 	l *slog.Logger,
+	opts ...EvalOption,
 ) (AttributeValueFQNsToActions, error) {
 	entitlementsSet := make(AttributeValueFQNsToActions)
 	if len(mappingsByDefinitionFQN) == 0 || entityRepresentation == nil {
 		return entitlementsSet, nil
 	}
+	cfg := buildEvalConfig(opts)
 
 	// Flatten each entity in the representation once; a mapping matches if any entity satisfies it.
 	flattenedEntities := make([]flattening.Flattened, 0, len(entityRepresentation.GetAdditionalProps()))
@@ -74,7 +76,7 @@ func EvaluateDynamicValueMappingsWithActions(
 			// matching entities (e.g. person + client) do not duplicate the entitlement.
 			matched := false
 			for _, flattenedEntity := range flattenedEntities {
-				ok, err := evaluateDynamicValueMapping(mapping, flattenedEntity, segment)
+				ok, err := evaluateDynamicValueMapping(mapping, flattenedEntity, segment, cfg)
 				if err != nil {
 					return nil, err
 				}
@@ -105,12 +107,13 @@ func evaluateDynamicValueMapping(
 	mapping *policy.DynamicValueMapping,
 	entity flattening.Flattened,
 	segment string,
+	cfg evalConfig,
 ) (bool, error) {
 	// optional static pre-gate: the SubjectConditionSet's subject sets are AND-ed (every subject set
 	// must pass), matching subject-mapping semantics (see EvaluateEntitlements in
 	// subject_mapping_builtin.go). Multiple mappings on the same definition are OR-ed by the caller.
 	for _, subjectSet := range mapping.GetSubjectConditionSet().GetSubjectSets() {
-		ok, err := EvaluateSubjectSet(subjectSet, entity)
+		ok, err := evaluateSubjectSet(subjectSet, entity, cfg)
 		if err != nil {
 			return false, err
 		}
@@ -119,22 +122,26 @@ func evaluateDynamicValueMapping(
 		}
 	}
 
-	return evaluateValueResolver(mapping.GetValueResolver(), entity, segment)
+	return evaluateValueResolver(mapping.GetValueResolver(), entity, segment, cfg)
 }
 
 // evaluateValueResolver reports whether any entity value resolved by the selector matches the
 // requested resource value segment under the resolver's operator. The match is existential over
 // the entity values. NOT_IN is unsupported because dynamic resolution is existential.
-func evaluateValueResolver(resolver *policy.DynamicValueResolver, entity flattening.Flattened, segment string) (bool, error) {
+func evaluateValueResolver(resolver *policy.DynamicValueResolver, entity flattening.Flattened, segment string, cfg evalConfig) (bool, error) {
 	operator := resolver.GetOperator()
 	var match func(entityValue string) bool
 	switch operator {
 	case policy.SubjectMappingOperatorEnum_SUBJECT_MAPPING_OPERATOR_ENUM_IN:
-		match = func(entityValue string) bool { return entityValue == segment }
+		if cfg.caseFold {
+			match = func(entityValue string) bool { return strings.EqualFold(entityValue, segment) }
+		} else {
+			match = func(entityValue string) bool { return entityValue == segment }
+		}
 	case policy.SubjectMappingOperatorEnum_SUBJECT_MAPPING_OPERATOR_ENUM_IN_CONTAINS:
 		// Substring match: this over-matches by design (e.g. "admin" matches "superadmin",
 		// "admin-readonly"). Prefer IN (exact) unless substring matching is genuinely intended.
-		match = func(entityValue string) bool { return strings.Contains(entityValue, segment) }
+		match = func(entityValue string) bool { return matchConditionContains(entityValue, segment, cfg.caseFold) }
 	case policy.SubjectMappingOperatorEnum_SUBJECT_MAPPING_OPERATOR_ENUM_NOT_IN:
 		return false, ErrDynamicResolverOperatorNotIn
 	case policy.SubjectMappingOperatorEnum_SUBJECT_MAPPING_OPERATOR_ENUM_UNSPECIFIED:

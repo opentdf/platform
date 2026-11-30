@@ -50,6 +50,8 @@ var (
 	ErrUnsafeUpdateKeyProviderConfigRequired     = errors.New("ErrUnsafeUpdateKeyProviderConfigRequired: provider_config_id is required for requested key mode")
 	ErrUnsafeUpdateKeyProviderConfigNotAllowed   = errors.New("ErrUnsafeUpdateKeyProviderConfigNotAllowed: provider_config_id must be empty for requested key mode")
 	ErrUnsafeUpdateKeyProviderConfigNotFound     = errors.New("ErrUnsafeUpdateKeyProviderConfigNotFound: provider_config_id does not reference an existing provider config")
+	ErrHierarchyPositionNonHierarchy             = errors.New("ErrHierarchyPositionNonHierarchy: explicit position is only supported for HIERARCHY attributes")
+	ErrHierarchyPositionOutOfRange               = errors.New("ErrHierarchyPositionOutOfRange: hierarchy position out of range")
 )
 
 // Get helpful error message for PostgreSQL violation
@@ -154,6 +156,8 @@ const (
 	ErrorTextUnsafeUpdateKeyProviderConfigRequired     = "provider_config_id is required for requested key mode"
 	ErrorTextUnsafeUpdateKeyProviderConfigNotAllowed   = "provider_config_id must be empty for requested key mode"
 	ErrorTextUnsafeUpdateKeyProviderConfigNotFound     = "provider_config_id does not reference an existing provider config"
+	ErrorTextHierarchyPositionNonHierarchy             = "explicit position is only supported for HIERARCHY attributes"
+	ErrorTextHierarchyPositionOutOfRange               = "hierarchy position out of range"
 )
 
 func StatusifyError(ctx context.Context, l *logger.Logger, err error, fallbackErr string, logs ...any) error {
@@ -269,6 +273,14 @@ func StatusifyError(ctx context.Context, l *logger.Logger, err error, fallbackEr
 	if errors.Is(err, ErrNamespaceMismatch) {
 		l.ErrorContext(ctx, ErrorTextNamespaceMismatch, logs...)
 		return connect.NewError(connect.CodeInvalidArgument, errors.New(ErrorTextNamespaceMismatch))
+	}
+	if errors.Is(err, ErrHierarchyPositionNonHierarchy) {
+		l.ErrorContext(ctx, ErrorTextHierarchyPositionNonHierarchy, logs...)
+		return connect.NewError(connect.CodeInvalidArgument, errors.New(ErrorTextHierarchyPositionNonHierarchy))
+	}
+	if errors.Is(err, ErrHierarchyPositionOutOfRange) {
+		l.ErrorContext(ctx, ErrorTextHierarchyPositionOutOfRange, logs...)
+		return connect.NewError(connect.CodeInvalidArgument, errors.New(ErrorTextHierarchyPositionOutOfRange))
 	}
 
 	l.ErrorContext(ctx, "request error", append(logs, slog.Any("error", err))...)

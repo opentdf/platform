@@ -66,6 +66,7 @@ type PolicyDecisionPoint struct {
 	allowDirectEntitlements            bool
 	allowDynamicValueMappings          bool
 	namespacedPolicy                   bool
+	subjectConditionCaseFold           bool
 }
 
 var (
@@ -81,6 +82,7 @@ var (
 type pdpOptions struct {
 	dynamicValueMappings      []*policy.DynamicValueMapping
 	allowDynamicValueMappings bool
+	subjectConditionCaseFold  bool
 }
 
 // PDPOption configures optional PolicyDecisionPoint behavior.
@@ -92,6 +94,15 @@ func WithDynamicValueMappings(mappings []*policy.DynamicValueMapping, allow bool
 	return func(o *pdpOptions) {
 		o.dynamicValueMappings = mappings
 		o.allowDynamicValueMappings = allow
+	}
+}
+
+// WithSubjectConditionCaseFold enables Unicode simple case folding (strings.EqualFold)
+// on both sides of string claim comparisons for IN, IN_CONTAINS, and NOT_IN subject
+// conditions. When false (the default), exact byte-for-byte comparison is preserved.
+func WithSubjectConditionCaseFold(fold bool) PDPOption {
+	return func(o *pdpOptions) {
+		o.subjectConditionCaseFold = fold
 	}
 }
 
@@ -111,7 +122,9 @@ func NewPolicyDecisionPoint(
 ) (*PolicyDecisionPoint, error) {
 	var options pdpOptions
 	for _, opt := range opts {
-		opt(&options)
+		if opt != nil {
+			opt(&options)
+		}
 	}
 	allDynamicValueMappings := options.dynamicValueMappings
 	allowDynamicValueMappings := options.allowDynamicValueMappings
@@ -234,6 +247,7 @@ func NewPolicyDecisionPoint(
 		allowDirectEntitlements:            allowDirectEntitlements,
 		allowDynamicValueMappings:          allowDynamicValueMappings,
 		namespacedPolicy:                   namespacedPolicy,
+		subjectConditionCaseFold:           options.subjectConditionCaseFold,
 	}
 	return pdp, nil
 }
@@ -332,7 +346,8 @@ func (p *PolicyDecisionPoint) GetDecision(
 	l.DebugContext(ctx, "filtered to only entitlements relevant to decisioning", slog.Int("decisionable_attribute_values_count", len(decisionableAttributes)))
 
 	// Resolve them to their entitled FQNs and the actions available on each
-	entitledFQNsToActions, err := subjectmappingbuiltin.EvaluateSubjectMappingsWithActions(decisionableAttributes, entityRepresentation, l.Logger)
+	evalOpts := p.subjectMappingEvalOptions()
+	entitledFQNsToActions, err := subjectmappingbuiltin.EvaluateSubjectMappingsWithActions(decisionableAttributes, entityRepresentation, l.Logger, evalOpts...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("error evaluating subject mappings for entitlement: %w", err)
 	}
@@ -389,6 +404,7 @@ func (p *PolicyDecisionPoint) GetDecision(
 			decisionableAttributes,
 			entityRepresentation,
 			l.Logger,
+			evalOpts...,
 		)
 		if err != nil {
 			return nil, nil, fmt.Errorf("%w: %w", ErrDynamicValueMappingEvaluation, err)
@@ -572,7 +588,7 @@ func (p *PolicyDecisionPoint) GetEntitlements(
 	}
 
 	// Resolve them to their entitled FQNs and the actions available on each
-	entityIDsToFQNsToActions, err := subjectmappingbuiltin.EvaluateSubjectMappingMultipleEntitiesWithActions(entitleableAttributes, entityRepresentations, l.Logger)
+	entityIDsToFQNsToActions, err := subjectmappingbuiltin.EvaluateSubjectMappingMultipleEntitiesWithActions(entitleableAttributes, entityRepresentations, l.Logger, p.subjectMappingEvalOptions()...)
 	if err != nil {
 		return nil, fmt.Errorf("error evaluating subject mappings for entitlement: %w", err)
 	}
@@ -688,6 +704,13 @@ func (p *PolicyDecisionPoint) GetEntitlementsRegisteredResource(
 	)
 
 	return result, nil
+}
+
+func (p *PolicyDecisionPoint) subjectMappingEvalOptions() []subjectmappingbuiltin.EvalOption {
+	if !p.subjectConditionCaseFold {
+		return nil
+	}
+	return []subjectmappingbuiltin.EvalOption{subjectmappingbuiltin.WithCaseFold(true)}
 }
 
 // isDeactivatedValueFQN reports whether the value FQN, or the definition owning it, is deactivated.

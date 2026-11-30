@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/creasty/defaults"
+	"github.com/opentdf/platform/service/logger"
+	"github.com/opentdf/platform/service/pkg/serviceregistry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -103,6 +105,53 @@ func Test_ValidateConfig_InvalidRequestLimits(t *testing.T) {
 			assert.Contains(t, err.Error(), tc.expectedErr)
 		})
 	}
+}
+
+func Test_ValidateConfig_SubjectConditionCase(t *testing.T) {
+	t.Run("default is exact", func(t *testing.T) {
+		cfg := newConfigWithDefaults(t)
+		assert.Equal(t, SubjectConditionCaseExact, cfg.SubjectConditionCase)
+		assert.False(t, cfg.SubjectConditionCaseFold())
+		require.NoError(t, cfg.Validate())
+	})
+
+	for _, tc := range []struct {
+		name     string
+		value    string
+		wantFold bool
+	}{
+		{name: "empty defaults to exact", value: "", wantFold: false},
+		{name: "explicit exact", value: "exact", wantFold: false},
+		{name: "explicit fold", value: "fold", wantFold: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := newConfigWithDefaults(t)
+			cfg.SubjectConditionCase = tc.value
+			require.NoError(t, cfg.Validate())
+			assert.Equal(t, tc.wantFold, cfg.SubjectConditionCaseFold())
+		})
+	}
+
+	for _, bad := range []string{"FOLD", "Exact", "insensitive", "fold ", " exact", "true"} {
+		t.Run("reject invalid value "+bad, func(t *testing.T) {
+			cfg := newConfigWithDefaults(t)
+			cfg.SubjectConditionCase = bad
+			err := cfg.Validate()
+			require.ErrorIs(t, err, ErrInvalidSubjectConditionCaseConfig)
+		})
+	}
+}
+
+func Test_RegisterAuthorizationService_InvalidSubjectConditionCasePanicsFailClosed(t *testing.T) {
+	reg := NewRegistration()
+	require.Panics(t, func() {
+		reg.RegisterFunc(serviceregistry.RegistrationParams{
+			Logger: logger.CreateTestLogger(),
+			Config: map[string]any{
+				"subject_condition_case": "unknown_mode",
+			},
+		})
+	})
 }
 
 func newConfigWithDefaults(t *testing.T) *Config {

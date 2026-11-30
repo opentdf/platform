@@ -17,7 +17,78 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 )
 
-func (c PolicyDBClient) CreateAttributeValue(ctx context.Context, attributeID string, r *attributes.CreateAttributeValueRequest) (*policy.Value, error) {
+// CreateAttributeValueOption configures optional behavior when creating an attribute value.
+type CreateAttributeValueOption func(*createAttributeValueOptions)
+
+type createAttributeValueOptions struct {
+	position *int
+}
+
+// WithHierarchyPosition places the newly created value at the 0-based index pos in a
+// HIERARCHY attribute definition's values_order, where 0 is the highest rank and
+// len(existing) appends at the tail (lowest rank).
+//
+// Rejected fail-closed when the parent attribute definition is not a HIERARCHY attribute
+// (db.ErrHierarchyPositionNonHierarchy) or when pos is outside [0, len(existing)]
+// (db.ErrHierarchyPositionOutOfRange).
+func WithHierarchyPosition(pos int) CreateAttributeValueOption {
+	return func(o *createAttributeValueOptions) {
+		p := pos
+		o.position = &p
+	}
+}
+
+// ComputeHierarchyValuesOrder validates an explicit 0-based insertion position against
+// the parent attribute definition's rule and existing ordered value IDs, and returns a
+// new values_order slice with newValueID inserted at position without mutating
+// existingValueIDs.
+func ComputeHierarchyValuesOrder(
+	rule policy.AttributeRuleTypeEnum,
+	existingValueIDs []string,
+	newValueID string,
+	position int,
+) ([]string, error) {
+	if rule != policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_HIERARCHY {
+		return nil, fmt.Errorf("attribute rule %s does not support explicit position: %w", rule.String(), db.ErrHierarchyPositionNonHierarchy)
+	}
+	if position < 0 || position > len(existingValueIDs) {
+		return nil, fmt.Errorf("position %d out of range [0, %d]: %w", position, len(existingValueIDs), db.ErrHierarchyPositionOutOfRange)
+	}
+	ordered := make([]string, 0, len(existingValueIDs)+1)
+	ordered = append(ordered, existingValueIDs[:position]...)
+	ordered = append(ordered, newValueID)
+	ordered = append(ordered, existingValueIDs[position:]...)
+	return ordered, nil
+}
+
+func (c PolicyDBClient) CreateAttributeValue(ctx context.Context, attributeID string, r *attributes.CreateAttributeValueRequest, opts ...CreateAttributeValueOption) (*policy.Value, error) {
+	var options createAttributeValueOptions
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&options)
+		}
+	}
+
+	var (
+		parentRule       policy.AttributeRuleTypeEnum
+		existingValueIDs []string
+	)
+	if options.position != nil {
+		parentAttr, err := c.GetAttribute(ctx, attributeID)
+		if err != nil {
+			return nil, err
+		}
+		parentRule = parentAttr.GetRule()
+		existingValueIDs = make([]string, 0, len(parentAttr.GetValues()))
+		for _, v := range parentAttr.GetValues() {
+			existingValueIDs = append(existingValueIDs, v.GetId())
+		}
+		// Validate rule and bounds fail-closed before inserting any row.
+		if _, err := ComputeHierarchyValuesOrder(parentRule, existingValueIDs, "", *options.position); err != nil {
+			return nil, err
+		}
+	}
+
 	value := strings.ToLower(r.GetValue())
 
 	metadataJSON, _, err := db.MarshalCreateMetadata(r.GetMetadata())
@@ -32,6 +103,23 @@ func (c PolicyDBClient) CreateAttributeValue(ctx context.Context, attributeID st
 	})
 	if err != nil {
 		return nil, db.WrapIfKnownInvalidQueryErr(err)
+	}
+
+	if options.position != nil {
+		newOrder, err := ComputeHierarchyValuesOrder(parentRule, existingValueIDs, createdID, *options.position)
+		if err != nil {
+			return nil, err
+		}
+		count, err := c.queries.updateAttribute(ctx, updateAttributeParams{
+			ID:          attributeID,
+			ValuesOrder: newOrder,
+		})
+		if err != nil {
+			return nil, db.WrapIfKnownInvalidQueryErr(err)
+		}
+		if count == 0 {
+			return nil, db.ErrNotFound
+		}
 	}
 
 	// Update FQN

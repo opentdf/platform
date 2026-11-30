@@ -373,8 +373,9 @@ type TDFReaderConfig struct {
 
 	schemaValidationIntensity SchemaValidationIntensity
 	kasSessionKey             ocrypto.KeyPair
-	kasAllowlist              AllowList // KAS URLs that are allowed to be used for reading TDFs
-	ignoreAllowList           bool      // If true, the kasAllowlist will be ignored, and all KAS URLs will be allowed
+	kasAllowlist              AllowList   // KAS URLs that are allowed to be used for reading TDFs
+	ignoreAllowList           bool        // If true, the kasAllowlist will be ignored, and all KAS URLs will be allowed
+	kasResolver               KASResolver // Optional resolver mapping logical KAS identities to candidate endpoints
 	fulfillableObligationFQNs []string
 	maxManifestSize           int64 // 0 means no limit; see WithMaxManifestSize
 }
@@ -546,6 +547,17 @@ func WithIgnoreAllowlist(ignore bool) TDFReaderOption {
 func WithTDFFulfillableObligationFQNs(fqns []string) TDFReaderOption {
 	return func(c *TDFReaderConfig) error {
 		c.fulfillableObligationFQNs = fqns
+		return nil
+	}
+}
+
+// WithKASResolver configures a pluggable resolver that maps each logical KAS
+// identity from a TDF manifest to an ordered list of candidate network
+// locations. The KAS allowlist is evaluated against the logical KAS URI before
+// the resolver is invoked. Passing nil preserves default direct-dial behavior.
+func WithKASResolver(r KASResolver) TDFReaderOption {
+	return func(c *TDFReaderConfig) error {
+		c.kasResolver = r
 		return nil
 	}
 }

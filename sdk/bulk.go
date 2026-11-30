@@ -170,8 +170,9 @@ func (s SDK) prepareDecryptors(ctx context.Context, bulkReq *BulkDecryptRequest)
 }
 
 // performRewraps executes all rewrap requests with KAS servers
-func (s SDK) performRewraps(ctx context.Context, bulkReq *BulkDecryptRequest, kasRewrapRequests map[string][]*kas.UnsignedRewrapRequest_WithPolicyRequest, fulfillableObligations []string) (map[string][]kaoResult, error) {
+func (s SDK) performRewraps(ctx context.Context, bulkReq *BulkDecryptRequest, kasRewrapRequests map[string][]*kas.UnsignedRewrapRequest_WithPolicyRequest, fulfillableObligations []string, kasResolver KASResolver) (map[string][]kaoResult, error) {
 	kasClient := newKASClient(s.conn.Client, s.conn.Options, s.tokenSource, s.kasSessionKey, fulfillableObligations)
+	kasClient.kasResolver = kasResolver
 	allRewrapResp := make(map[string][]kaoResult)
 	var err error
 
@@ -225,15 +226,17 @@ func (s SDK) PrepareBulkDecrypt(ctx context.Context, opts ...BulkDecryptOption) 
 
 	// Use the default fulfillable obligations unless a decryptor is available to provide its own
 	fulfillableObligations := s.fulfillableObligationFQNs
+	var kasResolver KASResolver
 	if len(tdfDecryptors) > 0 {
 		for _, d := range tdfDecryptors {
 			fulfillableObligations = getFulfillableObligations(d, s.logger)
+			kasResolver = getKASResolver(d)
 			break
 		}
 	}
 
 	// Perform rewraps
-	allRewrapResp, err := s.performRewraps(ctx, bulkReq, kasRewrapRequests, fulfillableObligations)
+	allRewrapResp, err := s.performRewraps(ctx, bulkReq, kasRewrapRequests, fulfillableObligations, kasResolver)
 	if err != nil {
 		return nil, err
 	}
@@ -310,4 +313,11 @@ func getFulfillableObligations(decryptor decryptor, logger *slog.Logger) []strin
 		logger.Warn("unknown decryptor type, cannot populate obligations", slog.String("type", fmt.Sprintf("%T", d)))
 		return make([]string, 0)
 	}
+}
+
+func getKASResolver(decryptor decryptor) KASResolver {
+	if d, ok := decryptor.(*tdf3DecryptHandler); ok && d != nil && d.reader != nil {
+		return d.reader.config.kasResolver
+	}
+	return nil
 }

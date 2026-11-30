@@ -238,15 +238,27 @@ func TestParseBaseUrl(t *testing.T) {
 		expectError bool
 	}{
 		{
-			name:        "Valid URL with scheme and port",
+			name:        "Valid URL with scheme, port, and path prefix",
 			input:       "https://example.com:8080/path",
+			expected:    "https://example.com:8080/path",
+			expectError: false,
+		},
+		{
+			name:        "Valid URL with scheme, no port, and path prefix",
+			input:       "https://example.com/path",
+			expected:    "https://example.com/path",
+			expectError: false,
+		},
+		{
+			name:        "Valid URL with trailing kas suffix",
+			input:       "https://example.com:8080/kas",
 			expected:    "https://example.com:8080",
 			expectError: false,
 		},
 		{
-			name:        "Valid URL with scheme and no port",
-			input:       "https://example.com/path",
-			expected:    "https://example.com",
+			name:        "Valid URL with path prefix and trailing kas suffix",
+			input:       "https://example.com/tdflite/kas",
+			expected:    "https://example.com/tdflite",
 			expectError: false,
 		},
 		{

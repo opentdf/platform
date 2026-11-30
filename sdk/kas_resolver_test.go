@@ -1,0 +1,641 @@
+package sdk
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"connectrpc.com/connect"
+	"github.com/lestrrat-go/jwx/v2/jwt"
+	"github.com/opentdf/platform/lib/ocrypto"
+	kaspb "github.com/opentdf/platform/protocol/go/kas"
+	"github.com/opentdf/platform/protocol/go/kas/kasconnect"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/encoding/protojson"
+)
+
+type stubKASResolver struct {
+	mu      sync.Mutex
+	calls   []KASIdentity
+	resolve func(ctx context.Context, id KASIdentity) ([]KASLocation, error)
+}
+
+func (r *stubKASResolver) Resolve(ctx context.Context, id KASIdentity) ([]KASLocation, error) {
+	r.mu.Lock()
+	r.calls = append(r.calls, id)
+	r.mu.Unlock()
+	return r.resolve(ctx, id)
+}
+
+func (r *stubKASResolver) recordedCalls() []KASIdentity {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]KASIdentity, len(r.calls))
+	copy(out, r.calls)
+	return out
+}
+
+type prefixTestKAS struct {
+	kasconnect.UnimplementedAccessServiceHandler
+	privatePEM string
+	publicPEM  string
+	kid        string
+
+	mu    sync.Mutex
+	paths []string
+}
+
+func newPrefixTestKAS(t *testing.T, kid string) *prefixTestKAS {
+	t.Helper()
+	pair, err := ocrypto.NewRSAKeyPair(DefaultRSAKeySize)
+	require.NoError(t, err)
+	pubPEM, err := pair.PublicKeyInPemFormat()
+	require.NoError(t, err)
+	privPEM, err := pair.PrivateKeyInPemFormat()
+	require.NoError(t, err)
+	return &prefixTestKAS{
+		privatePEM: privPEM,
+		publicPEM:  pubPEM,
+		kid:        kid,
+	}
+}
+
+func (k *prefixTestKAS) recordPath(path string) {
+	k.mu.Lock()
+	k.paths = append(k.paths, path)
+	k.mu.Unlock()
+}
+
+func (k *prefixTestKAS) recordedPaths() []string {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	out := make([]string, len(k.paths))
+	copy(out, k.paths)
+	return out
+}
+
+func (k *prefixTestKAS) PublicKey(_ context.Context, _ *connect.Request[kaspb.PublicKeyRequest]) (*connect.Response[kaspb.PublicKeyResponse], error) {
+	return connect.NewResponse(&kaspb.PublicKeyResponse{
+		PublicKey: k.publicPEM,
+		Kid:       k.kid,
+	}), nil
+}
+
+func (k *prefixTestKAS) Rewrap(_ context.Context, in *connect.Request[kaspb.RewrapRequest]) (*connect.Response[kaspb.RewrapResponse], error) {
+	tok, err := jwt.ParseInsecure([]byte(in.Msg.GetSignedRequestToken()))
+	if err != nil {
+		return nil, fmt.Errorf("parse jwt: %w", err)
+	}
+	rawBody, ok := tok.Get("requestBody")
+	if !ok {
+		return nil, errors.New("requestBody missing from token")
+	}
+	bodyStr, ok := rawBody.(string)
+	if !ok {
+		return nil, errors.New("requestBody not a string")
+	}
+	var body kaspb.UnsignedRewrapRequest
+	if unmarshalErr := protojson.Unmarshal([]byte(bodyStr), &body); unmarshalErr != nil {
+		return nil, fmt.Errorf("unmarshal request body: %w", unmarshalErr)
+	}
+
+	dec, err := ocrypto.FromPrivatePEM(k.privatePEM)
+	if err != nil {
+		return nil, fmt.Errorf("kas priv: %w", err)
+	}
+	enc, err := ocrypto.FromPublicPEM(body.GetClientPublicKey())
+	if err != nil {
+		return nil, fmt.Errorf("client pub: %w", err)
+	}
+
+	resp := &kaspb.RewrapResponse{}
+	for _, req := range body.GetRequests() {
+		policyResult := &kaspb.PolicyRewrapResult{PolicyId: req.GetPolicy().GetId()}
+		for _, kaoReq := range req.GetKeyAccessObjects() {
+			kao := kaoReq.GetKeyAccessObject()
+			share, decErr := dec.Decrypt(kao.GetWrappedKey())
+			if decErr != nil {
+				return nil, fmt.Errorf("unwrap: %w", decErr)
+			}
+			wrapped, encErr := enc.Encrypt(share)
+			if encErr != nil {
+				return nil, fmt.Errorf("rewrap: %w", encErr)
+			}
+			policyResult.Results = append(policyResult.Results, &kaspb.KeyAccessRewrapResult{
+				Result:            &kaspb.KeyAccessRewrapResult_KasWrappedKey{KasWrappedKey: wrapped},
+				Status:            statusPermit,
+				KeyAccessObjectId: kaoReq.GetKeyAccessObjectId(),
+			})
+		}
+		resp.Responses = append(resp.Responses, policyResult)
+	}
+	return connect.NewResponse(resp), nil
+}
+
+// mountPrefixKASServer starts an httptest.Server that serves KAS ConnectRPC
+// ONLY under prefix (for example "/tdflite") when prefix is non-empty, or at
+// root when prefix is empty. Requests to any other path return 404.
+func mountPrefixKASServer(t *testing.T, kasSvc *prefixTestKAS, prefix string) *httptest.Server {
+	t.Helper()
+	kasPath, kasHandler := kasconnect.NewAccessServiceHandler(kasSvc)
+	innerMux := http.NewServeMux()
+	innerMux.Handle(kasPath, kasHandler)
+
+	rootMux := http.NewServeMux()
+	if prefix == "" {
+		rootMux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+			kasSvc.recordPath(r.URL.Path)
+			innerMux.ServeHTTP(w, r)
+		})
+	} else {
+		stripped := http.StripPrefix(prefix, innerMux)
+		rootMux.HandleFunc(prefix+"/", func(w http.ResponseWriter, r *http.Request) {
+			kasSvc.recordPath(r.URL.Path)
+			stripped.ServeHTTP(w, r)
+		})
+	}
+
+	srv := httptest.NewServer(rootMux)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func newTestSDKForResolver(t *testing.T, platformURL string) *SDK {
+	t.Helper()
+	ats := getTokenSource(t)
+	client, err := New(
+		platformURL,
+		WithPlatformConfiguration(PlatformConfiguration{
+			"platform_endpoint": platformURL,
+		}),
+		withCustomAccessTokenSource(&ats),
+		WithInsecurePlaintextConn(),
+	)
+	require.NoError(t, err)
+	return client
+}
+
+func encryptTestTDF(t *testing.T, client *SDK, kasInfo KASInfo, plaintext []byte) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	_, err := client.CreateTDFContext(
+		t.Context(),
+		&buf,
+		bytes.NewReader(plaintext),
+		WithAutoconfigure(false),
+		WithKasInformation(kasInfo),
+	)
+	require.NoError(t, err)
+	return buf.Bytes()
+}
+
+func TestParseBaseURL_PathPrefixPreservation(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		input       string
+		expected    string
+		expectError bool
+	}{
+		{
+			name:     "root URL without port or slash",
+			input:    "https://kas.example",
+			expected: "https://kas.example",
+		},
+		{
+			name:     "root URL with port and trailing slash",
+			input:    "https://kas.example:8080/",
+			expected: "https://kas.example:8080",
+		},
+		{
+			name:     "root URL with port and multiple trailing slashes",
+			input:    "https://kas.example:8080///",
+			expected: "https://kas.example:8080",
+		},
+		{
+			name:     "root URL with port and /kas",
+			input:    "https://kas.example:8080/kas",
+			expected: "https://kas.example:8080",
+		},
+		{
+			name:     "root URL with port and /kas/",
+			input:    "https://kas.example:8080/kas/",
+			expected: "https://kas.example:8080",
+		},
+		{
+			name:     "root URL without port and /kas",
+			input:    "https://kas.example/kas",
+			expected: "https://kas.example",
+		},
+		{
+			name:     "single path prefix with /kas",
+			input:    "https://gw.example/tdflite/kas",
+			expected: "https://gw.example/tdflite",
+		},
+		{
+			name:     "single path prefix with /kas/",
+			input:    "https://gw.example/tdflite/kas/",
+			expected: "https://gw.example/tdflite",
+		},
+		{
+			name:     "single path prefix without /kas",
+			input:    "https://gw.example/tdflite",
+			expected: "https://gw.example/tdflite",
+		},
+		{
+			name:     "single path prefix with trailing slash",
+			input:    "https://gw.example/tdflite/",
+			expected: "https://gw.example/tdflite",
+		},
+		{
+			name:     "multi-segment path prefix with /kas",
+			input:    "https://gw.example/prefix/v1/kas",
+			expected: "https://gw.example/prefix/v1",
+		},
+		{
+			name:     "multi-segment path prefix with port and /kas/",
+			input:    "https://gw.example:8443/prefix/v1/kas/",
+			expected: "https://gw.example:8443/prefix/v1",
+		},
+		{
+			name:     "multi-segment path prefix without /kas",
+			input:    "https://gw.example/prefix/v1",
+			expected: "https://gw.example/prefix/v1",
+		},
+		{
+			name:     "non-kas segment ending in kas is preserved",
+			input:    "https://gw.example/mykas",
+			expected: "https://gw.example/mykas",
+		},
+		{
+			name:     "kas-prefixed segment is preserved",
+			input:    "https://gw.example/kas-east",
+			expected: "https://gw.example/kas-east",
+		},
+		{
+			name:     "path after /kas is preserved",
+			input:    "https://gw.example/kas/v2",
+			expected: "https://gw.example/kas/v2",
+		},
+		{
+			name:     "query and fragment stripped while prefix preserved",
+			input:    "https://gw.example/tdflite/kas?foo=bar#frag",
+			expected: "https://gw.example/tdflite",
+		},
+		{
+			name:     "IPv6 with port and path prefix",
+			input:    "http://[::1]:8080/tdflite/kas",
+			expected: "http://[::1]:8080/tdflite",
+		},
+		{
+			name:     "IPv6 without port and /kas",
+			input:    "http://[::1]/kas",
+			expected: "http://[::1]",
+		},
+		{
+			name:        "empty URL",
+			input:       "",
+			expectError: true,
+		},
+		{
+			name:        "missing scheme",
+			input:       "gw.example/tdflite/kas",
+			expectError: true,
+		},
+		{
+			name:        "missing host",
+			input:       "https:///tdflite/kas",
+			expectError: true,
+		},
+		{
+			name:        "host with only port",
+			input:       "http://:8080/kas",
+			expectError: true,
+		},
+		{
+			name:        "malformed scheme",
+			input:       "://example.com",
+			expectError: true,
+		},
+		{
+			name:        "space in host",
+			input:       "https://exa mple.com/tdflite",
+			expectError: true,
+		},
+		{
+			name:        "non-numeric port",
+			input:       "https://example.com:notaport/kas",
+			expectError: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := parseBaseURL(tt.input)
+			if tt.expectError {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.expected, got)
+		})
+	}
+}
+
+func TestPathPrefixEndToEnd_CreateAndDecrypt(t *testing.T) {
+	for _, suffix := range []string{"/tdflite/kas", "/tdflite"} {
+		t.Run("kas_url_"+suffix, func(t *testing.T) {
+			kasSvc := newPrefixTestKAS(t, "prefix-kid")
+			srv := mountPrefixKASServer(t, kasSvc, "/tdflite")
+			client := newTestSDKForResolver(t, srv.URL)
+
+			kasURL := srv.URL + suffix
+			plaintext := []byte("path-prefix-end-to-end-secret")
+
+			// CreateTDF with empty PublicKey triggers getPublicKey -> parseBaseURL -> /tdflite/kas.AccessService/PublicKey.
+			tdfBytes := encryptTestTDF(t, client, KASInfo{URL: kasURL}, plaintext)
+
+			// LoadTDF + Read triggers Rewrap -> parseBaseURL -> /tdflite/kas.AccessService/Rewrap.
+			reader, err := client.LoadTDF(
+				bytes.NewReader(tdfBytes),
+				WithKasAllowlist([]string{kasURL}),
+			)
+			require.NoError(t, err)
+			require.NoError(t, reader.Init(t.Context()))
+
+			got, err := io.ReadAll(reader)
+			require.NoError(t, err)
+			assert.Equal(t, plaintext, got)
+
+			paths := kasSvc.recordedPaths()
+			assert.Contains(t, paths, "/tdflite"+kasconnect.AccessServicePublicKeyProcedure)
+			assert.Contains(t, paths, "/tdflite"+kasconnect.AccessServiceRewrapProcedure)
+		})
+	}
+}
+
+func TestKASResolver_FailoverAndPathPrefix(t *testing.T) {
+	// Candidate 1: unreachable endpoint (closed listener).
+	deadSrv := httptest.NewServer(http.NewServeMux())
+	deadURL := deadSrv.URL
+	deadSrv.Close()
+
+	// Candidate 2: returns HTTP 503.
+	var unhealthyHits atomic.Int32
+	unhealthySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		unhealthyHits.Add(1)
+		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(unhealthySrv.Close)
+
+	// Candidate 3: healthy KAS mounted strictly under /tdflite.
+	liveKAS := newPrefixTestKAS(t, "resolver-kid-1")
+	liveSrv := mountPrefixKASServer(t, liveKAS, "/tdflite")
+
+	const logicalKASURI = "https://logical-kas.internal/tdflite/kas"
+	client := newTestSDKForResolver(t, liveSrv.URL)
+	plaintext := []byte("resolved-via-failover-to-prefixed-kas")
+
+	tdfBytes := encryptTestTDF(t, client, KASInfo{
+		URL:       logicalKASURI,
+		PublicKey: liveKAS.publicPEM,
+		KID:       liveKAS.kid,
+		Algorithm: "rsa:2048",
+	}, plaintext)
+
+	resolver := &stubKASResolver{
+		resolve: func(_ context.Context, _ KASIdentity) ([]KASLocation, error) {
+			return []KASLocation{
+				{BaseURL: deadURL + "/tdflite/kas"},
+				{BaseURL: unhealthySrv.URL + "/tdflite"},
+				{BaseURL: liveSrv.URL + "/tdflite/kas"},
+			}, nil
+		},
+	}
+
+	reader, err := client.LoadTDF(
+		bytes.NewReader(tdfBytes),
+		WithKasAllowlist([]string{logicalKASURI}),
+		WithKASResolver(resolver),
+	)
+	require.NoError(t, err)
+	require.NoError(t, reader.Init(t.Context()))
+
+	got, err := io.ReadAll(reader)
+	require.NoError(t, err)
+	assert.Equal(t, plaintext, got)
+
+	calls := resolver.recordedCalls()
+	require.Len(t, calls, 1)
+	assert.Equal(t, KASIdentity{
+		URI: logicalKASURI,
+		KID: "resolver-kid-1",
+	}, calls[0])
+	assert.Equal(t, int32(1), unhealthyHits.Load(), "candidate 2 should have been tried before candidate 3")
+	assert.Contains(t, liveKAS.recordedPaths(), "/tdflite"+kasconnect.AccessServiceRewrapProcedure)
+}
+
+func TestKASResolver_AllowlistEnforcedBeforeResolve(t *testing.T) {
+	liveKAS := newPrefixTestKAS(t, "allowlist-kid")
+	liveSrv := mountPrefixKASServer(t, liveKAS, "/tdflite")
+
+	const disallowedLogicalURI = "https://untrusted-kas.internal/tdflite/kas"
+	client := newTestSDKForResolver(t, liveSrv.URL)
+	tdfBytes := encryptTestTDF(t, client, KASInfo{
+		URL:       disallowedLogicalURI,
+		PublicKey: liveKAS.publicPEM,
+		KID:       liveKAS.kid,
+		Algorithm: "rsa:2048",
+	}, []byte("must-not-resolve-disallowed-kas"))
+
+	resolver := &stubKASResolver{
+		resolve: func(_ context.Context, _ KASIdentity) ([]KASLocation, error) {
+			return []KASLocation{{BaseURL: liveSrv.URL + "/tdflite"}}, nil
+		},
+	}
+
+	t.Run("LoadTDF", func(t *testing.T) {
+		reader, err := client.LoadTDF(
+			bytes.NewReader(tdfBytes),
+			WithKasAllowlist([]string{"https://trusted-kas.internal"}),
+			WithKASResolver(resolver),
+		)
+		require.NoError(t, err)
+
+		err = reader.Init(t.Context())
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "KasAllowlist")
+		assert.Empty(t, resolver.recordedCalls(), "KASResolver.Resolve must not be called when logical URI fails allowlist")
+		assert.Empty(t, liveKAS.recordedPaths(), "resolved KAS must never be dialed when allowlist rejects logical URI")
+	})
+
+	t.Run("BulkDecrypt", func(t *testing.T) {
+		var out bytes.Buffer
+		bulkItem := &BulkTDF{
+			Reader: bytes.NewReader(tdfBytes),
+			Writer: &out,
+		}
+		err := client.BulkDecrypt(
+			t.Context(),
+			WithTDFType(Standard),
+			WithTDFs(bulkItem),
+			WithBulkKasAllowlist([]string{"https://trusted-kas.internal"}),
+			WithTDF3DecryptOptions(
+				WithKasAllowlist([]string{"https://trusted-kas.internal"}),
+				WithKASResolver(resolver),
+			),
+		)
+		require.Error(t, err)
+		assert.Empty(t, resolver.recordedCalls(), "BulkDecrypt must enforce allowlist before invoking KASResolver")
+		assert.Empty(t, liveKAS.recordedPaths())
+	})
+}
+
+func TestKASResolver_FailClosed(t *testing.T) {
+	liveKAS := newPrefixTestKAS(t, "failclosed-kid")
+	liveSrv := mountPrefixKASServer(t, liveKAS, "/tdflite")
+
+	const logicalKASURI = "https://logical-kas.internal/tdflite/kas"
+	client := newTestSDKForResolver(t, liveSrv.URL)
+	tdfBytes := encryptTestTDF(t, client, KASInfo{
+		URL:       logicalKASURI,
+		PublicKey: liveKAS.publicPEM,
+		KID:       liveKAS.kid,
+		Algorithm: "rsa:2048",
+	}, []byte("fail-closed-payload"))
+
+	t.Run("empty locations", func(t *testing.T) {
+		resolver := &stubKASResolver{
+			resolve: func(_ context.Context, _ KASIdentity) ([]KASLocation, error) {
+				return nil, nil
+			},
+		}
+		reader, err := client.LoadTDF(
+			bytes.NewReader(tdfBytes),
+			WithKasAllowlist([]string{logicalKASURI}),
+			WithKASResolver(resolver),
+		)
+		require.NoError(t, err)
+		err = reader.Init(t.Context())
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "no locations")
+		assert.Len(t, resolver.recordedCalls(), 1)
+	})
+
+	t.Run("resolver returns error", func(t *testing.T) {
+		sentinel := errors.New("resolver backend unavailable")
+		resolver := &stubKASResolver{
+			resolve: func(_ context.Context, _ KASIdentity) ([]KASLocation, error) {
+				return nil, sentinel
+			},
+		}
+		reader, err := client.LoadTDF(
+			bytes.NewReader(tdfBytes),
+			WithKasAllowlist([]string{logicalKASURI}),
+			WithKASResolver(resolver),
+		)
+		require.NoError(t, err)
+		err = reader.Init(t.Context())
+		require.Error(t, err)
+		assert.ErrorIs(t, err, sentinel)
+		assert.Len(t, resolver.recordedCalls(), 1)
+	})
+
+	t.Run("all candidates fail", func(t *testing.T) {
+		deadSrv := httptest.NewServer(http.NewServeMux())
+		deadURL := deadSrv.URL
+		deadSrv.Close()
+
+		failingSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "bad gateway", http.StatusBadGateway)
+		}))
+		t.Cleanup(failingSrv.Close)
+
+		resolver := &stubKASResolver{
+			resolve: func(_ context.Context, _ KASIdentity) ([]KASLocation, error) {
+				return []KASLocation{
+					{BaseURL: "not-a-valid-url"},
+					{BaseURL: deadURL + "/tdflite"},
+					{BaseURL: failingSrv.URL + "/tdflite/kas"},
+				}, nil
+			},
+		}
+		reader, err := client.LoadTDF(
+			bytes.NewReader(tdfBytes),
+			WithKasAllowlist([]string{logicalKASURI}),
+			WithKASResolver(resolver),
+		)
+		require.NoError(t, err)
+		err = reader.Init(t.Context())
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "all resolved KAS locations failed")
+	})
+
+	t.Run("context canceled stops dialing", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		resolver := &stubKASResolver{
+			resolve: func(_ context.Context, _ KASIdentity) ([]KASLocation, error) {
+				return []KASLocation{
+					{BaseURL: liveSrv.URL + "/tdflite"},
+				}, nil
+			},
+		}
+		reader, err := client.LoadTDF(
+			bytes.NewReader(tdfBytes),
+			WithKasAllowlist([]string{logicalKASURI}),
+			WithKASResolver(resolver),
+		)
+		require.NoError(t, err)
+		err = reader.Init(ctx)
+		require.Error(t, err)
+		assert.ErrorIs(t, err, context.Canceled)
+		assert.Empty(t, liveKAS.recordedPaths())
+	})
+}
+
+func TestKASResolver_NilDefaultUnchanged(t *testing.T) {
+	rootKAS := newPrefixTestKAS(t, "root-kid")
+	rootSrv := mountPrefixKASServer(t, rootKAS, "")
+	client := newTestSDKForResolver(t, rootSrv.URL)
+	plaintext := []byte("default-nil-resolver-payload")
+
+	// Root-path KAS URL with trailing /kas works directly with nil resolver.
+	kasURL := rootSrv.URL + "/kas"
+	tdfBytes := encryptTestTDF(t, client, KASInfo{URL: kasURL}, plaintext)
+
+	for _, tc := range []struct {
+		name string
+		opts []TDFReaderOption
+	}{
+		{
+			name: "omitted WithKASResolver",
+			opts: []TDFReaderOption{WithKasAllowlist([]string{kasURL})},
+		},
+		{
+			name: "explicit nil WithKASResolver",
+			opts: []TDFReaderOption{WithKasAllowlist([]string{kasURL}), WithKASResolver(nil)},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reader, err := client.LoadTDF(bytes.NewReader(tdfBytes), tc.opts...)
+			require.NoError(t, err)
+			require.NoError(t, reader.Init(t.Context()))
+
+			got, err := io.ReadAll(reader)
+			require.NoError(t, err)
+			assert.Equal(t, plaintext, got)
+		})
+	}
+}

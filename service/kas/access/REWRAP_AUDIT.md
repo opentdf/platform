@@ -70,6 +70,8 @@ flowchart TD
 | Authorization | Service rejected request | failure | `authz_rejected` | false | true | KAO |
 | Authorization | Service unavailable | error | `authz_unavailable` | false | true | KAO |
 | Authorization | Context cancelled | error | `context_cancelled` | false | true | KAO |
+| Release hook | Key release hook denied (opt-in) | failure | hook reason or `release_hook_denied` | false | false | KAO |
+| Release hook | Key release hook error (opt-in) | error | hook reason or `release_hook_error` | false | false | KAO |
 | Rewrap | Client encryptor creation failed | failure | `invalid_client_public_key` | false | true | KAO |
 | Rewrap | EC rewrap disabled | failure | `ec_rewrap_disabled` | false | true | KAO |
 | Rewrap | Session key serialization failed | error | `session_key_error` | false | true | KAO |

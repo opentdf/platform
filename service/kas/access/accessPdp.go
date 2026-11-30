@@ -63,6 +63,7 @@ type PDPAccessResult struct {
 	Error               error
 	Policy              *Policy
 	RequiredObligations []string
+	Decision            *authzV2.ResourceDecision
 }
 
 func (p *Provider) canAccess(ctx context.Context, token *entity.Token, policies []*Policy, fulfillableObligationFQNs []string) ([]PDPAccessResult, error) {
@@ -90,7 +91,13 @@ func (p *Provider) canAccess(ctx context.Context, token *entity.Token, policies 
 			})
 			idPolicyMap[id] = policy
 		} else {
-			res = append(res, PDPAccessResult{Access: true, Policy: policy})
+			res = append(res, PDPAccessResult{
+				Access: true,
+				Policy: policy,
+				Decision: &authzV2.ResourceDecision{
+					Decision: authzV2.Decision_DECISION_PERMIT,
+				},
+			})
 		}
 	}
 
@@ -115,7 +122,12 @@ func (p *Provider) canAccess(ctx context.Context, token *entity.Token, policies 
 			p.Logger.WarnContext(ctx, "unexpected ephemeral resource id not mapped to a policy")
 			continue
 		}
-		res = append(res, PDPAccessResult{Policy: policy, Access: decision.GetDecision() == authzV2.Decision_DECISION_PERMIT, RequiredObligations: decision.GetRequiredObligations()})
+		res = append(res, PDPAccessResult{
+			Policy:              policy,
+			Access:              decision.GetDecision() == authzV2.Decision_DECISION_PERMIT,
+			RequiredObligations: decision.GetRequiredObligations(),
+			Decision:            decision,
+		})
 	}
 
 	return res, nil

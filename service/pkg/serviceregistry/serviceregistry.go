@@ -25,6 +25,7 @@ import (
 	"github.com/opentdf/platform/service/pkg/cache"
 	"github.com/opentdf/platform/service/pkg/config"
 	"github.com/opentdf/platform/service/pkg/db"
+	"github.com/opentdf/platform/service/pkg/kas/release"
 	"github.com/opentdf/platform/service/trust"
 )
 
@@ -60,6 +61,10 @@ type RegistrationParams struct {
 	// key managers for the service to use.
 	// EXPERIMENTAL
 	KeyManagerCtxFactories []trust.NamedKeyManagerCtxFactory
+
+	// KASKeyReleaseHooks are opt-in fail-closed hooks executed by KAS after PDP
+	// Permit and before key unwrap/derivation.
+	KASKeyReleaseHooks []release.Hook
 
 	////// The following functions are optional and intended to be called by the service //////
 

@@ -194,6 +194,11 @@ func Start(f ...StartOptions) error {
 		cfg.Server.Auth.RoleProviderFactories = startConfig.authzRoleProviderFactories
 	}
 
+	// Set programmatic access token verifiers
+	if len(startConfig.accessTokenVerifiers) > 0 {
+		cfg.Server.Auth.AccessTokenVerifiers = append(cfg.Server.Auth.AccessTokenVerifiers, startConfig.accessTokenVerifiers...)
+	}
+
 	// Apply additional CORS configuration from programmatic options
 	// These are appended to the YAML config values; deduplication happens in Effective*() methods
 	if len(startConfig.additionalCORSHeaders) > 0 {

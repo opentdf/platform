@@ -11,6 +11,7 @@ import (
 
 	internalauthz "github.com/opentdf/platform/service/internal/auth/authz"
 	"github.com/opentdf/platform/service/logger"
+	pkgauth "github.com/opentdf/platform/service/pkg/auth"
 	platformauthz "github.com/opentdf/platform/service/pkg/authz"
 )
 
@@ -25,6 +26,9 @@ type Config struct {
 	// Programmatic role provider overrides (not loaded from config)
 	RoleProvider          platformauthz.RoleProvider                   `mapstructure:"-" json:"-"`
 	RoleProviderFactories map[string]platformauthz.RoleProviderFactory `mapstructure:"-" json:"-"`
+
+	// Programmatic access token verifiers injected at startup (not loaded from config)
+	AccessTokenVerifiers []pkgauth.Verifier `mapstructure:"-" json:"-"`
 }
 
 // AuthNConfig is the configuration need for the platform to validate tokens
@@ -34,6 +38,7 @@ type AuthNConfig struct { //nolint:revive // AuthNConfig is a valid name
 	EnforceDPoP  bool                       `mapstructure:"enforceDPoP" json:"enforceDPoP" default:"false"`
 	Issuer       string                     `mapstructure:"issuer" json:"issuer"`
 	Audience     string                     `mapstructure:"audience" json:"audience"`
+	Issuers      []pkgauth.IssuerConfig     `mapstructure:"issuers" json:"issuers"`
 	Policy       internalauthz.PolicyConfig `mapstructure:"policy" json:"policy"`
 	CacheRefresh string                     `mapstructure:"cache_refresh_interval" json:"cache_refresh_interval"`
 	DPoPSkew     time.Duration              `mapstructure:"dpopskew" json:"dpopskew" default:"1h"`
@@ -180,24 +185,53 @@ func isOriginHostName(h string) bool {
 }
 
 func (c AuthNConfig) validateAuthNConfig(logger *logger.Logger) error {
-	if c.Issuer == "" {
-		return errors.New("config Auth.Issuer is required")
+	return c.validateAuthNConfigWithVerifiers(logger, false)
+}
+
+func (c AuthNConfig) validateAuthNConfigWithVerifiers(logger *logger.Logger, hasProgrammaticVerifiers bool) error {
+	if len(c.Issuers) == 0 && !hasProgrammaticVerifiers {
+		if c.Issuer == "" {
+			return errors.New("config Auth.Issuer is required")
+		}
+		if c.Audience == "" {
+			return errors.New("config Auth.Audience is required")
+		}
+	} else {
+		seenIssuers := make(map[string]struct{}, len(c.Issuers))
+		for i, issCfg := range c.Issuers {
+			iss := strings.TrimSpace(issCfg.Issuer)
+			if iss == "" {
+				return fmt.Errorf("config Auth.Issuers[%d].Issuer is required", i)
+			}
+			if _, exists := seenIssuers[iss]; exists {
+				return fmt.Errorf("config Auth.Issuers contains duplicate issuer %q", iss)
+			}
+			seenIssuers[iss] = struct{}{}
+			if len(issCfg.Audiences) == 0 && strings.TrimSpace(c.Audience) == "" {
+				return fmt.Errorf("config Auth.Issuers[%d] (%q) requires at least one audience", i, iss)
+			}
+		}
+
+		legacyIssuer := strings.TrimSpace(c.Issuer)
+		if legacyIssuer != "" {
+			if _, covered := seenIssuers[legacyIssuer]; !covered && strings.TrimSpace(c.Audience) == "" {
+				return errors.New("config Auth.Audience is required")
+			}
+		}
 	}
 
-	if c.Audience == "" {
-		return errors.New("config Auth.Audience is required")
-	}
+	if logger != nil {
+		if c.EnforceDPoP {
+			logger.Warn("config server.auth.enforceDPoP is deprecated; use server.auth.dpop.enforce instead")
+		}
 
-	if c.EnforceDPoP {
-		logger.Warn("config server.auth.enforceDPoP is deprecated; use server.auth.dpop.enforce instead")
-	}
+		if c.DPoP.StrictHTU {
+			logger.Warn("config server.auth.dpop.strict_htu is deprecated; use server.auth.dpop.htu.strict with server.auth.dpop.htu.origins instead")
+		}
 
-	if c.DPoP.StrictHTU {
-		logger.Warn("config server.auth.dpop.strict_htu is deprecated; use server.auth.dpop.htu.strict with server.auth.dpop.htu.origins instead")
-	}
-
-	if !c.dpopEnforced() {
-		logger.Warn("DPoP is not enforced; set server.auth.dpop.enforce: true to require DPoP-bound tokens")
+		if !c.dpopEnforced() {
+			logger.Warn("DPoP is not enforced; set server.auth.dpop.enforce: true to require DPoP-bound tokens")
+		}
 	}
 
 	if err := c.DPoP.Validate(); err != nil {

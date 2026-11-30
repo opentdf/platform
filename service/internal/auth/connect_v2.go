@@ -59,7 +59,7 @@ func (a Authentication) ConnectAuthZInterceptorV2() connectv2.ServerInterceptor 
 				return connectv2.NewError(connectv2.CodeUnauthenticated, "missing access token in context")
 			}
 
-			roleReq, err := roleRequestForConnectProcedure(a.oidcConfiguration.Issuer, spec.Procedure)
+			roleReq, err := roleRequestForConnectProcedure(a.tokenIssuer(token), spec.Procedure)
 			if err != nil {
 				return connectv2.NewError(connectv2.CodeInvalidArgument, err.Error()).WithCause(err)
 			}

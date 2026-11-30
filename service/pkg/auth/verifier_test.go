@@ -1,0 +1,724 @@
+package auth
+
+import (
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/rsa"
+	"encoding/base64"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/lestrrat-go/jwx/v2/jwa"
+	"github.com/lestrrat-go/jwx/v2/jwk"
+	"github.com/lestrrat-go/jwx/v2/jws"
+	"github.com/lestrrat-go/jwx/v2/jwt"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func boolPtr(v bool) *bool { return &v }
+
+type testKeyMaterial struct {
+	privJWK    jwk.Key
+	pubJWK     jwk.Key
+	thumbprint string
+	alg        jwa.SignatureAlgorithm
+	kid        string
+}
+
+func newECKeyMaterial(t *testing.T, kid string) testKeyMaterial {
+	t.Helper()
+	raw, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	return wrapKeyMaterial(t, raw, jwa.ES256, kid)
+}
+
+func newRSAKeyMaterial(t *testing.T, kid string, alg jwa.SignatureAlgorithm) testKeyMaterial {
+	t.Helper()
+	raw, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	return wrapKeyMaterial(t, raw, alg, kid)
+}
+
+func newEd25519KeyMaterial(t *testing.T, kid string) testKeyMaterial {
+	t.Helper()
+	_, raw, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	return wrapKeyMaterial(t, raw, jwa.EdDSA, kid)
+}
+
+func wrapKeyMaterial(t *testing.T, raw any, alg jwa.SignatureAlgorithm, kid string) testKeyMaterial {
+	t.Helper()
+	priv, err := jwk.FromRaw(raw)
+	require.NoError(t, err)
+	if kid != "" {
+		require.NoError(t, priv.Set(jwk.KeyIDKey, kid))
+	}
+	pub, err := priv.PublicKey()
+	require.NoError(t, err)
+	tp, err := JWKThumbprintSHA256(pub)
+	require.NoError(t, err)
+	return testKeyMaterial{
+		privJWK:    priv,
+		pubJWK:     pub,
+		thumbprint: tp,
+		alg:        alg,
+		kid:        kid,
+	}
+}
+
+func marshalJWKS(t *testing.T, keys ...jwk.Key) string {
+	t.Helper()
+	set := jwk.NewSet()
+	for _, k := range keys {
+		require.NoError(t, set.AddKey(k))
+	}
+	data, err := json.Marshal(set)
+	require.NoError(t, err)
+	return string(data)
+}
+
+func signTestJWT(t *testing.T, km testKeyMaterial, claims map[string]any, omitKID bool) string {
+	t.Helper()
+	tok := jwt.New()
+	for k, v := range claims {
+		require.NoError(t, tok.Set(k, v))
+	}
+	hdrs := jws.NewHeaders()
+	if !omitKID && km.kid != "" {
+		require.NoError(t, hdrs.Set(jws.KeyIDKey, km.kid))
+	}
+	signed, err := jwt.Sign(tok, jwt.WithKey(km.alg, km.privJWK, jws.WithProtectedHeaders(hdrs)))
+	require.NoError(t, err)
+	return string(signed)
+}
+
+func TestJWKThumbprintSHA256(t *testing.T) {
+	km := newECKeyMaterial(t, "k1")
+
+	expectedBytes, err := km.pubJWK.Thumbprint(crypto.SHA256)
+	require.NoError(t, err)
+	expected := base64.RawURLEncoding.EncodeToString(expectedBytes)
+
+	got, err := JWKThumbprintSHA256(km.pubJWK)
+	require.NoError(t, err)
+	assert.Equal(t, expected, got)
+
+	// RFC 7638 thumbprints depend only on canonical public key members, not kid/use/alg.
+	cloned, err := km.pubJWK.Clone()
+	require.NoError(t, err)
+	require.NoError(t, cloned.Set(jwk.KeyIDKey, "different-kid"))
+	require.NoError(t, cloned.Set(jwk.KeyUsageKey, jwk.ForSignature))
+	gotCloned, err := JWKThumbprintSHA256(cloned)
+	require.NoError(t, err)
+	assert.Equal(t, expected, gotCloned)
+
+	_, err = JWKThumbprintSHA256(nil)
+	require.Error(t, err)
+}
+
+func TestNewPinnedIssuerVerifier_ConfigValidation(t *testing.T) {
+	ecKey := newECKeyMaterial(t, "ec-1")
+	otherKey := newECKeyMaterial(t, "ec-2")
+	validJWKS := marshalJWKS(t, ecKey.pubJWK)
+
+	octKey, err := jwk.FromRaw([]byte("super-secret-symmetric-key-32-bytes"))
+	require.NoError(t, err)
+	octJWKS := marshalJWKS(t, octKey)
+
+	tests := []struct {
+		name    string
+		cfg     IssuerConfig
+		wantErr error
+	}{
+		{
+			name: "missing issuer",
+			cfg: IssuerConfig{
+				Audiences: []string{"opentdf"},
+				JWKS:      JWKSConfig{Discovery: boolPtr(false), PinnedKeysJSON: validJWKS},
+			},
+			wantErr: ErrInvalidIssuerConfig,
+		},
+		{
+			name: "missing audiences",
+			cfg: IssuerConfig{
+				Issuer: "https://tdflite.local/b/test",
+				JWKS:   JWKSConfig{Discovery: boolPtr(false), PinnedKeysJSON: validJWKS},
+			},
+			wantErr: ErrInvalidIssuerConfig,
+		},
+		{
+			name: "empty audience entry",
+			cfg: IssuerConfig{
+				Issuer:    "https://tdflite.local/b/test",
+				Audiences: []string{" "},
+				JWKS:      JWKSConfig{Discovery: boolPtr(false), PinnedKeysJSON: validJWKS},
+			},
+			wantErr: ErrInvalidIssuerConfig,
+		},
+		{
+			name: "discovery true rejected for pinned verifier",
+			cfg: IssuerConfig{
+				Issuer:    "https://tdflite.local/b/test",
+				Audiences: []string{"opentdf"},
+				JWKS:      JWKSConfig{Discovery: boolPtr(true), PinnedKeysJSON: validJWKS},
+			},
+			wantErr: ErrInvalidIssuerConfig,
+		},
+		{
+			name: "jwks_uri rejected for pinned verifier",
+			cfg: IssuerConfig{
+				Issuer:    "https://tdflite.local/b/test",
+				Audiences: []string{"opentdf"},
+				JWKS:      JWKSConfig{Discovery: boolPtr(false), JWKSURI: "https://example.com/jwks", PinnedKeysJSON: validJWKS},
+			},
+			wantErr: ErrInvalidIssuerConfig,
+		},
+		{
+			name: "missing pinned keys",
+			cfg: IssuerConfig{
+				Issuer:    "https://tdflite.local/b/test",
+				Audiences: []string{"opentdf"},
+				JWKS:      JWKSConfig{Discovery: boolPtr(false)},
+			},
+			wantErr: ErrInvalidIssuerConfig,
+		},
+		{
+			name: "invalid pinned keys JSON",
+			cfg: IssuerConfig{
+				Issuer:    "https://tdflite.local/b/test",
+				Audiences: []string{"opentdf"},
+				JWKS:      JWKSConfig{Discovery: boolPtr(false), PinnedKeysJSON: "{not-json"},
+			},
+			wantErr: ErrInvalidIssuerConfig,
+		},
+		{
+			name: "missing pinned keys file",
+			cfg: IssuerConfig{
+				Issuer:    "https://tdflite.local/b/test",
+				Audiences: []string{"opentdf"},
+				JWKS:      JWKSConfig{Discovery: boolPtr(false), PinnedKeysFile: filepath.Join(t.TempDir(), "missing.json")},
+			},
+			wantErr: ErrInvalidIssuerConfig,
+		},
+		{
+			name: "symmetric key rejected",
+			cfg: IssuerConfig{
+				Issuer:    "https://tdflite.local/b/test",
+				Audiences: []string{"opentdf"},
+				JWKS:      JWKSConfig{Discovery: boolPtr(false), PinnedKeysJSON: octJWKS},
+			},
+			wantErr: ErrInvalidIssuerConfig,
+		},
+		{
+			name: "alg none rejected",
+			cfg: IssuerConfig{
+				Issuer:      "https://tdflite.local/b/test",
+				Audiences:   []string{"opentdf"},
+				AllowedAlgs: []string{"none"},
+				JWKS:        JWKSConfig{Discovery: boolPtr(false), PinnedKeysJSON: validJWKS},
+			},
+			wantErr: ErrInvalidIssuerConfig,
+		},
+		{
+			name: "symmetric alg HS256 rejected",
+			cfg: IssuerConfig{
+				Issuer:      "https://tdflite.local/b/test",
+				Audiences:   []string{"opentdf"},
+				AllowedAlgs: []string{"HS256"},
+				JWKS:        JWKSConfig{Discovery: boolPtr(false), PinnedKeysJSON: validJWKS},
+			},
+			wantErr: ErrInvalidIssuerConfig,
+		},
+		{
+			name: "unknown confirmation method rejected",
+			cfg: IssuerConfig{
+				Issuer:              "https://tdflite.local/b/test",
+				Audiences:           []string{"opentdf"},
+				ConfirmationMethods: []string{"unsupported"},
+				JWKS:                JWKSConfig{Discovery: boolPtr(false), PinnedKeysJSON: validJWKS},
+			},
+			wantErr: ErrInvalidIssuerConfig,
+		},
+		{
+			name: "empty pinned thumbprint rejected",
+			cfg: IssuerConfig{
+				Issuer:    "https://tdflite.local/b/test",
+				Audiences: []string{"opentdf"},
+				JWKS: JWKSConfig{
+					Discovery:         boolPtr(false),
+					PinnedKeysJSON:    validJWKS,
+					PinnedThumbprints: []string{""},
+				},
+			},
+			wantErr: ErrInvalidIssuerConfig,
+		},
+		{
+			name: "pinned thumbprint does not match any key in JWKS",
+			cfg: IssuerConfig{
+				Issuer:    "https://tdflite.local/b/test",
+				Audiences: []string{"opentdf"},
+				JWKS: JWKSConfig{
+					Discovery:         boolPtr(false),
+					PinnedKeysJSON:    validJWKS,
+					PinnedThumbprints: []string{otherKey.thumbprint},
+				},
+			},
+			wantErr: ErrThumbprintMismatch,
+		},
+		{
+			name: "empty claim_mapping value rejected",
+			cfg: IssuerConfig{
+				Issuer:       "https://tdflite.local/b/test",
+				Audiences:    []string{"opentdf"},
+				ClaimMapping: map[string]string{"groups": ""},
+				JWKS:         JWKSConfig{Discovery: boolPtr(false), PinnedKeysJSON: validJWKS},
+			},
+			wantErr: ErrInvalidIssuerConfig,
+		},
+		{
+			name: "empty namespace entry rejected",
+			cfg: IssuerConfig{
+				Issuer:     "https://tdflite.local/b/test",
+				Audiences:  []string{"opentdf"},
+				Namespaces: []string{""},
+				JWKS:       JWKSConfig{Discovery: boolPtr(false), PinnedKeysJSON: validJWKS},
+			},
+			wantErr: ErrInvalidIssuerConfig,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			v, err := NewPinnedIssuerVerifier(tc.cfg)
+			require.Error(t, err)
+			assert.Nil(t, v)
+			assert.ErrorIs(t, err, tc.wantErr)
+		})
+	}
+}
+
+func TestPinnedIssuerVerifier_VerifyAccessToken(t *testing.T) {
+	const (
+		tdfliteIssuer = "https://tdflite.local/b/edge-bundle-42"
+		audienceA     = "opentdf-platform"
+		audienceB     = "kas-edge"
+	)
+
+	ecPinned := newECKeyMaterial(t, "ec-pinned")
+	ecUnpinned := newECKeyMaterial(t, "ec-unpinned")
+	rsaKey := newRSAKeyMaterial(t, "rsa-1", jwa.RS256)
+	psKey := newRSAKeyMaterial(t, "ps-1", jwa.PS256)
+	edKey := newEd25519KeyMaterial(t, "ed-1")
+	keylessEC := newECKeyMaterial(t, "")
+	rogueEC := newECKeyMaterial(t, "ec-pinned")
+
+	jwksFile := filepath.Join(t.TempDir(), "pinned-jwks.json")
+	require.NoError(t, os.WriteFile(jwksFile, []byte(marshalJWKS(t, ecPinned.pubJWK)), 0o600))
+
+	now := time.Now()
+	baseClaims := func() map[string]any {
+		return map[string]any{
+			jwt.IssuerKey:     tdfliteIssuer,
+			jwt.SubjectKey:    "edge-operator-1",
+			jwt.AudienceKey:   []string{audienceA},
+			jwt.IssuedAtKey:   now.Add(-time.Minute),
+			jwt.ExpirationKey: now.Add(time.Hour),
+		}
+	}
+
+	// Build an alg:none token for fail-closed check.
+	noneHeader := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none","typ":"JWT"}`))
+	nonePayloadBytes, err := json.Marshal(map[string]any{
+		"iss": tdfliteIssuer,
+		"sub": "attacker",
+		"aud": audienceA,
+		"exp": now.Add(time.Hour).Unix(),
+	})
+	require.NoError(t, err)
+	algNoneToken := noneHeader + "." + base64.RawURLEncoding.EncodeToString(nonePayloadBytes) + "."
+
+	tests := []struct {
+		name      string
+		cfg       IssuerConfig
+		buildTok  func() string
+		wantErr   error
+		wantSub   string
+		assertTok func(t *testing.T, vt VerifiedToken)
+	}{
+		{
+			name: "valid offline TDFLite STS token with RFC 7638 thumbprint pin",
+			cfg: IssuerConfig{
+				Issuer:    tdfliteIssuer,
+				Audiences: []string{audienceA, audienceB},
+				JWKS: JWKSConfig{
+					Discovery:         boolPtr(false),
+					PinnedKeysJSON:    marshalJWKS(t, ecPinned.pubJWK, ecUnpinned.pubJWK),
+					PinnedThumbprints: []string{ecPinned.thumbprint},
+				},
+				AllowedAlgs: []string{"ES256"},
+				ClaimMapping: map[string]string{
+					"roles": "realm_access.roles",
+					"actor": "sub",
+				},
+				Namespaces: []string{"edge", "kas"},
+			},
+			buildTok: func() string {
+				c := baseClaims()
+				c[jwt.AudienceKey] = []string{audienceB}
+				c["realm_access"] = map[string]any{"roles": []string{"tdf-reader"}}
+				return signTestJWT(t, ecPinned, c, false)
+			},
+			wantSub: "edge-operator-1",
+			assertTok: func(t *testing.T, vt VerifiedToken) {
+				assert.Equal(t, tdfliteIssuer, vt.Issuer)
+				assert.Equal(t, []string{"edge", "kas"}, vt.Namespaces)
+				assert.Equal(t, "edge-operator-1", vt.Claims["actor"])
+				assert.Equal(t, []any{"tdf-reader"}, vt.Claims["roles"])
+				assert.Nil(t, vt.Confirmed)
+			},
+		},
+		{
+			name: "valid token loaded from pinned_keys_file",
+			cfg: IssuerConfig{
+				Issuer:    tdfliteIssuer,
+				Audiences: []string{audienceA},
+				JWKS: JWKSConfig{
+					Discovery:         boolPtr(false),
+					PinnedKeysFile:    jwksFile,
+					PinnedThumbprints: []string{ecPinned.thumbprint},
+				},
+			},
+			buildTok: func() string {
+				return signTestJWT(t, ecPinned, baseClaims(), false)
+			},
+			wantSub: "edge-operator-1",
+		},
+		{
+			name: "valid Ed25519 EdDSA pinned key",
+			cfg: IssuerConfig{
+				Issuer:      tdfliteIssuer,
+				Audiences:   []string{audienceA},
+				AllowedAlgs: []string{"EdDSA"},
+				JWKS: JWKSConfig{
+					Discovery:         boolPtr(false),
+					PinnedKeysJSON:    marshalJWKS(t, edKey.pubJWK),
+					PinnedThumbprints: []string{edKey.thumbprint},
+				},
+			},
+			buildTok: func() string {
+				return signTestJWT(t, edKey, baseClaims(), false)
+			},
+			wantSub: "edge-operator-1",
+		},
+		{
+			name: "valid RSA PS256 pinned key",
+			cfg: IssuerConfig{
+				Issuer:      tdfliteIssuer,
+				Audiences:   []string{audienceA},
+				AllowedAlgs: []string{"PS256"},
+				JWKS: JWKSConfig{
+					Discovery:         boolPtr(false),
+					PinnedKeysJSON:    marshalJWKS(t, psKey.pubJWK),
+					PinnedThumbprints: []string{psKey.thumbprint},
+				},
+			},
+			buildTok: func() string {
+				return signTestJWT(t, psKey, baseClaims(), false)
+			},
+			wantSub: "edge-operator-1",
+		},
+		{
+			name: "valid keyless JWK and JWT without kid",
+			cfg: IssuerConfig{
+				Issuer:    tdfliteIssuer,
+				Audiences: []string{audienceA},
+				JWKS: JWKSConfig{
+					Discovery:         boolPtr(false),
+					PinnedKeysJSON:    marshalJWKS(t, keylessEC.pubJWK),
+					PinnedThumbprints: []string{keylessEC.thumbprint},
+				},
+			},
+			buildTok: func() string {
+				return signTestJWT(t, keylessEC, baseClaims(), true)
+			},
+			wantSub: "edge-operator-1",
+		},
+		{
+			name: "valid token with required cnf jkt",
+			cfg: IssuerConfig{
+				Issuer:              tdfliteIssuer,
+				Audiences:           []string{audienceA},
+				RequireConfirmation: true,
+				ConfirmationMethods: []string{ConfirmationMethodJKT},
+				JWKS: JWKSConfig{
+					Discovery:      boolPtr(false),
+					PinnedKeysJSON: marshalJWKS(t, ecPinned.pubJWK),
+				},
+			},
+			buildTok: func() string {
+				c := baseClaims()
+				c["cnf"] = map[string]any{"jkt": "0ZcOCORZNYy-DWpqq30jZyJGHTN0d2HglBV3uiguA4I"}
+				return signTestJWT(t, ecPinned, c, false)
+			},
+			wantSub: "edge-operator-1",
+			assertTok: func(t *testing.T, vt VerifiedToken) {
+				require.NotNil(t, vt.Confirmed)
+				assert.Equal(t, "0ZcOCORZNYy-DWpqq30jZyJGHTN0d2HglBV3uiguA4I", vt.Confirmed.JKT)
+				assert.Empty(t, vt.Confirmed.X5TS256)
+			},
+		},
+		{
+			name: "valid token with required cnf x5t#S256",
+			cfg: IssuerConfig{
+				Issuer:              tdfliteIssuer,
+				Audiences:           []string{audienceA},
+				RequireConfirmation: true,
+				ConfirmationMethods: []string{ConfirmationMethodX5TS256},
+				JWKS: JWKSConfig{
+					Discovery:      boolPtr(false),
+					PinnedKeysJSON: marshalJWKS(t, ecPinned.pubJWK),
+				},
+			},
+			buildTok: func() string {
+				c := baseClaims()
+				c["cnf"] = map[string]any{"x5t#S256": "bwcK0esc3ACC3DB2Y5_lESsXE8o9ltc05O89jdN-dg2"}
+				return signTestJWT(t, ecPinned, c, false)
+			},
+			wantSub: "edge-operator-1",
+			assertTok: func(t *testing.T, vt VerifiedToken) {
+				require.NotNil(t, vt.Confirmed)
+				assert.Empty(t, vt.Confirmed.JKT)
+				assert.Equal(t, "bwcK0esc3ACC3DB2Y5_lESsXE8o9ltc05O89jdN-dg2", vt.Confirmed.X5TS256)
+			},
+		},
+		{
+			name: "fail closed: key present in JWKS but not in pinned_thumbprints",
+			cfg: IssuerConfig{
+				Issuer:    tdfliteIssuer,
+				Audiences: []string{audienceA},
+				JWKS: JWKSConfig{
+					Discovery:         boolPtr(false),
+					PinnedKeysJSON:    marshalJWKS(t, ecPinned.pubJWK, ecUnpinned.pubJWK),
+					PinnedThumbprints: []string{ecPinned.thumbprint},
+				},
+			},
+			buildTok: func() string {
+				return signTestJWT(t, ecUnpinned, baseClaims(), false)
+			},
+			wantErr: assert.AnError,
+		},
+		{
+			name: "fail closed: rogue key with matching kid",
+			cfg: IssuerConfig{
+				Issuer:    tdfliteIssuer,
+				Audiences: []string{audienceA},
+				JWKS: JWKSConfig{
+					Discovery:         boolPtr(false),
+					PinnedKeysJSON:    marshalJWKS(t, ecPinned.pubJWK),
+					PinnedThumbprints: []string{ecPinned.thumbprint},
+				},
+			},
+			buildTok: func() string {
+				return signTestJWT(t, rogueEC, baseClaims(), false)
+			},
+			wantErr: assert.AnError,
+		},
+		{
+			name: "fail closed: disallowed alg RS256 when only ES256 allowed",
+			cfg: IssuerConfig{
+				Issuer:      tdfliteIssuer,
+				Audiences:   []string{audienceA},
+				AllowedAlgs: []string{"ES256"},
+				JWKS: JWKSConfig{
+					Discovery:      boolPtr(false),
+					PinnedKeysJSON: marshalJWKS(t, ecPinned.pubJWK, rsaKey.pubJWK),
+				},
+			},
+			buildTok: func() string {
+				return signTestJWT(t, rsaKey, baseClaims(), false)
+			},
+			wantErr: ErrDisallowedAlgorithm,
+		},
+		{
+			name: "fail closed: alg none token rejected",
+			cfg: IssuerConfig{
+				Issuer:    tdfliteIssuer,
+				Audiences: []string{audienceA},
+				JWKS: JWKSConfig{
+					Discovery:      boolPtr(false),
+					PinnedKeysJSON: marshalJWKS(t, ecPinned.pubJWK),
+				},
+			},
+			buildTok: func() string { return algNoneToken },
+			wantErr:  ErrDisallowedAlgorithm,
+		},
+		{
+			name: "fail closed: missing cnf when require_cnf is true",
+			cfg: IssuerConfig{
+				Issuer:              tdfliteIssuer,
+				Audiences:           []string{audienceA},
+				RequireConfirmation: true,
+				JWKS: JWKSConfig{
+					Discovery:      boolPtr(false),
+					PinnedKeysJSON: marshalJWKS(t, ecPinned.pubJWK),
+				},
+			},
+			buildTok: func() string {
+				return signTestJWT(t, ecPinned, baseClaims(), false)
+			},
+			wantErr: ErrMissingConfirmation,
+		},
+		{
+			name: "fail closed: wrong cnf method when confirmation_methods restricts to jkt",
+			cfg: IssuerConfig{
+				Issuer:              tdfliteIssuer,
+				Audiences:           []string{audienceA},
+				RequireConfirmation: true,
+				ConfirmationMethods: []string{ConfirmationMethodJKT},
+				JWKS: JWKSConfig{
+					Discovery:      boolPtr(false),
+					PinnedKeysJSON: marshalJWKS(t, ecPinned.pubJWK),
+				},
+			},
+			buildTok: func() string {
+				c := baseClaims()
+				c["cnf"] = map[string]any{"x5t#S256": "bwcK0esc3ACC3DB2Y5_lESsXE8o9ltc05O89jdN-dg2"}
+				return signTestJWT(t, ecPinned, c, false)
+			},
+			wantErr: ErrInvalidConfirmation,
+		},
+		{
+			name: "fail closed: malformed cnf claim",
+			cfg: IssuerConfig{
+				Issuer:              tdfliteIssuer,
+				Audiences:           []string{audienceA},
+				RequireConfirmation: true,
+				JWKS: JWKSConfig{
+					Discovery:      boolPtr(false),
+					PinnedKeysJSON: marshalJWKS(t, ecPinned.pubJWK),
+				},
+			},
+			buildTok: func() string {
+				c := baseClaims()
+				c["cnf"] = "not-an-object"
+				return signTestJWT(t, ecPinned, c, false)
+			},
+			wantErr: ErrInvalidConfirmation,
+		},
+		{
+			name: "fail closed: expired token",
+			cfg: IssuerConfig{
+				Issuer:    tdfliteIssuer,
+				Audiences: []string{audienceA},
+				JWKS: JWKSConfig{
+					Discovery:      boolPtr(false),
+					PinnedKeysJSON: marshalJWKS(t, ecPinned.pubJWK),
+				},
+			},
+			buildTok: func() string {
+				c := baseClaims()
+				c[jwt.ExpirationKey] = now.Add(-10 * time.Second)
+				return signTestJWT(t, ecPinned, c, false)
+			},
+			wantErr: assert.AnError,
+		},
+		{
+			name: "fail closed: wrong audience",
+			cfg: IssuerConfig{
+				Issuer:    tdfliteIssuer,
+				Audiences: []string{audienceA},
+				JWKS: JWKSConfig{
+					Discovery:      boolPtr(false),
+					PinnedKeysJSON: marshalJWKS(t, ecPinned.pubJWK),
+				},
+			},
+			buildTok: func() string {
+				c := baseClaims()
+				c[jwt.AudienceKey] = []string{"other-audience"}
+				return signTestJWT(t, ecPinned, c, false)
+			},
+			wantErr: ErrAudienceMismatch,
+		},
+		{
+			name: "fail closed: wrong issuer",
+			cfg: IssuerConfig{
+				Issuer:    tdfliteIssuer,
+				Audiences: []string{audienceA},
+				JWKS: JWKSConfig{
+					Discovery:      boolPtr(false),
+					PinnedKeysJSON: marshalJWKS(t, ecPinned.pubJWK),
+				},
+			},
+			buildTok: func() string {
+				c := baseClaims()
+				c[jwt.IssuerKey] = "https://tdflite.local/b/other-bundle"
+				return signTestJWT(t, ecPinned, c, false)
+			},
+			wantErr: assert.AnError,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			verifier, err := NewPinnedIssuerVerifier(tc.cfg)
+			require.NoError(t, err)
+			assert.True(t, verifier.Accepts(tc.cfg.Issuer))
+			assert.False(t, verifier.Accepts("https://untrusted.example.com"))
+			assert.False(t, verifier.Accepts(""))
+
+			vt, err := verifier.VerifyAccessToken(t.Context(), tc.buildTok())
+			if tc.wantErr != nil {
+				require.Error(t, err)
+				if tc.wantErr != assert.AnError {
+					assert.ErrorIs(t, err, tc.wantErr)
+				}
+				return
+			}
+
+			require.NoError(t, err)
+			require.NotNil(t, vt.Token)
+			assert.Equal(t, tc.wantSub, vt.Token.Subject())
+			if tc.assertTok != nil {
+				tc.assertTok(t, vt)
+			}
+		})
+	}
+}
+
+func TestKeySetVerifier_DynamicThumbprintMismatch(t *testing.T) {
+	pinnedKey := newECKeyMaterial(t, "k1")
+	rotatedKey := newECKeyMaterial(t, "k2")
+
+	// Simulate a dynamic JWKS that rotated to an unpinned key.
+	dynamicSet := jwk.NewSet()
+	require.NoError(t, dynamicSet.AddKey(rotatedKey.pubJWK))
+
+	verifier, err := NewKeySetVerifier(IssuerConfig{
+		Issuer:    "https://idp.example.com",
+		Audiences: []string{"opentdf"},
+		JWKS: JWKSConfig{
+			PinnedThumbprints: []string{pinnedKey.thumbprint},
+		},
+	}, dynamicSet, time.Minute)
+	require.NoError(t, err)
+
+	now := time.Now()
+	tok := signTestJWT(t, rotatedKey, map[string]any{
+		jwt.IssuerKey:     "https://idp.example.com",
+		jwt.SubjectKey:    "alice",
+		jwt.AudienceKey:   []string{"opentdf"},
+		jwt.IssuedAtKey:   now.Add(-time.Minute),
+		jwt.ExpirationKey: now.Add(time.Hour),
+	}, false)
+
+	_, err = verifier.VerifyAccessToken(t.Context(), tok)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrThumbprintMismatch)
+}

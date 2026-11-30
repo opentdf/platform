@@ -97,8 +97,10 @@ type Authentication struct {
 	// when building the acceptable htu values for a DPoP proof. In-process
 	// reauthorization (ipcReauthCheck) does not use it.
 	dpopHTUOrigins []string
-	// tokenVerifier validates access tokens against the configured IdP.
+	// tokenVerifier validates access tokens against the configured IdP(s).
 	tokenVerifier *TokenVerifier
+	// extraVerifiers holds programmatic verifiers supplied via AuthenticatorOption.
+	extraVerifiers []ctxAuth.Verifier
 	// openidConfigurations holds the openid configuration for the issuer
 	oidcConfiguration AuthNConfig
 	// authorizer is the pluggable authorization engine (v1, v2, etc.)
@@ -133,6 +135,14 @@ type AuthenticatorOption func(*Authentication)
 func WithAuthzResolverRegistry(registry *internalauthz.ResolverRegistry) AuthenticatorOption {
 	return func(a *Authentication) {
 		a.authzResolverRegistry = registry
+	}
+}
+
+// WithAccessTokenVerifiers registers additional programmatic access token
+// verifiers in the authenticator's multi-issuer routing chain.
+func WithAccessTokenVerifiers(verifiers ...ctxAuth.Verifier) AuthenticatorOption {
+	return func(a *Authentication) {
+		a.extraVerifiers = append(a.extraVerifiers, verifiers...)
 	}
 }
 
@@ -229,7 +239,11 @@ func NewAuthenticator(ctx context.Context, cfg Config, logger *logger.Logger, we
 		opt(a)
 	}
 
-	tokenVerifier, oidcConfig, err := newTokenVerifier(ctx, cfg.AuthNConfig, a.logger)
+	programmaticVerifiers := make([]ctxAuth.Verifier, 0, len(cfg.AccessTokenVerifiers)+len(a.extraVerifiers))
+	programmaticVerifiers = append(programmaticVerifiers, cfg.AccessTokenVerifiers...)
+	programmaticVerifiers = append(programmaticVerifiers, a.extraVerifiers...)
+
+	tokenVerifier, oidcConfig, err := newTokenVerifier(ctx, cfg.AuthNConfig, programmaticVerifiers, a.logger)
 	if err != nil {
 		return nil, err
 	}
@@ -261,7 +275,7 @@ func NewAuthenticator(ctx context.Context, cfg Config, logger *logger.Logger, we
 	a.subjectExtractor = subjectExtractor
 
 	policyCfg := cfg.Policy
-	policyCfg.Issuer = cfg.Issuer
+	policyCfg.Issuer = tokenVerifier.oidcConfiguration.Issuer
 
 	// Initialize the pluggable authorizer based on engine and version
 	authzCfg := internalauthz.Config{
@@ -287,25 +301,29 @@ func NewAuthenticator(ctx context.Context, cfg Config, logger *logger.Logger, we
 
 	a.oidcConfiguration = tokenVerifier.oidcConfiguration
 
-	// Try an register oidc issuer to wellknown service but don't return an error if it fails
-	if err := wellknownRegistration("platform_issuer", a.oidcConfiguration.Issuer); err != nil {
-		logger.Warn("failed to register platform issuer", slog.Any("error", err))
+	// Try to register oidc issuer to wellknown service but don't return an error if it fails
+	if a.oidcConfiguration.Issuer != "" {
+		if err := wellknownRegistration("platform_issuer", a.oidcConfiguration.Issuer); err != nil {
+			logger.Warn("failed to register platform issuer", slog.Any("error", err))
+		}
 	}
 
-	var oidcConfigMap map[string]any
+	if oidcConfig != nil {
+		var oidcConfigMap map[string]any
 
-	// Create a map of the oidc configuration
-	oidcConfigBytes, err := json.Marshal(oidcConfig)
-	if err != nil {
-		return nil, err
-	}
+		// Create a map of the oidc configuration
+		oidcConfigBytes, err := json.Marshal(oidcConfig)
+		if err != nil {
+			return nil, err
+		}
 
-	if err := json.Unmarshal(oidcConfigBytes, &oidcConfigMap); err != nil {
-		return nil, err
-	}
+		if err := json.Unmarshal(oidcConfigBytes, &oidcConfigMap); err != nil {
+			return nil, err
+		}
 
-	if err := wellknownRegistration("idp", oidcConfigMap); err != nil {
-		logger.Warn("failed to register platform idp information", slog.Any("error", err))
+		if err := wellknownRegistration("idp", oidcConfigMap); err != nil {
+			logger.Warn("failed to register platform idp information", slog.Any("error", err))
+		}
 	}
 
 	// Register DPoP support feature
@@ -637,7 +655,7 @@ func (a Authentication) MuxHandler(handler http.Handler) http.Handler {
 			action = ActionUnsafe
 		}
 		roleReq := authz.RoleRequest{
-			Issuer:   a.oidcConfiguration.Issuer,
+			Issuer:   a.tokenIssuer(accessTok),
 			Resource: r.URL.Path,
 			Action:   action,
 		}
@@ -790,7 +808,7 @@ func (a Authentication) ConnectAuthZInterceptor() connect.Interceptor {
 					return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("missing access token in context"))
 				}
 
-				roleReq, err := roleRequestForConnectProcedure(a.oidcConfiguration.Issuer, req.Spec().Procedure)
+				roleReq, err := roleRequestForConnectProcedure(a.tokenIssuer(token), req.Spec().Procedure)
 				if err != nil {
 					return nil, connect.NewError(connect.CodeInvalidArgument, err)
 				}
@@ -816,7 +834,7 @@ func (a Authentication) ConnectAuthZInterceptor() connect.Interceptor {
 				}
 
 				procedure := conn.Spec().Procedure
-				roleReq, err := roleRequestForConnectProcedure(a.oidcConfiguration.Issuer, procedure)
+				roleReq, err := roleRequestForConnectProcedure(a.tokenIssuer(token), procedure)
 				if err != nil {
 					return connect.NewError(connect.CodeInvalidArgument, err)
 				}
@@ -1102,7 +1120,7 @@ func (a Authentication) authenticateConnect(ctx context.Context, procedure, http
 		ctxWithJWK = authz.ContextWithClientID(ctxWithJWK, clientID)
 	}
 
-	roleReq, err := roleRequestForConnectProcedure(a.oidcConfiguration.Issuer, procedure)
+	roleReq, err := roleRequestForConnectProcedure(a.tokenIssuer(token), procedure)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
@@ -1322,19 +1340,21 @@ func (a *Authentication) checkToken(ctx context.Context, authHeader []string, dp
 		return nil, nil, errors.New("access token verifier is not configured")
 	}
 
-	accessToken, err := a.tokenVerifier.VerifyAccessToken(ctx, tokenRaw)
+	verified, err := a.tokenVerifier.Verify(ctx, tokenRaw)
 	if err != nil {
 		return nil, nil, err
 	}
+	accessToken := verified.Token
 
 	_, tokenHasCNF := accessToken.Get("cnf")
-	if tokenHasCNF && authScheme == "Bearer" {
+	tokenHasDPoPCNF := tokenHasCNF && !(verified.Confirmed != nil && verified.Confirmed.JKT == "" && verified.Confirmed.X5TS256 != "")
+	if tokenHasDPoPCNF && authScheme == "Bearer" {
 		// RFC 9449 §7.1: DPoP-bound access tokens MUST be presented under the "DPoP"
 		// Authorization scheme. Warn for now to surface non-compliant SDKs; will be
 		// promoted to a hard reject in a future release once all SDKs are compliant.
 		a.logger.WarnContext(ctx, "DPoP-bound access token presented under Bearer Authorization scheme; per RFC 9449 §7.1 the DPoP scheme is required")
 	}
-	if !tokenHasCNF && !a.enforceDPoP {
+	if !tokenHasDPoPCNF && !a.enforceDPoP {
 		// this condition is not quite tight because it's possible that the `cnf` claim may
 		// come from token introspection
 		ctx = ctxAuth.ContextWithAuthNInfo(ctx, nil, accessToken, tokenRaw)
@@ -1546,6 +1566,13 @@ func (a Authentication) now() time.Time {
 		return time.Now()
 	}
 	return a.timeNow()
+}
+
+func (a Authentication) tokenIssuer(token jwt.Token) string {
+	if token != nil && token.Issuer() != "" {
+		return token.Issuer()
+	}
+	return a.oidcConfiguration.Issuer
 }
 
 func (a Authentication) isPublicRoute(path string) func(string) bool {

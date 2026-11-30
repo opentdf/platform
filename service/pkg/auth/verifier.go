@@ -1,0 +1,668 @@
+package auth
+
+import (
+	"context"
+	"crypto"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/lestrrat-go/jwx/v2/jwa"
+	"github.com/lestrrat-go/jwx/v2/jwk"
+	"github.com/lestrrat-go/jwx/v2/jws"
+	"github.com/lestrrat-go/jwx/v2/jwt"
+)
+
+var (
+	// ErrInvalidIssuerConfig indicates a malformed or incomplete issuer configuration.
+	ErrInvalidIssuerConfig = errors.New("invalid issuer configuration")
+	// ErrMissingIssuer indicates a token lacks a required iss claim.
+	ErrMissingIssuer = errors.New("access token missing iss claim")
+	// ErrUnknownIssuer indicates no configured verifier accepts the token's issuer.
+	ErrUnknownIssuer = errors.New("unknown access token issuer")
+	// ErrAmbiguousIssuer indicates more than one configured verifier accepts the token's issuer.
+	ErrAmbiguousIssuer = errors.New("ambiguous access token issuer: multiple verifiers match")
+	// ErrDisallowedAlgorithm indicates the token's JWS alg header is not allowed.
+	ErrDisallowedAlgorithm = errors.New("disallowed JWS signature algorithm")
+	// ErrThumbprintMismatch indicates no verification key matches the configured RFC 7638 thumbprints.
+	ErrThumbprintMismatch = errors.New("no verification key matches pinned JWK thumbprints")
+	// ErrMissingConfirmation indicates a required RFC 7800 cnf claim is absent.
+	ErrMissingConfirmation = errors.New("access token missing required cnf claim")
+	// ErrInvalidConfirmation indicates an RFC 7800 cnf claim is malformed or uses a disallowed method.
+	ErrInvalidConfirmation = errors.New("invalid access token cnf claim")
+	// ErrAudienceMismatch indicates the token's aud claim does not match any allowed audience.
+	ErrAudienceMismatch = errors.New("access token audience mismatch")
+)
+
+const (
+	// ConfirmationMethodJKT is the RFC 9449 DPoP JWK SHA-256 thumbprint confirmation method.
+	ConfirmationMethodJKT = "jkt"
+	// ConfirmationMethodX5TS256 is the RFC 8705 mTLS certificate SHA-256 thumbprint confirmation method.
+	ConfirmationMethodX5TS256 = "x5t#S256"
+)
+
+// defaultAsymmetricAlgorithms enumerates all supported asymmetric JWS signing algorithms.
+// Symmetric algorithms and "none" are never allowed by default.
+var defaultAsymmetricAlgorithms = map[jwa.SignatureAlgorithm]struct{}{
+	jwa.RS256: {},
+	jwa.RS384: {},
+	jwa.RS512: {},
+	jwa.ES256: {},
+	jwa.ES384: {},
+	jwa.ES512: {},
+	jwa.PS256: {},
+	jwa.PS384: {},
+	jwa.PS512: {},
+	jwa.EdDSA: {},
+}
+
+// Verifier validates raw access tokens for one or more issuers.
+type Verifier interface {
+	// Accepts reports whether this verifier is authoritative for the given issuer string.
+	Accepts(iss string) bool
+	// VerifyAccessToken cryptographically verifies and validates a raw JWT access token.
+	VerifyAccessToken(ctx context.Context, raw string) (VerifiedToken, error)
+}
+
+// VerifiedToken carries the verified JWT and normalized metadata extracted during verification.
+type VerifiedToken struct {
+	Token      jwt.Token
+	Issuer     string
+	Claims     map[string]any
+	Confirmed  *Confirmation
+	Namespaces []string
+}
+
+// Confirmation holds parsed RFC 7800 confirmation (`cnf`) claim fields.
+type Confirmation struct {
+	JKT     string
+	X5TS256 string
+}
+
+// IssuerConfig configures a trusted JWT issuer and its verification policy.
+type IssuerConfig struct {
+	Issuer              string            `mapstructure:"issuer" json:"issuer"`
+	Audiences           []string          `mapstructure:"audiences" json:"audiences"`
+	JWKS                JWKSConfig        `mapstructure:"jwks" json:"jwks"`
+	AllowedAlgs         []string          `mapstructure:"allowed_algs" json:"allowed_algs"`
+	RequireConfirmation bool              `mapstructure:"require_cnf" json:"require_cnf"`
+	ConfirmationMethods []string          `mapstructure:"confirmation_methods" json:"confirmation_methods"`
+	ClaimMapping        map[string]string `mapstructure:"claim_mapping" json:"claim_mapping"`
+	Namespaces          []string          `mapstructure:"namespaces" json:"namespaces"`
+}
+
+// JWKSConfig configures how verification keys are resolved and pinned for an issuer.
+type JWKSConfig struct {
+	Discovery         *bool    `mapstructure:"discovery" json:"discovery"`
+	JWKSURI           string   `mapstructure:"jwks_uri" json:"jwks_uri"`
+	PinnedKeysFile    string   `mapstructure:"pinned_keys_file" json:"pinned_keys_file"`
+	PinnedKeysJSON    string   `mapstructure:"pinned_keys_json" json:"pinned_keys_json"`
+	PinnedThumbprints []string `mapstructure:"pinned_thumbprints" json:"pinned_thumbprints"`
+}
+
+// JWKThumbprintSHA256 computes the RFC 7638 SHA-256 JWK thumbprint encoded as
+// unpadded base64url (matching RFC 7638 §3.1 and RFC 9449 cnf.jkt).
+func JWKThumbprintSHA256(key jwk.Key) (string, error) {
+	if key == nil {
+		return "", errors.New("cannot compute thumbprint for nil JWK")
+	}
+	tp, err := key.Thumbprint(crypto.SHA256)
+	if err != nil {
+		return "", fmt.Errorf("compute RFC 7638 SHA-256 thumbprint: %w", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(tp), nil
+}
+
+// ParseConfirmation parses an RFC 7800 `cnf` claim from a JWT when present.
+// It returns (nil, nil) when the token does not contain a `cnf` claim.
+func ParseConfirmation(token jwt.Token) (*Confirmation, error) {
+	if token == nil {
+		return nil, nil
+	}
+	rawCNF, ok := token.Get("cnf")
+	if !ok {
+		return nil, nil
+	}
+	cnfMap, ok := rawCNF.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("%w: cnf claim must be an object", ErrInvalidConfirmation)
+	}
+
+	var confirmed Confirmation
+	if rawJKT, exists := cnfMap[ConfirmationMethodJKT]; exists {
+		jkt, ok := rawJKT.(string)
+		if !ok || strings.TrimSpace(jkt) == "" {
+			return nil, fmt.Errorf("%w: cnf.jkt must be a non-empty string", ErrInvalidConfirmation)
+		}
+		confirmed.JKT = jkt
+	}
+	if rawX5T, exists := cnfMap[ConfirmationMethodX5TS256]; exists {
+		x5t, ok := rawX5T.(string)
+		if !ok || strings.TrimSpace(x5t) == "" {
+			return nil, fmt.Errorf("%w: cnf.x5t#S256 must be a non-empty string", ErrInvalidConfirmation)
+		}
+		confirmed.X5TS256 = x5t
+	}
+	return &confirmed, nil
+}
+
+// NewPinnedIssuerVerifier creates an offline Verifier backed strictly by static
+// pinned JWKS material (PinnedKeysJSON and/or PinnedKeysFile) and optional
+// RFC 7638 SHA-256 JWK thumbprint pins. It makes zero network calls.
+func NewPinnedIssuerVerifier(cfg IssuerConfig) (Verifier, error) {
+	return NewPinnedIssuerVerifierWithSkew(cfg, 0)
+}
+
+// NewPinnedIssuerVerifierWithSkew creates an offline pinned-key Verifier with
+// the specified acceptable clock skew for exp/nbf/iat validation.
+func NewPinnedIssuerVerifierWithSkew(cfg IssuerConfig, skew time.Duration) (Verifier, error) {
+	if cfg.JWKS.Discovery != nil && *cfg.JWKS.Discovery {
+		return nil, fmt.Errorf("%w: pinned issuer verifier requires jwks.discovery to be false or unset", ErrInvalidIssuerConfig)
+	}
+	if strings.TrimSpace(cfg.JWKS.JWKSURI) != "" {
+		return nil, fmt.Errorf("%w: pinned issuer verifier cannot be combined with jwks.jwks_uri", ErrInvalidIssuerConfig)
+	}
+
+	pinnedJSON := strings.TrimSpace(cfg.JWKS.PinnedKeysJSON)
+	pinnedFile := strings.TrimSpace(cfg.JWKS.PinnedKeysFile)
+	if pinnedJSON == "" && pinnedFile == "" {
+		return nil, fmt.Errorf("%w: pinned issuer verifier requires jwks.pinned_keys_json or jwks.pinned_keys_file", ErrInvalidIssuerConfig)
+	}
+
+	keySet := jwk.NewSet()
+	if pinnedFile != "" {
+		data, err := os.ReadFile(pinnedFile)
+		if err != nil {
+			return nil, fmt.Errorf("%w: read jwks.pinned_keys_file %q: %w", ErrInvalidIssuerConfig, pinnedFile, err)
+		}
+		if err := appendPublicKeys(keySet, data); err != nil {
+			return nil, fmt.Errorf("%w: parse jwks.pinned_keys_file %q: %w", ErrInvalidIssuerConfig, pinnedFile, err)
+		}
+	}
+	if pinnedJSON != "" {
+		if err := appendPublicKeys(keySet, []byte(pinnedJSON)); err != nil {
+			return nil, fmt.Errorf("%w: parse jwks.pinned_keys_json: %w", ErrInvalidIssuerConfig, err)
+		}
+	}
+	if keySet.Len() == 0 {
+		return nil, fmt.Errorf("%w: pinned JWKS contains no usable verification keys", ErrInvalidIssuerConfig)
+	}
+
+	pinnedThumbprints, err := normalizeThumbprints(cfg.JWKS.PinnedThumbprints)
+	if err != nil {
+		return nil, err
+	}
+	if len(pinnedThumbprints) > 0 {
+		filtered, err := filterKeySetByThumbprints(keySet, pinnedThumbprints)
+		if err != nil {
+			return nil, err
+		}
+		if filtered.Len() == 0 {
+			return nil, fmt.Errorf("%w: none of the %d pinned JWKS keys matched configured pinned_thumbprints", ErrThumbprintMismatch, keySet.Len())
+		}
+		keySet = filtered
+	}
+
+	return NewKeySetVerifier(cfg, keySet, skew)
+}
+
+// NewKeySetVerifier creates a Verifier enforcing cfg's verification policy
+// against keySet (which may be a static jwk.Set or a refreshing jwk.CachedSet).
+func NewKeySetVerifier(cfg IssuerConfig, keySet jwk.Set, skew time.Duration) (Verifier, error) {
+	issuer := strings.TrimSpace(cfg.Issuer)
+	if issuer == "" {
+		return nil, fmt.Errorf("%w: issuer is required", ErrInvalidIssuerConfig)
+	}
+	if keySet == nil {
+		return nil, fmt.Errorf("%w: key set is required", ErrInvalidIssuerConfig)
+	}
+
+	audiences, err := normalizeAudiences(cfg.Audiences)
+	if err != nil {
+		return nil, err
+	}
+	allowedAlgs, err := normalizeAllowedAlgs(cfg.AllowedAlgs)
+	if err != nil {
+		return nil, err
+	}
+	pinnedThumbprints, err := normalizeThumbprints(cfg.JWKS.PinnedThumbprints)
+	if err != nil {
+		return nil, err
+	}
+	confirmationMethods, err := normalizeConfirmationMethods(cfg.ConfirmationMethods)
+	if err != nil {
+		return nil, err
+	}
+
+	var claimMapping map[string]string
+	if len(cfg.ClaimMapping) > 0 {
+		claimMapping = make(map[string]string, len(cfg.ClaimMapping))
+		for k, v := range cfg.ClaimMapping {
+			target := strings.TrimSpace(k)
+			source := strings.TrimSpace(v)
+			if target == "" || source == "" {
+				return nil, fmt.Errorf("%w: claim_mapping keys and values must be non-empty", ErrInvalidIssuerConfig)
+			}
+			claimMapping[target] = source
+		}
+	}
+
+	var namespaces []string
+	if len(cfg.Namespaces) > 0 {
+		namespaces = make([]string, 0, len(cfg.Namespaces))
+		for _, ns := range cfg.Namespaces {
+			trimmed := strings.TrimSpace(ns)
+			if trimmed == "" {
+				return nil, fmt.Errorf("%w: namespaces entries must be non-empty", ErrInvalidIssuerConfig)
+			}
+			namespaces = append(namespaces, trimmed)
+		}
+	}
+
+	if skew < 0 {
+		skew = 0
+	}
+
+	return &keySetVerifier{
+		issuer:              issuer,
+		audiences:           audiences,
+		keySet:              keySet,
+		allowedAlgs:         allowedAlgs,
+		pinnedThumbprints:   pinnedThumbprints,
+		requireConfirmation: cfg.RequireConfirmation,
+		confirmationMethods: confirmationMethods,
+		claimMapping:        claimMapping,
+		namespaces:          namespaces,
+		skew:                skew,
+	}, nil
+}
+
+type keySetVerifier struct {
+	issuer              string
+	audiences           map[string]struct{}
+	keySet              jwk.Set
+	allowedAlgs         map[jwa.SignatureAlgorithm]struct{}
+	pinnedThumbprints   map[string]struct{}
+	requireConfirmation bool
+	confirmationMethods []string
+	claimMapping        map[string]string
+	namespaces          []string
+	skew                time.Duration
+}
+
+func (v *keySetVerifier) Accepts(iss string) bool {
+	return iss != "" && iss == v.issuer
+}
+
+func (v *keySetVerifier) VerifyAccessToken(ctx context.Context, raw string) (VerifiedToken, error) {
+	if raw == "" {
+		return VerifiedToken{}, errors.New("access token is empty")
+	}
+
+	msg, err := jws.Parse([]byte(raw))
+	if err != nil {
+		return VerifiedToken{}, fmt.Errorf("parse JWS envelope: %w", err)
+	}
+	if len(msg.Signatures()) != 1 {
+		return VerifiedToken{}, fmt.Errorf("expected exactly 1 JWS signature, got %d", len(msg.Signatures()))
+	}
+
+	hdr := msg.Signatures()[0].ProtectedHeaders()
+	alg := hdr.Algorithm()
+	if alg == "" || alg == jwa.NoSignature {
+		return VerifiedToken{}, fmt.Errorf("%w: missing or none algorithm", ErrDisallowedAlgorithm)
+	}
+	if _, ok := v.allowedAlgs[alg]; !ok {
+		return VerifiedToken{}, fmt.Errorf("%w: %q", ErrDisallowedAlgorithm, alg)
+	}
+
+	candidates, sawKeys, matchedAnyThumbprint, err := v.candidateKeys(ctx, alg, hdr.KeyID())
+	if err != nil {
+		return VerifiedToken{}, err
+	}
+	if len(candidates) == 0 {
+		if len(v.pinnedThumbprints) > 0 && sawKeys && !matchedAnyThumbprint {
+			return VerifiedToken{}, ErrThumbprintMismatch
+		}
+		return VerifiedToken{}, fmt.Errorf("no matching verification key found for issuer %q (alg=%s, kid=%q)", v.issuer, alg, hdr.KeyID())
+	}
+
+	var (
+		verified jwt.Token
+		lastErr  error
+	)
+	for _, key := range candidates {
+		tok, parseErr := jwt.Parse(
+			[]byte(raw),
+			jwt.WithKey(alg, key),
+			jwt.WithValidate(true),
+			jwt.WithIssuer(v.issuer),
+			jwt.WithAcceptableSkew(v.skew),
+		)
+		if parseErr == nil {
+			verified = tok
+			break
+		}
+		lastErr = parseErr
+	}
+	if verified == nil {
+		return VerifiedToken{}, lastErr
+	}
+
+	if err := v.validateAudience(verified); err != nil {
+		return VerifiedToken{}, err
+	}
+
+	confirmed, err := v.validateConfirmation(verified)
+	if err != nil {
+		return VerifiedToken{}, err
+	}
+
+	claims, err := v.extractClaims(ctx, verified)
+	if err != nil {
+		return VerifiedToken{}, fmt.Errorf("extract token claims: %w", err)
+	}
+
+	return VerifiedToken{
+		Token:      verified,
+		Issuer:     verified.Issuer(),
+		Claims:     claims,
+		Confirmed:  confirmed,
+		Namespaces: slices.Clone(v.namespaces),
+	}, nil
+}
+
+func (v *keySetVerifier) candidateKeys(ctx context.Context, alg jwa.SignatureAlgorithm, kid string) (candidates []jwk.Key, sawKeys bool, matchedThumbprint bool, err error) {
+	var exactKID []jwk.Key
+	var keylessKID []jwk.Key
+
+	for iter := v.keySet.Keys(ctx); iter.Next(ctx); {
+		key, ok := iter.Pair().Value.(jwk.Key)
+		if !ok || key == nil {
+			continue
+		}
+		sawKeys = true
+
+		if use := key.KeyUsage(); use != "" && use != jwk.ForSignature.String() {
+			continue
+		}
+
+		if len(v.pinnedThumbprints) > 0 {
+			tp, tpErr := JWKThumbprintSHA256(key)
+			if tpErr != nil {
+				continue
+			}
+			if _, ok := v.pinnedThumbprints[tp]; !ok {
+				continue
+			}
+			matchedThumbprint = true
+		}
+
+		if keyAlg := key.Algorithm(); keyAlg != nil && keyAlg.String() != "" && keyAlg.String() != alg.String() {
+			continue
+		}
+
+		if !keyCompatibleWithAlg(key, alg) {
+			continue
+		}
+
+		if kid == "" {
+			exactKID = append(exactKID, key)
+			continue
+		}
+
+		switch key.KeyID() {
+		case kid:
+			exactKID = append(exactKID, key)
+		case "":
+			keylessKID = append(keylessKID, key)
+		}
+	}
+
+	if len(exactKID) > 0 {
+		return exactKID, sawKeys, matchedThumbprint, nil
+	}
+	return keylessKID, sawKeys, matchedThumbprint, nil
+}
+
+func (v *keySetVerifier) validateAudience(token jwt.Token) error {
+	if len(v.audiences) == 0 {
+		return nil
+	}
+	for _, aud := range token.Audience() {
+		if _, ok := v.audiences[aud]; ok {
+			return nil
+		}
+	}
+	return fmt.Errorf(`%w: "aud" not satisfied`, ErrAudienceMismatch)
+}
+
+func (v *keySetVerifier) validateConfirmation(token jwt.Token) (*Confirmation, error) {
+	confirmed, err := ParseConfirmation(token)
+	if err != nil {
+		return nil, err
+	}
+	if confirmed == nil {
+		if v.requireConfirmation {
+			return nil, ErrMissingConfirmation
+		}
+		return nil, nil
+	}
+
+	if len(v.confirmationMethods) > 0 {
+		if !confirmationMatchesMethods(confirmed, v.confirmationMethods) {
+			return nil, fmt.Errorf("%w: cnf claim does not satisfy allowed confirmation_methods %v", ErrInvalidConfirmation, v.confirmationMethods)
+		}
+		return confirmed, nil
+	}
+
+	if v.requireConfirmation && confirmed.JKT == "" && confirmed.X5TS256 == "" {
+		return nil, fmt.Errorf("%w: cnf claim contains no supported confirmation method", ErrInvalidConfirmation)
+	}
+	return confirmed, nil
+}
+
+func (v *keySetVerifier) extractClaims(ctx context.Context, token jwt.Token) (map[string]any, error) {
+	claims, err := token.AsMap(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(v.claimMapping) == 0 {
+		return claims, nil
+	}
+
+	for target, source := range v.claimMapping {
+		if val, ok := lookupClaimPath(claims, source); ok {
+			claims[target] = val
+		}
+	}
+	return claims, nil
+}
+
+func lookupClaimPath(claims map[string]any, path string) (any, bool) {
+	if val, ok := claims[path]; ok {
+		return val, true
+	}
+	parts := strings.Split(path, ".")
+	var current any = claims
+	for _, part := range parts {
+		m, ok := current.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		val, exists := m[part]
+		if !exists {
+			return nil, false
+		}
+		current = val
+	}
+	return current, true
+}
+
+func confirmationMatchesMethods(confirmed *Confirmation, methods []string) bool {
+	if confirmed == nil {
+		return false
+	}
+	for _, method := range methods {
+		switch method {
+		case ConfirmationMethodJKT:
+			if confirmed.JKT != "" {
+				return true
+			}
+		case ConfirmationMethodX5TS256:
+			if confirmed.X5TS256 != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func appendPublicKeys(dst jwk.Set, raw []byte) error {
+	parsed, err := jwk.Parse(raw)
+	if err != nil {
+		return err
+	}
+	for iter := parsed.Keys(context.Background()); iter.Next(context.Background()); {
+		key, ok := iter.Pair().Value.(jwk.Key)
+		if !ok || key == nil {
+			continue
+		}
+		if key.KeyType() == jwa.OctetSeq {
+			return errors.New("symmetric (oct) keys are not supported for pinned JWKS verification")
+		}
+		pub, err := jwk.PublicKeyOf(key)
+		if err != nil {
+			return fmt.Errorf("extract public key: %w", err)
+		}
+		if err := dst.AddKey(pub); err != nil {
+			return fmt.Errorf("add key to set: %w", err)
+		}
+	}
+	return nil
+}
+
+func filterKeySetByThumbprints(src jwk.Set, allowed map[string]struct{}) (jwk.Set, error) {
+	dst := jwk.NewSet()
+	for iter := src.Keys(context.Background()); iter.Next(context.Background()); {
+		key, ok := iter.Pair().Value.(jwk.Key)
+		if !ok || key == nil {
+			continue
+		}
+		tp, err := JWKThumbprintSHA256(key)
+		if err != nil {
+			return nil, err
+		}
+		if _, match := allowed[tp]; match {
+			if err := dst.AddKey(key); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return dst, nil
+}
+
+func normalizeAudiences(audiences []string) (map[string]struct{}, error) {
+	result := make(map[string]struct{}, len(audiences))
+	for _, aud := range audiences {
+		trimmed := strings.TrimSpace(aud)
+		if trimmed == "" {
+			return nil, fmt.Errorf("%w: audience entries must be non-empty", ErrInvalidIssuerConfig)
+		}
+		result[trimmed] = struct{}{}
+	}
+	if len(result) == 0 {
+		return nil, fmt.Errorf("%w: at least one audience is required", ErrInvalidIssuerConfig)
+	}
+	return result, nil
+}
+
+func normalizeAllowedAlgs(algs []string) (map[jwa.SignatureAlgorithm]struct{}, error) {
+	if len(algs) == 0 {
+		out := make(map[jwa.SignatureAlgorithm]struct{}, len(defaultAsymmetricAlgorithms))
+		for alg := range defaultAsymmetricAlgorithms {
+			out[alg] = struct{}{}
+		}
+		return out, nil
+	}
+
+	out := make(map[jwa.SignatureAlgorithm]struct{}, len(algs))
+	for _, rawAlg := range algs {
+		trimmed := strings.TrimSpace(rawAlg)
+		if trimmed == "" || strings.EqualFold(trimmed, jwa.NoSignature.String()) {
+			return nil, fmt.Errorf("%w: algorithm %q is not allowed", ErrInvalidIssuerConfig, rawAlg)
+		}
+		var alg jwa.SignatureAlgorithm
+		if err := alg.Accept(trimmed); err != nil {
+			return nil, fmt.Errorf("%w: unsupported algorithm %q", ErrInvalidIssuerConfig, rawAlg)
+		}
+		if _, supported := defaultAsymmetricAlgorithms[alg]; !supported {
+			return nil, fmt.Errorf("%w: asymmetric algorithm required, got %q", ErrInvalidIssuerConfig, rawAlg)
+		}
+		out[alg] = struct{}{}
+	}
+	return out, nil
+}
+
+func normalizeThumbprints(thumbprints []string) (map[string]struct{}, error) {
+	if len(thumbprints) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]struct{}, len(thumbprints))
+	for _, tp := range thumbprints {
+		trimmed := strings.TrimSpace(tp)
+		if trimmed == "" {
+			return nil, fmt.Errorf("%w: pinned_thumbprints entries must be non-empty", ErrInvalidIssuerConfig)
+		}
+		out[trimmed] = struct{}{}
+	}
+	return out, nil
+}
+
+func normalizeConfirmationMethods(methods []string) ([]string, error) {
+	if len(methods) == 0 {
+		return nil, nil
+	}
+	out := make([]string, 0, len(methods))
+	for _, m := range methods {
+		trimmed := strings.TrimSpace(m)
+		switch trimmed {
+		case ConfirmationMethodJKT, ConfirmationMethodX5TS256:
+			if !slices.Contains(out, trimmed) {
+				out = append(out, trimmed)
+			}
+		default:
+			return nil, fmt.Errorf("%w: unsupported confirmation method %q", ErrInvalidIssuerConfig, m)
+		}
+	}
+	return out, nil
+}
+
+type ellipticCurveKey interface {
+	Crv() jwa.EllipticCurveAlgorithm
+}
+
+func keyCompatibleWithAlg(key jwk.Key, alg jwa.SignatureAlgorithm) bool {
+	switch alg {
+	case jwa.RS256, jwa.RS384, jwa.RS512, jwa.PS256, jwa.PS384, jwa.PS512:
+		return key.KeyType() == jwa.RSA
+	case jwa.ES256:
+		ecKey, ok := key.(ellipticCurveKey)
+		return key.KeyType() == jwa.EC && ok && ecKey.Crv() == jwa.P256
+	case jwa.ES384:
+		ecKey, ok := key.(ellipticCurveKey)
+		return key.KeyType() == jwa.EC && ok && ecKey.Crv() == jwa.P384
+	case jwa.ES512:
+		ecKey, ok := key.(ellipticCurveKey)
+		return key.KeyType() == jwa.EC && ok && ecKey.Crv() == jwa.P521
+	case jwa.EdDSA:
+		okpKey, ok := key.(ellipticCurveKey)
+		return key.KeyType() == jwa.OKP && ok && okpKey.Crv() == jwa.Ed25519
+	default:
+		return false
+	}
+}

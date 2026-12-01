@@ -10,6 +10,7 @@ import (
 	"connectrpc.com/connect"
 	connectv2 "connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+	"github.com/lestrrat-go/jwx/v2/jwt"
 	"github.com/opentdf/platform/protocol/go/kas"
 	"github.com/opentdf/platform/protocol/go/kas/kasconnect"
 	"github.com/opentdf/platform/protocol/go/kas/kasconnectv2"
@@ -139,4 +140,51 @@ func (s *AuthSuite) Test_IPCServerInterceptorV2() {
 
 		s.Equal(connect.CodeUnauthenticated, connect.CodeOf(err))
 	})
+}
+
+func (s *AuthSuite) Test_IPCReusesParsedAccessToken() {
+	auth := &Authentication{logger: s.auth.logger, ipcTokens: &ipcTokenHandoff{}}
+	server := connectv2.NewServer(auth.IPCServerInterceptorV2())
+	var received jwt.Token
+	server.Register(connectv2.Method{
+		Spec: connectv2.Spec{Procedure: gateTestGetProc, StreamType: connectv2.StreamTypeUnary},
+		Handler: func(ctx context.Context, _ connectv2.Spec, stream connectv2.ServerStream) error {
+			if err := stream.Receive(&emptypb.Empty{}); err != nil {
+				return err
+			}
+			received = ctxAuth.GetAccessTokenFromContext(ctx, auth.logger)
+			return stream.Send(&emptypb.Empty{})
+		},
+	})
+	srv := s.newV2Server(server, new(atomic.Int64))
+	client := connect.NewClient[emptypb.Empty, emptypb.Empty](srv.Client(), memhttpBaseURL(srv)+gateTestGetProc,
+		connect.WithInterceptors(auth.IPCMetadataClientInterceptor(auth.logger)))
+
+	parsed, err := jwt.NewBuilder().Subject("ipc-user").Build()
+	s.Require().NoError(err)
+	raw, err := jwt.Sign(parsed, jwt.WithInsecureNoSignature())
+	s.Require().NoError(err)
+	ctx := ctxAuth.ContextWithAuthNInfo(s.T().Context(), nil, parsed, string(raw))
+	_, err = client.CallUnary(ctx, connect.NewRequest(&emptypb.Empty{}))
+	s.Require().NoError(err)
+	s.Same(parsed, received, "the IPC handler should reuse the authenticated token")
+
+	legacy := connect.NewClient[emptypb.Empty, emptypb.Empty](srv.Client(), memhttpBaseURL(srv)+gateTestGetProc)
+	req := connect.NewRequest(&emptypb.Empty{})
+	req.Header().Set(canonicalIPCHeaderAccessToken, string(raw))
+	_, err = legacy.CallUnary(s.T().Context(), req)
+	s.Require().NoError(err)
+	s.Require().NotNil(received)
+	s.Equal("ipc-user", received.Subject(), "metadata-only callers can still recover their auth context")
+	s.NotSame(parsed, received)
+
+	// A handoff cannot substitute for authentication on an IPC reauth route.
+	auth.ipcReauthRoutes = []string{rewrapProcedure}
+	reauthServer := connectv2.NewServer(auth.IPCServerInterceptorV2())
+	kasconnectv2.RegisterAccessServiceHandler(reauthServer, fakeAccessServiceV2{record: &kasRecord{}})
+	reauthSrv := s.newV2Server(reauthServer, new(atomic.Int64))
+	kasClient := kasconnect.NewAccessServiceClient(reauthSrv.Client(), memhttpBaseURL(reauthSrv),
+		connect.WithInterceptors(auth.IPCMetadataClientInterceptor(auth.logger)))
+	_, err = kasClient.Rewrap(ctx, connect.NewRequest(&kas.RewrapRequest{}))
+	s.Equal(connect.CodeUnauthenticated, connect.CodeOf(err))
 }

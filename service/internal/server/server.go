@@ -277,6 +277,7 @@ https://github.com/valyala/fasthttp/blob/master/fasthttputil/inmemory_listener.g
 type inProcessServer struct {
 	srv                *memhttp.Server
 	logger             *logger.Logger
+	authenticator      *auth.Authentication
 	maxCallRecvMsgSize int
 	maxCallSendMsgSize int
 	*ConnectRPC
@@ -370,6 +371,7 @@ func NewOpenTDFServer(config Config, logger *logger.Logger, cacheManager *cache.
 		maxRecvMsgSize:    config.GRPC.MaxRecvMsgSizeBytes,
 		ConnectRPCInProcess: &inProcessServer{
 			logger:             logger.With("ipc_server", "true"),
+			authenticator:      authN,
 			srv:                memhttp.New(connectRPCIpc.Mux),
 			maxCallRecvMsgSize: config.GRPC.MaxCallRecvMsgSizeBytes,
 			maxCallSendMsgSize: config.GRPC.MaxCallSendMsgSizeBytes,
@@ -706,7 +708,7 @@ func (s inProcessServer) Conn() *sdk.ConnectRPCConnection {
 	clientInterceptors = append(clientInterceptors, sdkAudit.MetadataAddingConnectInterceptor())
 
 	// Add IPC metadata transfer interceptor (transfers gRPC metadata to Connect headers)
-	clientInterceptors = append(clientInterceptors, auth.IPCMetadataClientInterceptor(s.logger))
+	clientInterceptors = append(clientInterceptors, s.authenticator.IPCMetadataClientInterceptor(s.logger))
 
 	conn := sdk.ConnectRPCConnection{
 		Client:   s.srv.Client(),

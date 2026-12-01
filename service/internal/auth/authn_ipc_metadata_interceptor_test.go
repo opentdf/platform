@@ -81,7 +81,8 @@ func TestIPCMetadataClientInterceptor(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			interceptor := IPCMetadataClientInterceptor(testLogger)
+			var auth *Authentication
+			interceptor := auth.IPCMetadataClientInterceptor(testLogger)
 
 			// Create a mock request
 			ctx := tt.setupContext(t.Context())
@@ -138,7 +139,8 @@ func TestIPCMetadataClientInterceptor_Integration(t *testing.T) {
 
 		ctx = metadata.NewIncomingContext(ctx, md)
 
-		interceptor := IPCMetadataClientInterceptor(testLogger)
+		var auth *Authentication
+		interceptor := auth.IPCMetadataClientInterceptor(testLogger)
 
 		req := connect.NewRequest(&kas.PublicKeyRequest{})
 
@@ -366,7 +368,8 @@ func TestRehydrateIPCAuthContextPreservesExistingJWK(t *testing.T) {
 	ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs(ctxAuth.AccessTokenKey, string(rawToken)))
 	ctx = ctxAuth.ContextWithAuthNInfo(ctx, mockJWK, nil, "")
 
-	rehydratedCtx, err := rehydrateIPCAuthContext(ctx, testLogger)
+	auth := Authentication{logger: testLogger}
+	rehydratedCtx, err := auth.rehydrateIPCAuthContext(ctx, "")
 	require.NoError(t, err)
 	require.Same(t, mockJWK, ctxAuth.GetJWKFromContext(rehydratedCtx, testLogger))
 
@@ -374,4 +377,16 @@ func TestRehydrateIPCAuthContextPreservesExistingJWK(t *testing.T) {
 	require.NotNil(t, retrievedJWT)
 	assert.Equal(t, "rehydrated-user", retrievedJWT.Subject())
 	assert.Equal(t, string(rawToken), ctxAuth.GetRawAccessTokenFromContext(rehydratedCtx, testLogger))
+}
+
+func TestIPCTokenHandoffIsSingleUseAndBoundToRawToken(t *testing.T) {
+	handoff := &ipcTokenHandoff{}
+	parsed := jwt.New()
+	handoff.pending.Store("1", ipcAccessToken{raw: "first", parsed: parsed})
+	assert.Nil(t, handoff.take("1", "different"))
+	assert.Nil(t, handoff.take("1", "first"), "a mismatched reference must not be reusable")
+
+	handoff.pending.Store("2", ipcAccessToken{raw: "second", parsed: parsed})
+	assert.Same(t, parsed, handoff.take("2", "second"))
+	assert.Nil(t, handoff.take("2", "second"))
 }

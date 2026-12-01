@@ -16,6 +16,7 @@ import (
 	"path"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -69,6 +70,7 @@ var (
 
 	canonicalIPCHeaderClientID    = http.CanonicalHeaderKey("x-ipc-auth-client-id")
 	canonicalIPCHeaderAccessToken = http.CanonicalHeaderKey("x-ipc-access-token")
+	canonicalIPCHeaderTokenRef    = http.CanonicalHeaderKey("x-ipc-access-token-ref")
 
 	// errNoResourceContext indicates no resolver is registered or resource authorization is not supported.
 	// This is not an error condition - it means resource-level authorization is not applicable.
@@ -111,6 +113,7 @@ type Authentication struct {
 	publicRoutes []string
 	// IPC Reauthorization Routes
 	ipcReauthRoutes []string
+	ipcTokens       *ipcTokenHandoff
 	// Custom Logger
 	logger *logger.Logger
 	// DPoP nonce management
@@ -214,6 +217,7 @@ func NewAuthenticator(ctx context.Context, cfg Config, logger *logger.Logger, we
 		strictDPoPHTU:    cfg.DPoP.strictHTU(),
 		logger:           logger,
 		dpopNonceManager: newDPoPNonceManager(cfg.DPoP.RequireNonce, cfg.DPoP.NonceExpiration),
+		ipcTokens:        &ipcTokenHandoff{},
 		// Remember DPoP `jti` values for as long as a proof can pass the `iat`
 		// checks so a captured proof cannot be replayed.
 		dpopReplayCache: newDPoPReplayCache(cfg.dpopReplayTTL()),
@@ -871,8 +875,32 @@ func roleRequestForConnectProcedure(issuer, procedure string) (authz.RoleRequest
 	}, nil
 }
 
-// IPCMetadataClientInterceptor transfers gRPC outgoing metadata to Connect request headers for IPC calls
-func IPCMetadataClientInterceptor(log *logger.Logger) connect.UnaryInterceptorFunc {
+// ipcTokenHandoff carries parsed tokens across the private HTTP transport.
+// A reference belongs to one call and is removed on receipt or when the call returns.
+type ipcTokenHandoff struct {
+	next    atomic.Uint64
+	pending sync.Map // decimal call reference -> ipcAccessToken
+}
+
+type ipcAccessToken struct {
+	raw    string
+	parsed jwt.Token
+}
+
+func (h *ipcTokenHandoff) take(ref, raw string) jwt.Token {
+	if h == nil || ref == "" {
+		return nil
+	}
+	value, _ := h.pending.LoadAndDelete(ref)
+	if token, ok := value.(ipcAccessToken); ok && token.raw == raw {
+		return token.parsed
+	}
+	return nil
+}
+
+// IPCMetadataClientInterceptor transfers authentication metadata to the private
+// Connect client. A nil authenticator still forwards the original metadata.
+func (a *Authentication) IPCMetadataClientInterceptor(log *logger.Logger) connect.UnaryInterceptorFunc {
 	return connect.UnaryInterceptorFunc(func(next connect.UnaryFunc) connect.UnaryFunc {
 		return connect.UnaryFunc(func(
 			ctx context.Context,
@@ -899,21 +927,35 @@ func IPCMetadataClientInterceptor(log *logger.Logger) connect.UnaryInterceptorFu
 				req.Header().Add(canonicalIPCHeaderClientID, clientID)
 			}
 
+			// Only this interceptor can supply the reference for this call.
+			req.Header().Del(canonicalIPCHeaderTokenRef)
 			authToken := ctxAuth.GetRawAccessTokenFromContext(ctx, log)
-			if authToken != "" {
-				req.Header().Add(canonicalIPCHeaderAccessToken, authToken)
+			if authToken == "" {
+				return next(ctx, req)
 			}
+			req.Header().Add(canonicalIPCHeaderAccessToken, authToken)
+
+			parsed := ctxAuth.GetAccessTokenFromContext(ctx, log)
+			if a == nil || a.ipcTokens == nil || parsed == nil {
+				return next(ctx, req)
+			}
+			ref := strconv.FormatUint(a.ipcTokens.next.Add(1), 10)
+			a.ipcTokens.pending.Store(ref, ipcAccessToken{raw: authToken, parsed: parsed})
+			defer a.ipcTokens.pending.Delete(ref)
+			req.Header().Set(canonicalIPCHeaderTokenRef, ref)
 
 			return next(ctx, req)
 		})
 	})
 }
 
-// rehydrateIPCAuthContext reconstructs pkg/auth context from propagated IPC metadata.
+// rehydrateIPCAuthContext reconstructs pkg/auth context from propagated IPC metadata,
+// reusing the parsed token when it was handed off by the in-process client.
 // It only transports an already-authenticated token across an internal hop; it does not
 // validate the token again. Network-facing requests must continue to rely on the
 // ConnectUnaryServerInterceptor auth middleware for validation.
-func rehydrateIPCAuthContext(ctx context.Context, l *logger.Logger) (context.Context, error) {
+func (a Authentication) rehydrateIPCAuthContext(ctx context.Context, ref string) (context.Context, error) {
+	l := a.logger
 	if ctxAuth.GetAccessTokenFromContext(ctx, l) != nil && ctxAuth.GetRawAccessTokenFromContext(ctx, l) != "" {
 		return ctx, nil
 	}
@@ -926,6 +968,10 @@ func rehydrateIPCAuthContext(ctx context.Context, l *logger.Logger) (context.Con
 	rawToken := rawAccessTokenFromIncomingMetadata(md)
 	if rawToken == "" {
 		return ctx, nil
+	}
+
+	if parsed := a.ipcTokens.take(ref, rawToken); parsed != nil {
+		return ctxAuth.ContextWithAuthNInfo(ctx, ctxAuth.GetJWKFromContext(ctx, l), parsed, rawToken), nil
 	}
 
 	parsed, err := jwt.Parse([]byte(rawToken), jwt.WithVerify(false), jwt.WithValidate(false))
@@ -1004,7 +1050,7 @@ func (a Authentication) ipcServerContext(ctx context.Context, procedure string, 
 	if err != nil {
 		return nil, err
 	}
-	nextCtx, err = rehydrateIPCAuthContext(nextCtx, a.logger)
+	nextCtx, err = a.rehydrateIPCAuthContext(nextCtx, header.Get(canonicalIPCHeaderTokenRef))
 	if err != nil {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid IPC authentication context"))
 	}

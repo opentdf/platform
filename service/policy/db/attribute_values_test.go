@@ -11,7 +11,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/opentdf/platform/protocol/go/policy"
 	"github.com/opentdf/platform/protocol/go/policy/attributes"
 	"github.com/opentdf/platform/service/logger"
@@ -203,19 +202,20 @@ func (f *fakeAttributeValueDB) QueryRow(_ context.Context, sql string, args ...a
 			if err != nil {
 				return err
 			}
-			*(dest[0].(*string)) = f.attrID
-			*(dest[1].(*string)) = "clearance"
-			*(dest[2].(*AttributeDefinitionRule)) = f.rule
-			*(dest[3].(*bool)) = false
-			*(dest[4].(*[]byte)) = []byte(`{}`)
-			*(dest[5].(*string)) = f.namespaceID
-			*(dest[6].(*bool)) = true
-			*(dest[7].(*pgtype.Text)) = pgtypeText("example.com")
-			*(dest[8].(*[]byte)) = valsJSON
-			*(dest[9].(*[]byte)) = nil
-			*(dest[10].(*pgtype.Text)) = pgtypeText("https://example.com/attr/clearance")
-			*(dest[11].(*[]byte)) = nil
-			return nil
+			return errors.Join(
+				assignScan(dest[0], f.attrID),
+				assignScan(dest[1], "clearance"),
+				assignScan(dest[2], f.rule),
+				assignScan(dest[3], false),
+				assignScan(dest[4], []byte(`{}`)),
+				assignScan(dest[5], f.namespaceID),
+				assignScan(dest[6], true),
+				assignScan(dest[7], pgtypeText("example.com")),
+				assignScan(dest[8], valsJSON),
+				assignScan(dest[9], []byte(nil)),
+				assignScan(dest[10], pgtypeText("https://example.com/attr/clearance")),
+				assignScan(dest[11], []byte(nil)),
+			)
 		}}
 
 	case strings.Contains(sql, "name: createAttributeValue :one"):
@@ -228,23 +228,23 @@ func (f *fakeAttributeValueDB) QueryRow(_ context.Context, sql string, args ...a
 		// Simulate the Postgres AFTER INSERT trigger appending NEW.id to values_order.
 		f.valuesOrder = append(f.valuesOrder, f.nextCreatedID)
 		return fakeRow{scanFn: func(dest ...any) error {
-			*(dest[0].(*string)) = f.nextCreatedID
-			return nil
+			return assignScan(dest[0], f.nextCreatedID)
 		}}
 
 	case strings.Contains(sql, "name: getAttributeValue :one"):
 		return fakeRow{scanFn: func(dest ...any) error {
-			*(dest[0].(*string)) = f.nextCreatedID
-			*(dest[1].(*string)) = f.createdValue
-			*(dest[2].(*bool)) = true
-			*(dest[3].(*[]byte)) = []byte(`{}`)
-			*(dest[4].(*string)) = f.attrID
-			*(dest[5].(*pgtype.Text)) = pgtypeText("https://example.com/attr/clearance/value/" + f.createdValue)
-			*(dest[6].(*[]byte)) = nil
-			*(dest[7].(*[]byte)) = nil
-			*(dest[8].(*[]byte)) = nil
-			*(dest[9].(*[]byte)) = nil
-			return nil
+			return errors.Join(
+				assignScan(dest[0], f.nextCreatedID),
+				assignScan(dest[1], f.createdValue),
+				assignScan(dest[2], true),
+				assignScan(dest[3], []byte(`{}`)),
+				assignScan(dest[4], f.attrID),
+				assignScan(dest[5], pgtypeText("https://example.com/attr/clearance/value/"+f.createdValue)),
+				assignScan(dest[6], []byte(nil)),
+				assignScan(dest[7], []byte(nil)),
+				assignScan(dest[8], []byte(nil)),
+				assignScan(dest[9], []byte(nil)),
+			)
 		}}
 
 	default:
@@ -397,4 +397,13 @@ func TestPolicyDBClient_CreateAttributeValue_HierarchyPosition(t *testing.T) {
 			assert.Equal(t, []string{idTop, idSec}, fake.valuesOrder)
 		})
 	}
+}
+
+func assignScan[T any](dst any, val T) error {
+	ptr, ok := dst.(*T)
+	if !ok {
+		return fmt.Errorf("scan dest: got %T, want %T", dst, (*T)(nil))
+	}
+	*ptr = val
+	return nil
 }

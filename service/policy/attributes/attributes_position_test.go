@@ -62,7 +62,15 @@ func (tx *stubTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.Com
 }
 
 func (tx *stubTx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	return tx.pg.Query(ctx, sql, args...)
+	rows, err := tx.pg.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	return rows, nil
 }
 
 func (tx *stubTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
@@ -133,19 +141,20 @@ func (s *stubPgx) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
 			if err != nil {
 				return err
 			}
-			*(dest[0].(*string)) = s.attrID
-			*(dest[1].(*string)) = "clearance"
-			*(dest[2].(*policydb.AttributeDefinitionRule)) = s.rule
-			*(dest[3].(*bool)) = false
-			*(dest[4].(*[]byte)) = []byte(`{}`)
-			*(dest[5].(*string)) = s.namespaceID
-			*(dest[6].(*bool)) = true
-			*(dest[7].(*pgtype.Text)) = pgtype.Text{String: "example.com", Valid: true}
-			*(dest[8].(*[]byte)) = valsJSON
-			*(dest[9].(*[]byte)) = nil
-			*(dest[10].(*pgtype.Text)) = pgtype.Text{String: "https://example.com/attr/clearance", Valid: true}
-			*(dest[11].(*[]byte)) = nil
-			return nil
+			return errors.Join(
+				assignScan(dest[0], s.attrID),
+				assignScan(dest[1], "clearance"),
+				assignScan(dest[2], s.rule),
+				assignScan(dest[3], false),
+				assignScan(dest[4], []byte(`{}`)),
+				assignScan(dest[5], s.namespaceID),
+				assignScan(dest[6], true),
+				assignScan(dest[7], pgtype.Text{String: "example.com", Valid: true}),
+				assignScan(dest[8], valsJSON),
+				assignScan(dest[9], []byte(nil)),
+				assignScan(dest[10], pgtype.Text{String: "https://example.com/attr/clearance", Valid: true}),
+				assignScan(dest[11], []byte(nil)),
+			)
 		}}
 
 	case strings.Contains(sql, "name: createAttributeValue :one"):
@@ -156,23 +165,23 @@ func (s *stubPgx) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
 		}
 		s.valuesOrder = append(s.valuesOrder, s.nextCreatedID)
 		return stubRow{scanFn: func(dest ...any) error {
-			*(dest[0].(*string)) = s.nextCreatedID
-			return nil
+			return assignScan(dest[0], s.nextCreatedID)
 		}}
 
 	case strings.Contains(sql, "name: getAttributeValue :one"):
 		return stubRow{scanFn: func(dest ...any) error {
-			*(dest[0].(*string)) = s.nextCreatedID
-			*(dest[1].(*string)) = s.createdValue
-			*(dest[2].(*bool)) = true
-			*(dest[3].(*[]byte)) = []byte(`{}`)
-			*(dest[4].(*string)) = s.attrID
-			*(dest[5].(*pgtype.Text)) = pgtype.Text{String: "https://example.com/attr/clearance/value/" + s.createdValue, Valid: true}
-			*(dest[6].(*[]byte)) = nil
-			*(dest[7].(*[]byte)) = nil
-			*(dest[8].(*[]byte)) = nil
-			*(dest[9].(*[]byte)) = nil
-			return nil
+			return errors.Join(
+				assignScan(dest[0], s.nextCreatedID),
+				assignScan(dest[1], s.createdValue),
+				assignScan(dest[2], true),
+				assignScan(dest[3], []byte(`{}`)),
+				assignScan(dest[4], s.attrID),
+				assignScan(dest[5], pgtype.Text{String: "https://example.com/attr/clearance/value/" + s.createdValue, Valid: true}),
+				assignScan(dest[6], []byte(nil)),
+				assignScan(dest[7], []byte(nil)),
+				assignScan(dest[8], []byte(nil)),
+				assignScan(dest[9], []byte(nil)),
+			)
 		}}
 
 	default:
@@ -301,4 +310,13 @@ func TestAttributesService_CreateAttributeValueWithOptions_HierarchyPosition(t *
 		assert.False(t, pg.lastTx.committed)
 		assert.Equal(t, []string{idTop, idSec}, pg.valuesOrder)
 	})
+}
+
+func assignScan[T any](dst any, val T) error {
+	ptr, ok := dst.(*T)
+	if !ok {
+		return fmt.Errorf("scan dest: got %T, want %T", dst, (*T)(nil))
+	}
+	*ptr = val
+	return nil
 }

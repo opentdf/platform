@@ -81,6 +81,14 @@ The command prints the run URL. Poll it with `gh run view <run-id> --repo opentd
 - DCO sign-off is required: use `git commit -S -s -m "feat(scope): summary"` (`-S` = cryptographic signing, `-s` = DCO). See `CONTRIBUTING.md`.
 - PRs should describe changes, include testing notes, and update docs/tests when applicable (see `.github/pull_request_template.md`).
 
+### Backporting
+
+Prefer the automated GitHub Actions workflow (`.github/workflows/backport.yaml`) over manual `git cherry-pick` when backporting a merged PR to a release branch:
+
+- **Before merge**: add the target label `backport release/<target>` (e.g., `backport release/sdk/v0.6` or `backport release/service/v0.10`) to the PR. Labels and release branches are created automatically on `.0` releases (`.github/workflows/create-release-branch.yaml`).
+- **After merge**: add the `backport release/<target>` label to the merged PR and comment `/backport` to trigger the workflow.
+- **Conflicts & signing**: the workflow uses `korthout/backport-action` with `conflict_resolution: draft_commit_conflicts` (opening a draft PR with conflict markers to resolve if cherry-picking fails) and automatically signs the backport commits via the GitHub App.
+
 ## Security & Configuration Tips
 
 - Don’t commit secrets/keys. Use local configs like `opentdf-dev.yaml` and follow `SECURITY.md`.

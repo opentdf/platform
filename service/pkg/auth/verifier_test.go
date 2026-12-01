@@ -9,6 +9,7 @@ import (
 	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -676,8 +677,8 @@ func TestPinnedIssuerVerifier_VerifyAccessToken(t *testing.T) {
 			vt, err := verifier.VerifyAccessToken(t.Context(), tc.buildTok())
 			if tc.wantErr != nil {
 				require.Error(t, err)
-				if tc.wantErr != assert.AnError {
-					assert.ErrorIs(t, err, tc.wantErr)
+				if !errors.Is(tc.wantErr, assert.AnError) {
+					require.ErrorIs(t, err, tc.wantErr)
 				}
 				return
 			}

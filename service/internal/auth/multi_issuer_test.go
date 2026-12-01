@@ -446,8 +446,8 @@ func TestMultiIssuer_RoutingPrimaryOIDCAndOfflinePinnedTDFLiteSTS(t *testing.T) 
 
 			if tc.wantErr != nil {
 				require.Error(t, verifyErr)
-				if tc.wantErr != assert.AnError {
-					assert.ErrorIs(t, verifyErr, tc.wantErr)
+				if !errors.Is(tc.wantErr, assert.AnError) {
+					require.ErrorIs(t, verifyErr, tc.wantErr)
 				}
 				return
 			}
@@ -510,7 +510,7 @@ func TestMultiIssuer_AmbiguousMultiMatchFailsClosed(t *testing.T) {
 
 	_, err = router.Verify(t.Context(), tok)
 	require.Error(t, err)
-	assert.ErrorIs(t, err, pkgauth.ErrAmbiguousIssuer)
+	require.ErrorIs(t, err, pkgauth.ErrAmbiguousIssuer)
 	assert.Zero(t, v1.calls.Load())
 	assert.Zero(t, v2.calls.Load())
 }
@@ -788,6 +788,6 @@ func TestMultiIssuer_MapstructureDecode(t *testing.T) {
 	require.NotNil(t, iss.JWKS.Discovery)
 	assert.False(t, *iss.JWKS.Discovery)
 	assert.Equal(t, "/etc/tdflite/jwks.json", iss.JWKS.PinnedKeysFile)
-	assert.Equal(t, `{"keys":[]}`, iss.JWKS.PinnedKeysJSON)
+	assert.JSONEq(t, `{"keys":[]}`, iss.JWKS.PinnedKeysJSON)
 	assert.Equal(t, []string{"thumbprint-abc"}, iss.JWKS.PinnedThumbprints)
 }

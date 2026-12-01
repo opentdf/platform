@@ -64,7 +64,10 @@ func (v *legacyOIDCVerifier) VerifyAccessToken(ctx context.Context, raw string) 
 	if err != nil {
 		return pkgauth.VerifiedToken{}, err
 	}
-	confirmed, _ := pkgauth.ParseConfirmation(token)
+	var confirmed *pkgauth.Confirmation
+	if cnf, ok, cnfErr := pkgauth.ParseConfirmation(token); cnfErr == nil && ok {
+		confirmed = &cnf
+	}
 
 	return pkgauth.VerifiedToken{
 		Token:     token,
@@ -204,39 +207,32 @@ func newTokenVerifier(
 
 	// Synthesize the legacy single-issuer primary verifier when configured and not
 	// already covered by an explicit entry in cfg.Issuers.
-	if legacyIssuer := strings.TrimSpace(cfg.Issuer); legacyIssuer != "" {
-		_, coveredConfigured := configuredIssuers[legacyIssuer]
-		_, coveredResolved := resolvedIssuers[legacyIssuer]
-		if !coveredConfigured && !coveredResolved {
-			oidcConfig, err := DiscoverOIDCConfiguration(ctx, legacyIssuer, log)
-			if err != nil {
-				return nil, nil, err
-			}
-			effectiveIssuer := legacyIssuer
-			if oidcConfig.Issuer != "" && oidcConfig.Issuer != legacyIssuer {
-				effectiveIssuer = oidcConfig.Issuer
-			}
-			cfg.Issuer = effectiveIssuer
-			if primaryOIDC == nil {
-				primaryOIDC = oidcConfig
-			}
-
-			if _, alreadyResolved := resolvedIssuers[effectiveIssuer]; !alreadyResolved {
-				keySet, err := registerJWKS(oidcConfig.JwksURI)
-				if err != nil {
-					return nil, nil, err
-				}
-				primaryVerifier := &legacyOIDCVerifier{
-					keySet:   keySet,
-					issuer:   effectiveIssuer,
-					audience: cfg.Audience,
-					skew:     cfg.TokenSkew,
-				}
-				resolvedIssuers[effectiveIssuer] = struct{}{}
-				verifiers = append([]pkgauth.Verifier{primaryVerifier}, verifiers...)
-			}
+	legacyIssuer := strings.TrimSpace(cfg.Issuer)
+	switch {
+	case legacyIssuer != "":
+		res, err := synthesizeLegacyIssuerVerifier(
+			ctx,
+			legacyIssuer,
+			cfg.Audience,
+			cfg.TokenSkew,
+			configuredIssuers,
+			resolvedIssuers,
+			registerJWKS,
+			log,
+		)
+		if err != nil {
+			return nil, nil, err
 		}
-	} else if len(cfg.Issuers) > 0 {
+		if res.effectiveIssuer != "" {
+			cfg.Issuer = res.effectiveIssuer
+		}
+		if primaryOIDC == nil && res.oidcConfig != nil {
+			primaryOIDC = res.oidcConfig
+		}
+		if res.verifier != nil {
+			verifiers = append([]pkgauth.Verifier{res.verifier}, verifiers...)
+		}
+	case len(cfg.Issuers) > 0:
 		if primaryOIDC != nil && primaryOIDC.Issuer != "" {
 			cfg.Issuer = primaryOIDC.Issuer
 		} else {
@@ -257,6 +253,60 @@ func newTokenVerifier(
 		oidcConfiguration: cfg,
 		log:               log,
 	}, primaryOIDC, nil
+}
+
+type legacyIssuerResult struct {
+	verifier        pkgauth.Verifier
+	oidcConfig      *OIDCConfiguration
+	effectiveIssuer string
+}
+
+func synthesizeLegacyIssuerVerifier(
+	ctx context.Context,
+	legacyIssuer string,
+	audience string,
+	tokenSkew time.Duration,
+	configuredIssuers map[string]struct{},
+	resolvedIssuers map[string]struct{},
+	registerJWKS func(string) (jwk.Set, error),
+	log *logger.Logger,
+) (legacyIssuerResult, error) {
+	if _, covered := configuredIssuers[legacyIssuer]; covered {
+		return legacyIssuerResult{}, nil
+	}
+	if _, covered := resolvedIssuers[legacyIssuer]; covered {
+		return legacyIssuerResult{}, nil
+	}
+
+	oidcConfig, err := DiscoverOIDCConfiguration(ctx, legacyIssuer, log)
+	if err != nil {
+		return legacyIssuerResult{}, err
+	}
+	effectiveIssuer := legacyIssuer
+	if oidcConfig.Issuer != "" && oidcConfig.Issuer != legacyIssuer {
+		effectiveIssuer = oidcConfig.Issuer
+	}
+
+	res := legacyIssuerResult{
+		oidcConfig:      oidcConfig,
+		effectiveIssuer: effectiveIssuer,
+	}
+	if _, alreadyResolved := resolvedIssuers[effectiveIssuer]; alreadyResolved {
+		return res, nil
+	}
+
+	keySet, err := registerJWKS(oidcConfig.JwksURI)
+	if err != nil {
+		return legacyIssuerResult{}, err
+	}
+	res.verifier = &legacyOIDCVerifier{
+		keySet:   keySet,
+		issuer:   effectiveIssuer,
+		audience: audience,
+		skew:     tokenSkew,
+	}
+	resolvedIssuers[effectiveIssuer] = struct{}{}
+	return res, nil
 }
 
 // NewTokenVerifier creates a reusable verifier backed by the configured IdP(s).
@@ -302,7 +352,7 @@ func (v *TokenVerifier) Verify(ctx context.Context, tokenRaw string) (pkgauth.Ve
 	if v.legacySingle {
 		verified, err := v.verifiers[0].VerifyAccessToken(ctx, tokenRaw)
 		if err != nil {
-			v.warn(ctx, "failed to validate auth token", slog.Any("err", err))
+			v.warnValidationError(ctx, err)
 			return pkgauth.VerifiedToken{}, err
 		}
 		return verified, nil
@@ -310,13 +360,13 @@ func (v *TokenVerifier) Verify(ctx context.Context, tokenRaw string) (pkgauth.Ve
 
 	unverified, err := jwt.ParseInsecure([]byte(tokenRaw))
 	if err != nil {
-		v.warn(ctx, "failed to validate auth token", slog.Any("err", err))
+		v.warnValidationError(ctx, err)
 		return pkgauth.VerifiedToken{}, err
 	}
 
 	iss := unverified.Issuer()
 	if iss == "" {
-		v.warn(ctx, "failed to validate auth token", slog.Any("err", pkgauth.ErrMissingIssuer))
+		v.warnValidationError(ctx, pkgauth.ErrMissingIssuer)
 		return pkgauth.VerifiedToken{}, pkgauth.ErrMissingIssuer
 	}
 
@@ -330,33 +380,33 @@ func (v *TokenVerifier) Verify(ctx context.Context, tokenRaw string) (pkgauth.Ve
 	}
 	if matchCount == 0 {
 		err := fmt.Errorf("%w: %q", pkgauth.ErrUnknownIssuer, iss)
-		v.warn(ctx, "failed to validate auth token", slog.Any("err", err))
+		v.warnValidationError(ctx, err)
 		return pkgauth.VerifiedToken{}, err
 	}
 	if matchCount > 1 {
 		err := fmt.Errorf("%w: %q matched %d verifiers", pkgauth.ErrAmbiguousIssuer, iss, matchCount)
-		v.warn(ctx, "failed to validate auth token", slog.Any("err", err))
+		v.warnValidationError(ctx, err)
 		return pkgauth.VerifiedToken{}, err
 	}
 
 	verified, err := matched.VerifyAccessToken(ctx, tokenRaw)
 	if err != nil {
-		v.warn(ctx, "failed to validate auth token", slog.Any("err", err))
+		v.warnValidationError(ctx, err)
 		return pkgauth.VerifiedToken{}, err
 	}
 	if verified.Token == nil {
 		err := errors.New("access token verifier returned nil token")
-		v.warn(ctx, "failed to validate auth token", slog.Any("err", err))
+		v.warnValidationError(ctx, err)
 		return pkgauth.VerifiedToken{}, err
 	}
 	if verifiedIss := verified.Token.Issuer(); verifiedIss != "" && verifiedIss != iss {
 		err := fmt.Errorf("verified token issuer %q does not match routed issuer %q", verifiedIss, iss)
-		v.warn(ctx, "failed to validate auth token", slog.Any("err", err))
+		v.warnValidationError(ctx, err)
 		return pkgauth.VerifiedToken{}, err
 	}
 	if verified.Issuer != "" && verified.Issuer != iss {
 		err := fmt.Errorf("verified issuer %q does not match routed issuer %q", verified.Issuer, iss)
-		v.warn(ctx, "failed to validate auth token", slog.Any("err", err))
+		v.warnValidationError(ctx, err)
 		return pkgauth.VerifiedToken{}, err
 	}
 	if verified.Issuer == "" {
@@ -376,8 +426,8 @@ func (v *TokenVerifier) VerifyAccessToken(ctx context.Context, tokenRaw string) 
 	return verified.Token, nil
 }
 
-func (v *TokenVerifier) warn(ctx context.Context, msg string, attrs ...any) {
+func (v *TokenVerifier) warnValidationError(ctx context.Context, err error) {
 	if v != nil && v.log != nil {
-		v.log.WarnContext(ctx, msg, attrs...)
+		v.log.WarnContext(ctx, "failed to validate auth token", slog.Any("err", err))
 	}
 }

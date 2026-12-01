@@ -1347,7 +1347,8 @@ func (a *Authentication) checkToken(ctx context.Context, authHeader []string, dp
 	accessToken := verified.Token
 
 	_, tokenHasCNF := accessToken.Get("cnf")
-	tokenHasDPoPCNF := tokenHasCNF && !(verified.Confirmed != nil && verified.Confirmed.JKT == "" && verified.Confirmed.X5TS256 != "")
+	isMTLSOnlyCNF := verified.Confirmed != nil && verified.Confirmed.JKT == "" && verified.Confirmed.X5TS256 != ""
+	tokenHasDPoPCNF := tokenHasCNF && !isMTLSOnlyCNF
 	if tokenHasDPoPCNF && authScheme == "Bearer" {
 		// RFC 9449 §7.1: DPoP-bound access tokens MUST be presented under the "DPoP"
 		// Authorization scheme. Warn for now to surface non-compliant SDKs; will be

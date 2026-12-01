@@ -184,40 +184,9 @@ func isOriginHostName(h string) bool {
 	return h != "" && strings.Trim(strings.ToLower(h), "abcdefghijklmnopqrstuvwxyz0123456789.-_") == ""
 }
 
-func (c AuthNConfig) validateAuthNConfig(logger *logger.Logger) error {
-	return c.validateAuthNConfigWithVerifiers(logger, false)
-}
-
 func (c AuthNConfig) validateAuthNConfigWithVerifiers(logger *logger.Logger, hasProgrammaticVerifiers bool) error {
-	if len(c.Issuers) == 0 && !hasProgrammaticVerifiers {
-		if c.Issuer == "" {
-			return errors.New("config Auth.Issuer is required")
-		}
-		if c.Audience == "" {
-			return errors.New("config Auth.Audience is required")
-		}
-	} else {
-		seenIssuers := make(map[string]struct{}, len(c.Issuers))
-		for i, issCfg := range c.Issuers {
-			iss := strings.TrimSpace(issCfg.Issuer)
-			if iss == "" {
-				return fmt.Errorf("config Auth.Issuers[%d].Issuer is required", i)
-			}
-			if _, exists := seenIssuers[iss]; exists {
-				return fmt.Errorf("config Auth.Issuers contains duplicate issuer %q", iss)
-			}
-			seenIssuers[iss] = struct{}{}
-			if len(issCfg.Audiences) == 0 && strings.TrimSpace(c.Audience) == "" {
-				return fmt.Errorf("config Auth.Issuers[%d] (%q) requires at least one audience", i, iss)
-			}
-		}
-
-		legacyIssuer := strings.TrimSpace(c.Issuer)
-		if legacyIssuer != "" {
-			if _, covered := seenIssuers[legacyIssuer]; !covered && strings.TrimSpace(c.Audience) == "" {
-				return errors.New("config Auth.Audience is required")
-			}
-		}
+	if err := c.validateIssuers(hasProgrammaticVerifiers); err != nil {
+		return err
 	}
 
 	if logger != nil {
@@ -238,5 +207,41 @@ func (c AuthNConfig) validateAuthNConfigWithVerifiers(logger *logger.Logger, has
 		return err
 	}
 
+	return nil
+}
+
+func (c AuthNConfig) validateIssuers(hasProgrammaticVerifiers bool) error {
+	if len(c.Issuers) == 0 && !hasProgrammaticVerifiers {
+		if c.Issuer == "" {
+			return errors.New("config Auth.Issuer is required")
+		}
+		if c.Audience == "" {
+			return errors.New("config Auth.Audience is required")
+		}
+		return nil
+	}
+
+	seenIssuers := make(map[string]struct{}, len(c.Issuers))
+	for i, issCfg := range c.Issuers {
+		iss := strings.TrimSpace(issCfg.Issuer)
+		if iss == "" {
+			return fmt.Errorf("config Auth.Issuers[%d].Issuer is required", i)
+		}
+		if _, exists := seenIssuers[iss]; exists {
+			return fmt.Errorf("config Auth.Issuers contains duplicate issuer %q", iss)
+		}
+		seenIssuers[iss] = struct{}{}
+		if len(issCfg.Audiences) == 0 && strings.TrimSpace(c.Audience) == "" {
+			return fmt.Errorf("config Auth.Issuers[%d] (%q) requires at least one audience", i, iss)
+		}
+	}
+
+	legacyIssuer := strings.TrimSpace(c.Issuer)
+	if legacyIssuer == "" {
+		return nil
+	}
+	if _, covered := seenIssuers[legacyIssuer]; !covered && strings.TrimSpace(c.Audience) == "" {
+		return errors.New("config Auth.Audience is required")
+	}
 	return nil
 }

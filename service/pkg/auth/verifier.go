@@ -45,19 +45,25 @@ const (
 	ConfirmationMethodX5TS256 = "x5t#S256"
 )
 
-// defaultAsymmetricAlgorithms enumerates all supported asymmetric JWS signing algorithms.
-// Symmetric algorithms and "none" are never allowed by default.
-var defaultAsymmetricAlgorithms = map[jwa.SignatureAlgorithm]struct{}{
-	jwa.RS256: {},
-	jwa.RS384: {},
-	jwa.RS512: {},
-	jwa.ES256: {},
-	jwa.ES384: {},
-	jwa.ES512: {},
-	jwa.PS256: {},
-	jwa.PS384: {},
-	jwa.PS512: {},
-	jwa.EdDSA: {},
+// defaultAsymmetricAlgorithms enumerates all JWS signing algorithms and marks
+// supported asymmetric algorithms as allowed. Symmetric algorithms, ES256K,
+// and "none" are never allowed by default.
+var defaultAsymmetricAlgorithms = map[jwa.SignatureAlgorithm]bool{
+	jwa.RS256:       true,
+	jwa.RS384:       true,
+	jwa.RS512:       true,
+	jwa.ES256:       true,
+	jwa.ES384:       true,
+	jwa.ES512:       true,
+	jwa.PS256:       true,
+	jwa.PS384:       true,
+	jwa.PS512:       true,
+	jwa.EdDSA:       true,
+	jwa.ES256K:      false,
+	jwa.HS256:       false,
+	jwa.HS384:       false,
+	jwa.HS512:       false,
+	jwa.NoSignature: false,
 }
 
 // Verifier validates raw access tokens for one or more issuers.
@@ -118,36 +124,36 @@ func JWKThumbprintSHA256(key jwk.Key) (string, error) {
 }
 
 // ParseConfirmation parses an RFC 7800 `cnf` claim from a JWT when present.
-// It returns (nil, nil) when the token does not contain a `cnf` claim.
-func ParseConfirmation(token jwt.Token) (*Confirmation, error) {
+// The boolean return reports whether a `cnf` claim was present on the token.
+func ParseConfirmation(token jwt.Token) (Confirmation, bool, error) {
 	if token == nil {
-		return nil, nil
+		return Confirmation{}, false, nil
 	}
 	rawCNF, ok := token.Get("cnf")
 	if !ok {
-		return nil, nil
+		return Confirmation{}, false, nil
 	}
 	cnfMap, ok := rawCNF.(map[string]any)
 	if !ok {
-		return nil, fmt.Errorf("%w: cnf claim must be an object", ErrInvalidConfirmation)
+		return Confirmation{}, false, fmt.Errorf("%w: cnf claim must be an object", ErrInvalidConfirmation)
 	}
 
 	var confirmed Confirmation
 	if rawJKT, exists := cnfMap[ConfirmationMethodJKT]; exists {
-		jkt, ok := rawJKT.(string)
-		if !ok || strings.TrimSpace(jkt) == "" {
-			return nil, fmt.Errorf("%w: cnf.jkt must be a non-empty string", ErrInvalidConfirmation)
+		jkt, isStr := rawJKT.(string)
+		if !isStr || strings.TrimSpace(jkt) == "" {
+			return Confirmation{}, false, fmt.Errorf("%w: cnf.jkt must be a non-empty string", ErrInvalidConfirmation)
 		}
 		confirmed.JKT = jkt
 	}
 	if rawX5T, exists := cnfMap[ConfirmationMethodX5TS256]; exists {
-		x5t, ok := rawX5T.(string)
-		if !ok || strings.TrimSpace(x5t) == "" {
-			return nil, fmt.Errorf("%w: cnf.x5t#S256 must be a non-empty string", ErrInvalidConfirmation)
+		x5t, isStr := rawX5T.(string)
+		if !isStr || strings.TrimSpace(x5t) == "" {
+			return Confirmation{}, false, fmt.Errorf("%w: cnf.x5t#S256 must be a non-empty string", ErrInvalidConfirmation)
 		}
 		confirmed.X5TS256 = x5t
 	}
-	return &confirmed, nil
+	return confirmed, true, nil
 }
 
 // NewPinnedIssuerVerifier creates an offline Verifier backed strictly by static
@@ -320,12 +326,9 @@ func (v *keySetVerifier) VerifyAccessToken(ctx context.Context, raw string) (Ver
 		return VerifiedToken{}, fmt.Errorf("%w: %q", ErrDisallowedAlgorithm, alg)
 	}
 
-	candidates, sawKeys, matchedAnyThumbprint, err := v.candidateKeys(ctx, alg, hdr.KeyID())
-	if err != nil {
-		return VerifiedToken{}, err
-	}
-	if len(candidates) == 0 {
-		if len(v.pinnedThumbprints) > 0 && sawKeys && !matchedAnyThumbprint {
+	cand := v.candidateKeys(ctx, alg, hdr.KeyID())
+	if len(cand.candidates) == 0 {
+		if len(v.pinnedThumbprints) > 0 && cand.sawKeys && !cand.matchedThumbprint {
 			return VerifiedToken{}, ErrThumbprintMismatch
 		}
 		return VerifiedToken{}, fmt.Errorf("no matching verification key found for issuer %q (alg=%s, kid=%q)", v.issuer, alg, hdr.KeyID())
@@ -335,7 +338,7 @@ func (v *keySetVerifier) VerifyAccessToken(ctx context.Context, raw string) (Ver
 		verified jwt.Token
 		lastErr  error
 	)
-	for _, key := range candidates {
+	for _, key := range cand.candidates {
 		tok, parseErr := jwt.Parse(
 			[]byte(raw),
 			jwt.WithKey(alg, key),
@@ -357,9 +360,13 @@ func (v *keySetVerifier) VerifyAccessToken(ctx context.Context, raw string) (Ver
 		return VerifiedToken{}, err
 	}
 
-	confirmed, err := v.validateConfirmation(verified)
+	confirmed, hasConfirmation, err := v.validateConfirmation(verified)
 	if err != nil {
 		return VerifiedToken{}, err
+	}
+	var confirmedPtr *Confirmation
+	if hasConfirmation {
+		confirmedPtr = &confirmed
 	}
 
 	claims, err := v.extractClaims(ctx, verified)
@@ -371,14 +378,24 @@ func (v *keySetVerifier) VerifyAccessToken(ctx context.Context, raw string) (Ver
 		Token:      verified,
 		Issuer:     verified.Issuer(),
 		Claims:     claims,
-		Confirmed:  confirmed,
+		Confirmed:  confirmedPtr,
 		Namespaces: slices.Clone(v.namespaces),
 	}, nil
 }
 
-func (v *keySetVerifier) candidateKeys(ctx context.Context, alg jwa.SignatureAlgorithm, kid string) (candidates []jwk.Key, sawKeys bool, matchedThumbprint bool, err error) {
-	var exactKID []jwk.Key
-	var keylessKID []jwk.Key
+type candidateKeyResult struct {
+	candidates        []jwk.Key
+	sawKeys           bool
+	matchedThumbprint bool
+}
+
+func (v *keySetVerifier) candidateKeys(ctx context.Context, alg jwa.SignatureAlgorithm, kid string) candidateKeyResult {
+	var (
+		exactKID          []jwk.Key
+		keylessKID        []jwk.Key
+		sawKeys           bool
+		matchedThumbprint bool
+	)
 
 	for iter := v.keySet.Keys(ctx); iter.Next(ctx); {
 		key, ok := iter.Pair().Value.(jwk.Key)
@@ -396,7 +413,7 @@ func (v *keySetVerifier) candidateKeys(ctx context.Context, alg jwa.SignatureAlg
 			if tpErr != nil {
 				continue
 			}
-			if _, ok := v.pinnedThumbprints[tp]; !ok {
+			if _, pinned := v.pinnedThumbprints[tp]; !pinned {
 				continue
 			}
 			matchedThumbprint = true
@@ -424,9 +441,17 @@ func (v *keySetVerifier) candidateKeys(ctx context.Context, alg jwa.SignatureAlg
 	}
 
 	if len(exactKID) > 0 {
-		return exactKID, sawKeys, matchedThumbprint, nil
+		return candidateKeyResult{
+			candidates:        exactKID,
+			sawKeys:           sawKeys,
+			matchedThumbprint: matchedThumbprint,
+		}
 	}
-	return keylessKID, sawKeys, matchedThumbprint, nil
+	return candidateKeyResult{
+		candidates:        keylessKID,
+		sawKeys:           sawKeys,
+		matchedThumbprint: matchedThumbprint,
+	}
 }
 
 func (v *keySetVerifier) validateAudience(token jwt.Token) error {
@@ -441,29 +466,29 @@ func (v *keySetVerifier) validateAudience(token jwt.Token) error {
 	return fmt.Errorf(`%w: "aud" not satisfied`, ErrAudienceMismatch)
 }
 
-func (v *keySetVerifier) validateConfirmation(token jwt.Token) (*Confirmation, error) {
-	confirmed, err := ParseConfirmation(token)
+func (v *keySetVerifier) validateConfirmation(token jwt.Token) (Confirmation, bool, error) {
+	confirmed, ok, err := ParseConfirmation(token)
 	if err != nil {
-		return nil, err
+		return Confirmation{}, false, err
 	}
-	if confirmed == nil {
+	if !ok {
 		if v.requireConfirmation {
-			return nil, ErrMissingConfirmation
+			return Confirmation{}, false, ErrMissingConfirmation
 		}
-		return nil, nil
+		return Confirmation{}, false, nil
 	}
 
 	if len(v.confirmationMethods) > 0 {
-		if !confirmationMatchesMethods(confirmed, v.confirmationMethods) {
-			return nil, fmt.Errorf("%w: cnf claim does not satisfy allowed confirmation_methods %v", ErrInvalidConfirmation, v.confirmationMethods)
+		if !confirmationMatchesMethods(&confirmed, v.confirmationMethods) {
+			return Confirmation{}, false, fmt.Errorf("%w: cnf claim does not satisfy allowed confirmation_methods %v", ErrInvalidConfirmation, v.confirmationMethods)
 		}
-		return confirmed, nil
+		return confirmed, true, nil
 	}
 
 	if v.requireConfirmation && confirmed.JKT == "" && confirmed.X5TS256 == "" {
-		return nil, fmt.Errorf("%w: cnf claim contains no supported confirmation method", ErrInvalidConfirmation)
+		return Confirmation{}, false, fmt.Errorf("%w: cnf claim contains no supported confirmation method", ErrInvalidConfirmation)
 	}
-	return confirmed, nil
+	return confirmed, true, nil
 }
 
 func (v *keySetVerifier) extractClaims(ctx context.Context, token jwt.Token) (map[string]any, error) {
@@ -527,8 +552,8 @@ func appendPublicKeys(dst jwk.Set, raw []byte) error {
 	if err != nil {
 		return err
 	}
-	for iter := parsed.Keys(context.Background()); iter.Next(context.Background()); {
-		key, ok := iter.Pair().Value.(jwk.Key)
+	for i := range parsed.Len() {
+		key, ok := parsed.Key(i)
 		if !ok || key == nil {
 			continue
 		}
@@ -548,8 +573,8 @@ func appendPublicKeys(dst jwk.Set, raw []byte) error {
 
 func filterKeySetByThumbprints(src jwk.Set, allowed map[string]struct{}) (jwk.Set, error) {
 	dst := jwk.NewSet()
-	for iter := src.Keys(context.Background()); iter.Next(context.Background()); {
-		key, ok := iter.Pair().Value.(jwk.Key)
+	for i := range src.Len() {
+		key, ok := src.Key(i)
 		if !ok || key == nil {
 			continue
 		}
@@ -584,8 +609,10 @@ func normalizeAudiences(audiences []string) (map[string]struct{}, error) {
 func normalizeAllowedAlgs(algs []string) (map[jwa.SignatureAlgorithm]struct{}, error) {
 	if len(algs) == 0 {
 		out := make(map[jwa.SignatureAlgorithm]struct{}, len(defaultAsymmetricAlgorithms))
-		for alg := range defaultAsymmetricAlgorithms {
-			out[alg] = struct{}{}
+		for alg, allowed := range defaultAsymmetricAlgorithms {
+			if allowed {
+				out[alg] = struct{}{}
+			}
 		}
 		return out, nil
 	}
@@ -600,7 +627,7 @@ func normalizeAllowedAlgs(algs []string) (map[jwa.SignatureAlgorithm]struct{}, e
 		if err := alg.Accept(trimmed); err != nil {
 			return nil, fmt.Errorf("%w: unsupported algorithm %q", ErrInvalidIssuerConfig, rawAlg)
 		}
-		if _, supported := defaultAsymmetricAlgorithms[alg]; !supported {
+		if !defaultAsymmetricAlgorithms[alg] {
 			return nil, fmt.Errorf("%w: asymmetric algorithm required, got %q", ErrInvalidIssuerConfig, rawAlg)
 		}
 		out[alg] = struct{}{}
@@ -609,9 +636,6 @@ func normalizeAllowedAlgs(algs []string) (map[jwa.SignatureAlgorithm]struct{}, e
 }
 
 func normalizeThumbprints(thumbprints []string) (map[string]struct{}, error) {
-	if len(thumbprints) == 0 {
-		return nil, nil
-	}
 	out := make(map[string]struct{}, len(thumbprints))
 	for _, tp := range thumbprints {
 		trimmed := strings.TrimSpace(tp)
@@ -662,6 +686,8 @@ func keyCompatibleWithAlg(key jwk.Key, alg jwa.SignatureAlgorithm) bool {
 	case jwa.EdDSA:
 		okpKey, ok := key.(ellipticCurveKey)
 		return key.KeyType() == jwa.OKP && ok && okpKey.Crv() == jwa.Ed25519
+	case jwa.ES256K, jwa.HS256, jwa.HS384, jwa.HS512, jwa.NoSignature:
+		return false
 	default:
 		return false
 	}

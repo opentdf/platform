@@ -51,6 +51,11 @@ const (
 	additionalRewrapContextHeader = "X-Rewrap-Additional-Context"
 	requiredObligationsHeader     = "X-Required-Obligations"
 
+	keyTypeWrapped       = "wrapped"
+	keyTypeECWrapped     = "ec-wrapped"
+	keyTypeHybridWrapped = "hybrid-wrapped"
+	keyTypeMLKEMWrapped  = "mlkem-wrapped"
+
 	rewrapReasonPolicyBindingMismatch  = "policy_binding_mismatch"
 	rewrapReasonPolicyBindingMissing   = "policy_binding_missing"
 	rewrapReasonPolicyBindingMalformed = "policy_binding_malformed"
@@ -652,10 +657,6 @@ func failedKAORewrapWithPolicyState(res map[string]kaoResult, kao *kaspb.Unsigne
 	}
 }
 
-func failedKAORewrapWithObligations(res map[string]kaoResult, kao *kaspb.UnsignedRewrapRequest_WithKeyAccessObject, err error, requiredObligations []string, reason string) {
-	failedKAORewrapWithPolicyState(res, kao, err, requiredObligations, reason, true)
-}
-
 func failedKAORewrap(res map[string]kaoResult, kao *kaspb.UnsignedRewrapRequest_WithKeyAccessObject, err error, reason string, suspectedTamper bool) {
 	res[kao.GetKeyAccessObjectId()] = kaoResult{
 		ID:    kao.GetKeyAccessObjectId(),
@@ -950,7 +951,7 @@ func (p *Provider) validateKAOForUnwrap(ctx context.Context, results map[string]
 	keyAccessObject := kao.GetKeyAccessObject()
 	keyType := keyAccessObject.GetKeyType()
 	switch keyType {
-	case "ec-wrapped", "hybrid-wrapped", "mlkem-wrapped":
+	case keyTypeECWrapped, keyTypeHybridWrapped, keyTypeMLKEMWrapped:
 		if keyAccessObject.GetKid() == "" {
 			p.Logger.WarnContext(ctx, "key ID is empty", slog.String("kao_id", kao.GetKeyAccessObjectId()))
 			failedKAORewrap(results, kao, err400("key ID is empty"), rewrapReasonKAOInvalid, false)
@@ -959,7 +960,7 @@ func (p *Provider) validateKAOForUnwrap(ctx context.Context, results map[string]
 	}
 
 	switch keyType {
-	case "ec-wrapped":
+	case keyTypeECWrapped:
 		if !p.Preview.ECTDFEnabled {
 			p.Logger.WarnContext(ctx, "ec-wrapped not enabled")
 			failedKAORewrap(results, kao, err400("ec-wrapped not enabled"), rewrapReasonKeyTypeDisabled, false)
@@ -1035,21 +1036,21 @@ func (p *Provider) validateKAOForUnwrap(ctx context.Context, results map[string]
 		}
 
 		return compressedKey, true
-	case "hybrid-wrapped":
+	case keyTypeHybridWrapped:
 		if !p.Preview.HybridTDFEnabled {
 			p.Logger.WarnContext(ctx, "hybrid-wrapped not enabled")
 			failedKAORewrap(results, kao, err400("bad request"), rewrapReasonKeyTypeDisabled, false)
 			return nil, false
 		}
 		return nil, true
-	case "mlkem-wrapped":
+	case keyTypeMLKEMWrapped:
 		if !p.Preview.MLKEMTDFEnabled {
 			p.Logger.WarnContext(ctx, "mlkem-wrapped not enabled")
 			failedKAORewrap(results, kao, err400("bad request"), rewrapReasonKeyTypeDisabled, false)
 			return nil, false
 		}
 		return nil, true
-	case "wrapped":
+	case keyTypeWrapped:
 		return nil, true
 	default:
 		p.Logger.WarnContext(ctx, "unsupported key type",
@@ -1074,7 +1075,7 @@ func (p *Provider) unwrapAndVerifyKAO(
 	keyType := kao.GetKeyAccessObject().GetKeyType()
 
 	switch keyType {
-	case "ec-wrapped":
+	case keyTypeECWrapped:
 		kid := trust.KeyIdentifier(kao.GetKeyAccessObject().GetKid())
 		dek, err = p.KeyDelegator.Decrypt(ctx, kid, kao.GetKeyAccessObject().GetWrappedKey(), compressedECKey)
 		if err != nil {
@@ -1082,7 +1083,7 @@ func (p *Provider) unwrapAndVerifyKAO(
 			recordDEKFailure(results, kao, err)
 			return nil, false
 		}
-	case "hybrid-wrapped":
+	case keyTypeHybridWrapped:
 		kid := trust.KeyIdentifier(kao.GetKeyAccessObject().GetKid())
 		dek, err = p.KeyDelegator.Decrypt(ctx, kid, kao.GetKeyAccessObject().GetWrappedKey(), nil)
 		if err != nil {
@@ -1090,7 +1091,7 @@ func (p *Provider) unwrapAndVerifyKAO(
 			recordDEKFailure(results, kao, err)
 			return nil, false
 		}
-	case "mlkem-wrapped":
+	case keyTypeMLKEMWrapped:
 		kid := trust.KeyIdentifier(kao.GetKeyAccessObject().GetKid())
 		dek, err = p.KeyDelegator.Decrypt(ctx, kid, kao.GetKeyAccessObject().GetWrappedKey(), nil)
 		if err != nil {
@@ -1098,7 +1099,7 @@ func (p *Provider) unwrapAndVerifyKAO(
 			recordDEKFailure(results, kao, err)
 			return nil, false
 		}
-	case "wrapped":
+	case keyTypeWrapped:
 		var kidsToCheck []trust.KeyIdentifier
 		if kao.GetKeyAccessObject().GetKid() != "" {
 			kid := trust.KeyIdentifier(kao.GetKeyAccessObject().GetKid())
@@ -1376,102 +1377,127 @@ func (p *Provider) tdf3Rewrap(ctx context.Context, requests []*kaspb.UnsignedRew
 			}
 
 			if hasReleaseHooks {
-				relReq := release.Request{
-					KAO:             kao,
-					Policy:          req.GetPolicy(),
-					Token:           accessToken,
-					ClientPublicKey: clientPublicKey,
-					Decision:        pdpAccess.Decision,
-					KeyID:           kao.GetKeyAccessObject().GetKid(),
-				}
-
-				verdict, hookName, hookErr := releaseChain.Evaluate(ctx, relReq)
-				if hookErr != nil {
-					reason := verdict.Reason
-					if reason == "" {
-						reason = rewrapReasonReleaseHookError
-					}
-					p.Logger.WarnContext(
-						ctx,
-						"rewrap: key release hook failed",
-						slog.String("hook_name", hookName),
-						slog.String("kao_id", kaoID),
-						slog.String("failure_reason", reason),
-						slog.Any("error", hookErr),
-					)
-					erroredKAORewrap(kaoResults, kao, err500("internal: "+reason), reason)
-					continue
-				}
-				if !verdict.Allow {
-					reason := verdict.Reason
-					if reason == "" {
-						reason = rewrapReasonReleaseHookDenied
-					}
-					p.Logger.InfoContext(
-						ctx,
-						"rewrap: key release hook denied",
-						slog.String("hook_name", hookName),
-						slog.String("kao_id", kaoID),
-						slog.String("failure_reason", reason),
-					)
-					failedKAORewrapWithPolicyState(kaoResults, kao, err403("forbidden: "+reason), requiredObligationsForPolicy, reason, false)
-					continue
-				}
-
-				dek, ok := p.unwrapAndVerifyKAO(ctx, kaoResults, req.GetPolicy().GetBody(), kao, requestECKeys[req][kaoID])
-				if !ok {
-					releaseChain.AfterRelease(ctx, relReq, false)
-					continue
-				}
-				kaoRes.DEK = dek
-				kaoRes.Audit.PolicyVerified = true
-				kaoResults[kaoID] = kaoRes
-
-				encryptedKey, err := encap.Encapsulate(kaoRes.DEK)
-				if err != nil {
-					//nolint:sloglint // reference to camelcase key is intentional
-					p.Logger.WarnContext(ctx, "rewrap: Export with encryptor failed", slog.String("clientPublicKey", clientPublicKey), slog.Any("error", err))
-					erroredKAORewrap(kaoResults, kao, err400("bad key for rewrap"), rewrapReasonEncapsulationFailed)
-					releaseChain.AfterRelease(ctx, relReq, false)
-					continue
-				}
-				kaoResults[kaoID] = kaoResult{
-					ID:                  kaoID,
-					Encapped:            encryptedKey,
-					EphemeralPublicKey:  asymEncrypt.EphemeralKey(),
-					RequiredObligations: requiredObligationsForPolicy,
-					Audit: rewrapAuditOutcome{
-						Result:         audit.ActionResultSuccess,
-						PolicyVerified: true,
-						Classified:     true,
-					},
-				}
-				releaseChain.AfterRelease(ctx, relReq, true)
+				p.rewrapKAOWithReleaseHooks(
+					ctx,
+					releaseChain,
+					req,
+					kao,
+					kaoResults,
+					&pdpAccess,
+					accessToken,
+					requestECKeys[req][kaoID],
+					&encap,
+					clientPublicKey,
+				)
 				continue
 			}
 
 			// Use the Export method with the asymEncrypt encryptor
-			encryptedKey, err := encap.Encapsulate(kaoRes.DEK)
-			if err != nil {
-				//nolint:sloglint // reference to camelcase key is intentional
-				p.Logger.WarnContext(ctx, "rewrap: Export with encryptor failed", slog.String("clientPublicKey", clientPublicKey), slog.Any("error", err))
-				erroredKAORewrap(kaoResults, kao, err400("bad key for rewrap"), rewrapReasonEncapsulationFailed)
-				continue
-			}
-			kaoResults[kaoID] = kaoResult{
-				ID:                  kaoID,
-				Encapped:            encryptedKey,
-				EphemeralPublicKey:  asymEncrypt.EphemeralKey(),
-				RequiredObligations: requiredObligationsForPolicy,
-				Audit: rewrapAuditOutcome{
-					Result:         audit.ActionResultSuccess,
-					PolicyVerified: true,
-					Classified:     true,
-				},
-			}
+			p.encapsulateKAODEK(ctx, kaoResults, kao, kaoRes.DEK, &encap, clientPublicKey, requiredObligationsForPolicy)
 		}
 	}
 	return sessionKey, results, nil
+}
+
+func (p *Provider) rewrapKAOWithReleaseHooks(
+	ctx context.Context,
+	releaseChain *release.Chain,
+	req *kaspb.UnsignedRewrapRequest_WithPolicyRequest,
+	kao *kaspb.UnsignedRewrapRequest_WithKeyAccessObject,
+	kaoResults map[string]kaoResult,
+	pdpAccess *PDPAccessResult,
+	accessToken jwt.Token,
+	compressedECKey []byte,
+	encap *security.OCEncapsulator,
+	clientPublicKey string,
+) {
+	kaoID := kao.GetKeyAccessObjectId()
+	relReq := release.Request{
+		KAO:             kao,
+		Policy:          req.GetPolicy(),
+		Token:           accessToken,
+		ClientPublicKey: clientPublicKey,
+		Decision:        pdpAccess.Decision,
+		KeyID:           kao.GetKeyAccessObject().GetKid(),
+	}
+
+	verdict, hookName, hookErr := releaseChain.Evaluate(ctx, relReq)
+	if hookErr != nil {
+		reason := verdict.Reason
+		if reason == "" {
+			reason = rewrapReasonReleaseHookError
+		}
+		p.Logger.WarnContext(
+			ctx,
+			"rewrap: key release hook failed",
+			slog.String("hook_name", hookName),
+			slog.String("kao_id", kaoID),
+			slog.String("failure_reason", reason),
+			slog.Any("error", hookErr),
+		)
+		erroredKAORewrap(kaoResults, kao, err500("internal: "+reason), reason)
+		return
+	}
+	if !verdict.Allow {
+		reason := verdict.Reason
+		if reason == "" {
+			reason = rewrapReasonReleaseHookDenied
+		}
+		p.Logger.InfoContext(
+			ctx,
+			"rewrap: key release hook denied",
+			slog.String("hook_name", hookName),
+			slog.String("kao_id", kaoID),
+			slog.String("failure_reason", reason),
+		)
+		failedKAORewrapWithPolicyState(kaoResults, kao, err403("forbidden: "+reason), pdpAccess.RequiredObligations, reason, false)
+		return
+	}
+
+	dek, ok := p.unwrapAndVerifyKAO(ctx, kaoResults, req.GetPolicy().GetBody(), kao, compressedECKey)
+	if !ok {
+		releaseChain.AfterRelease(ctx, relReq, false)
+		return
+	}
+
+	kaoRes := kaoResults[kaoID]
+	kaoRes.DEK = dek
+	kaoRes.Audit.PolicyVerified = true
+	kaoResults[kaoID] = kaoRes
+
+	released := p.encapsulateKAODEK(ctx, kaoResults, kao, dek, encap, clientPublicKey, pdpAccess.RequiredObligations)
+	releaseChain.AfterRelease(ctx, relReq, released)
+}
+
+func (p *Provider) encapsulateKAODEK(
+	ctx context.Context,
+	kaoResults map[string]kaoResult,
+	kao *kaspb.UnsignedRewrapRequest_WithKeyAccessObject,
+	dek ocrypto.ProtectedKey,
+	encap *security.OCEncapsulator,
+	clientPublicKey string,
+	requiredObligations []string,
+) bool {
+	kaoID := kao.GetKeyAccessObjectId()
+	encryptedKey, err := encap.Encapsulate(dek)
+	if err != nil {
+		//nolint:sloglint // reference to camelcase key is intentional
+		p.Logger.WarnContext(ctx, "rewrap: Export with encryptor failed", slog.String("clientPublicKey", clientPublicKey), slog.Any("error", err))
+		erroredKAORewrap(kaoResults, kao, err400("bad key for rewrap"), rewrapReasonEncapsulationFailed)
+		return false
+	}
+	kaoResults[kaoID] = kaoResult{
+		ID:                  kaoID,
+		Encapped:            encryptedKey,
+		EphemeralPublicKey:  encap.EphemeralKey(),
+		RequiredObligations: requiredObligations,
+		Audit: rewrapAuditOutcome{
+			Result:         audit.ActionResultSuccess,
+			PolicyVerified: true,
+			Classified:     true,
+		},
+	}
+	return true
 }
 
 func failAllKAOsWithAuditOutcome(reqs []*kaspb.UnsignedRewrapRequest_WithPolicyRequest, results map[*kaspb.UnsignedRewrapRequest_WithPolicyRequest]map[string]kaoResult, err error, result audit.ActionResult, reason string) {

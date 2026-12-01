@@ -697,7 +697,7 @@ func (s inProcessServer) Conn() *sdk.ConnectRPCConnection {
 	transport := s.srv.Transport()
 	// Neither Connect nor the underlying HTTP client should negotiate gzip on
 	// the in-memory transport, where saved bytes do not pay for compression.
-	transport.DisableCompression = true
+	transport.DisableCompression = true //nolint:staticcheck // memhttp uses http2.Transport for its cleartext HTTP/2 listener.
 
 	// OTel tracing and metrics for outbound IPC Connect RPCs
 	if clientTraceInt, err := tracing.ConnectClientTraceInterceptor(); err != nil {

@@ -694,6 +694,10 @@ func (s OpenTDFServer) registerReflectionHandlers() {
 
 func (s inProcessServer) Conn() *sdk.ConnectRPCConnection {
 	var clientInterceptors []connect.Interceptor
+	transport := s.srv.Transport()
+	// Neither Connect nor the underlying HTTP client should negotiate gzip on
+	// the in-memory transport, where saved bytes do not pay for compression.
+	transport.DisableCompression = true
 
 	// OTel tracing and metrics for outbound IPC Connect RPCs
 	if clientTraceInt, err := tracing.ConnectClientTraceInterceptor(); err != nil {
@@ -709,10 +713,11 @@ func (s inProcessServer) Conn() *sdk.ConnectRPCConnection {
 	clientInterceptors = append(clientInterceptors, auth.IPCMetadataClientInterceptor(s.logger))
 
 	conn := sdk.ConnectRPCConnection{
-		Client:   s.srv.Client(),
+		Client:   &http.Client{Transport: transport},
 		Endpoint: s.srv.Listener.Addr().String(),
 		Options: []connect.ClientOption{
 			connect.WithInterceptors(clientInterceptors...),
+			connect.WithAcceptCompression("gzip", nil, nil),
 			connect.WithReadMaxBytes(s.maxCallRecvMsgSize),
 			connect.WithSendMaxBytes(s.maxCallSendMsgSize),
 		},

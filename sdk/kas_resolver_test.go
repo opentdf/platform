@@ -68,20 +68,6 @@ func newPrefixTestKAS(t *testing.T, kid string) *prefixTestKAS {
 	}
 }
 
-func (k *prefixTestKAS) recordPath(path string) {
-	k.mu.Lock()
-	k.paths = append(k.paths, path)
-	k.mu.Unlock()
-}
-
-func (k *prefixTestKAS) recordedPaths() []string {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	out := make([]string, len(k.paths))
-	copy(out, k.paths)
-	return out
-}
-
 func (k *prefixTestKAS) PublicKey(_ context.Context, _ *connect.Request[kaspb.PublicKeyRequest]) (*connect.Response[kaspb.PublicKeyResponse], error) {
 	return connect.NewResponse(&kaspb.PublicKeyResponse{
 		PublicKey: k.publicPEM,
@@ -138,6 +124,20 @@ func (k *prefixTestKAS) Rewrap(_ context.Context, in *connect.Request[kaspb.Rewr
 		resp.Responses = append(resp.Responses, policyResult)
 	}
 	return connect.NewResponse(resp), nil
+}
+
+func (k *prefixTestKAS) recordPath(path string) {
+	k.mu.Lock()
+	k.paths = append(k.paths, path)
+	k.mu.Unlock()
+}
+
+func (k *prefixTestKAS) recordedPaths() []string {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	out := make([]string, len(k.paths))
+	copy(out, k.paths)
+	return out
 }
 
 // mountPrefixKASServer starts an httptest.Server that serves KAS ConnectRPC
@@ -546,8 +546,7 @@ func TestKASResolver_FailClosed(t *testing.T) {
 		)
 		require.NoError(t, err)
 		err = reader.Init(t.Context())
-		require.Error(t, err)
-		assert.ErrorIs(t, err, sentinel)
+		require.ErrorIs(t, err, sentinel)
 		assert.Len(t, resolver.recordedCalls(), 1)
 	})
 
@@ -599,8 +598,7 @@ func TestKASResolver_FailClosed(t *testing.T) {
 		)
 		require.NoError(t, err)
 		err = reader.Init(ctx)
-		require.Error(t, err)
-		assert.ErrorIs(t, err, context.Canceled)
+		require.ErrorIs(t, err, context.Canceled)
 		assert.Empty(t, liveKAS.recordedPaths())
 	})
 }

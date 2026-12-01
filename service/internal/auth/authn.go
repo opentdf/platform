@@ -949,6 +949,26 @@ func (a *Authentication) IPCMetadataClientInterceptor(log *logger.Logger) connec
 	})
 }
 
+// IPCUnaryServerInterceptor is a grpc interceptor that:
+// 1. translates known IPC Connect request headers back to incoming metadata
+// 2. reauthorizes routes that are configured for IPC reauth
+// 3. rehydrates auth context from propagated incoming metadata without revalidating it
+func (a Authentication) IPCUnaryServerInterceptor() connect.UnaryInterceptorFunc {
+	interceptor := func(next connect.UnaryFunc) connect.UnaryFunc {
+		return connect.UnaryFunc(func(
+			ctx context.Context,
+			req connect.AnyRequest,
+		) (connect.AnyResponse, error) {
+			nextCtx, err := a.ipcServerContext(ctx, req.Spec().Procedure, req.Header())
+			if err != nil {
+				return nil, err
+			}
+			return next(nextCtx, req)
+		})
+	}
+	return connect.UnaryInterceptorFunc(interceptor)
+}
+
 // rehydrateIPCAuthContext reconstructs pkg/auth context from propagated IPC metadata,
 // reusing the parsed token when it was handed off by the in-process client.
 // It only transports an already-authenticated token across an internal hop; it does not
@@ -995,26 +1015,6 @@ func rawAccessTokenFromIncomingMetadata(md metadata.MD) string {
 		return ""
 	}
 	return strings.TrimPrefix(strings.TrimPrefix(authHeaders[0], "Bearer "), "DPoP ")
-}
-
-// IPCUnaryServerInterceptor is a grpc interceptor that:
-// 1. translates known IPC Connect request headers back to incoming metadata
-// 2. reauthorizes routes that are configured for IPC reauth
-// 3. rehydrates auth context from propagated incoming metadata without revalidating it
-func (a Authentication) IPCUnaryServerInterceptor() connect.UnaryInterceptorFunc {
-	interceptor := func(next connect.UnaryFunc) connect.UnaryFunc {
-		return connect.UnaryFunc(func(
-			ctx context.Context,
-			req connect.AnyRequest,
-		) (connect.AnyResponse, error) {
-			nextCtx, err := a.ipcServerContext(ctx, req.Spec().Procedure, req.Header())
-			if err != nil {
-				return nil, err
-			}
-			return next(nextCtx, req)
-		})
-	}
-	return connect.UnaryInterceptorFunc(interceptor)
 }
 
 // dpopOrigins returns the origins used to build the acceptable htu values for

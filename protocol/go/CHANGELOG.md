@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.40.1](https://github.com/opentdf/platform/compare/protocol/go/v0.40.0...protocol/go/v0.40.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* **authz:** require resource oneof in v2 Resource validation [backport to release/protocol/go/v0.40] ([#4377](https://github.com/opentdf/platform/issues/4377)) ([52a1c08](https://github.com/opentdf/platform/commit/52a1c08c854883f5c4afb06aa482accefbafe451))
+
 ## [0.40.0](https://github.com/opentdf/platform/compare/protocol/go/v0.39.0...protocol/go/v0.40.0) (2026-08-04)
 
 

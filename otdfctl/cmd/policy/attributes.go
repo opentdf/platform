@@ -98,7 +98,7 @@ func listAttributes(cmd *cobra.Command, args []string) {
 		cli.ExitWithError("Failed to list attributes", err)
 	}
 
-	t := cli.NewTable(
+	cols := []table.Column{
 		cli.NewUUIDColumn(),
 		table.NewFlexColumn("namespace", "Namespace", cli.FlexColumnWidthFour),
 		table.NewFlexColumn("name", "Name", cli.FlexColumnWidthThree),
@@ -106,7 +106,7 @@ func listAttributes(cmd *cobra.Command, args []string) {
 		table.NewFlexColumn("allow_traversal", "Allow Traversal", cli.FlexColumnWidthOne),
 		table.NewFlexColumn("values", "Values", cli.FlexColumnWidthTwo),
 		table.NewFlexColumn("active", "Active", cli.FlexColumnWidthTwo),
-	)
+	}
 	rows := []table.Row{}
 	for _, attr := range resp.GetAttributes() {
 		a := cli.GetSimpleAttribute(attr)
@@ -120,7 +120,7 @@ func listAttributes(cmd *cobra.Command, args []string) {
 			"active":          a.Active,
 		}))
 	}
-	t = t.WithRows(rows)
+	t := cli.NewTableWithRows(cols, rows)
 	t = cli.WithListPaginationFooter(t, resp.GetPagination())
 	common.HandleSuccess(cmd, "", t, resp)
 }

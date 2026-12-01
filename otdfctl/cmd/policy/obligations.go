@@ -107,11 +107,11 @@ func policyListObligations(cmd *cobra.Command, args []string) {
 		cli.ExitWithError("Failed to list obligations", err)
 	}
 
-	t := cli.NewTable(
+	cols := []table.Column{
 		cli.NewUUIDColumn(),
 		table.NewFlexColumn("name", "Name", cli.FlexColumnWidthFour),
 		table.NewFlexColumn("values", "Values", cli.FlexColumnWidthTwo),
-	)
+	}
 	rows := []table.Row{}
 	for _, r := range resp.GetObligations() {
 		simpleObligationValues := cli.GetSimpleObligationValues(r.GetValues())
@@ -121,7 +121,7 @@ func policyListObligations(cmd *cobra.Command, args []string) {
 			"values": cli.CommaSeparated(simpleObligationValues),
 		}))
 	}
-	t = t.WithRows(rows)
+	t := cli.NewTableWithRows(cols, rows)
 	t = cli.WithListPaginationFooter(t, resp.GetPagination())
 	common.HandleSuccess(cmd, "", t, resp)
 }
@@ -417,13 +417,13 @@ func policyListObligationTriggers(cmd *cobra.Command, args []string) {
 		cli.ExitWithError("Failed to list obligation triggers", err)
 	}
 
-	t := cli.NewTable(
+	cols := []table.Column{
 		cli.NewUUIDColumn(),
 		table.NewFlexColumn("attribute", "Attribute Value FQN", cli.FlexColumnWidthThree),
 		table.NewFlexColumn("action", "Action", cli.FlexColumnWidthOne),
 		table.NewFlexColumn("obligation", "Obligation Value FQN", cli.FlexColumnWidthThree),
 		table.NewFlexColumn("client_ids", "Client IDs", cli.FlexColumnWidthOne),
-	)
+	}
 	rows := []table.Row{}
 	for _, r := range resp.GetTriggers() {
 		rows = append(rows, table.NewRow(table.RowData{
@@ -434,7 +434,7 @@ func policyListObligationTriggers(cmd *cobra.Command, args []string) {
 			"client_ids": cli.CommaSeparated(cli.AggregateClientIDs(r.GetContext())),
 		}))
 	}
-	t = t.WithRows(rows)
+	t := cli.NewTableWithRows(cols, rows)
 	t = cli.WithListPaginationFooter(t, resp.GetPagination())
 	common.HandleSuccess(cmd, "", t, resp)
 }

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/opentdf/platform/otdfctl/pkg/config"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -197,4 +198,22 @@ func TestStreamListTableWriteError(t *testing.T) {
 	row := func(v any) []string { s, _ := v.([]string); return s }
 	w := &failingWriter{okWrites: 0}
 	assert.Error(t, c.StreamList(w, []string{"ID"}, row, seqOf([]string{"1"})))
+}
+
+func TestStreamListTableTruncatesColumns(t *testing.T) {
+	t.Setenv(config.TestTerminalWidth, "65")
+	c := New(&cobra.Command{Use: "test"}, nil)
+
+	var buf bytes.Buffer
+	items := seqOf(
+		[]string{"12345678-1234-1234-1234-1234567890ab", "opentdf.io", "env=prod", "2026-01-15T10:20:30Z"},
+	)
+	row := func(v any) []string { s, _ := v.([]string); return s }
+	require.NoError(t, c.StreamList(&buf, []string{"ID", "Name", "Labels", "Created At"}, row, items))
+
+	out := buf.String()
+	assert.Contains(t, out, "12345678-1234-1234-1234-1234567890ab")
+	assert.Contains(t, out, "opentdf.io")
+	assert.NotContains(t, out, "Created At")
+	assert.Contains(t, out, "...")
 }

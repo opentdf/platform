@@ -136,6 +136,29 @@ teardown_file() {
   assert_line --regexp "Current Offset.*0"
 }
 
+@test "List namespaces truncates trailing columns on narrow terminals" {
+  # At 65 cols, ID (36) + Name (20) + ellipsis fit without truncating cell values,
+  # while trailing metadata columns are dropped and indicated with │...│.
+  TEST_TERMINAL_WIDTH=65 run_otdfctl_ns list --state active --search "$NS_NAME"
+  assert_success
+  assert_output --partial "$NS_ID"
+  assert_output --partial "$NS_NAME"
+  assert_output --partial "│...│"
+  refute_output --partial "Labels"
+  refute_output --partial "Created At"
+  refute_output --partial "Updated At"
+
+  # At 200 cols, all columns render without the ellipsis indicator.
+  TEST_TERMINAL_WIDTH=200 run_otdfctl_ns list --state active --search "$NS_NAME"
+  assert_success
+  assert_output --partial "$NS_ID"
+  assert_output --partial "$NS_NAME"
+  assert_output --partial "Labels"
+  assert_output --partial "Created At"
+  assert_output --partial "Updated At"
+  refute_output --partial "│...│"
+}
+
 @test "List namespaces supports sort and order flags" {
   sort_prefix="sort-ns-$BATS_TEST_NUMBER-$RANDOM"
   ns_a_name="$sort_prefix-alpha.test"

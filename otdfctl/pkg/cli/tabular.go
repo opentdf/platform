@@ -11,12 +11,12 @@ import (
 )
 
 func NewTabular(rows ...[]string) table.Model {
+	return newTabularWithWidth(TermWidth(), rows...)
+}
+
+func newTabularWithWidth(maxWidth int, rows ...[]string) table.Model {
 	columnKeyProperty := "Property"
 	columnKeyValue := "Value"
-	t := NewTable(
-		table.NewFlexColumn(columnKeyProperty, columnKeyProperty, FlexColumnWidthOne),
-		table.NewFlexColumn(columnKeyValue, columnKeyValue, FlexColumnWidthTwo),
-	)
 
 	tr := []table.Row{}
 	if len(rows) == 0 {
@@ -25,22 +25,43 @@ func NewTabular(rows ...[]string) table.Model {
 			columnKeyValue:    "",
 		}))
 	}
+	propNatural := lipgloss.Width(columnKeyProperty)
 	for _, r := range rows {
 		p := r[0]
 		v := ""
 		if len(r) > 1 {
 			v = r[1]
 		}
+		propNatural = max(propNatural, cellDisplayWidth(p, ""))
 		tr = append(tr, table.NewRow(table.RowData{
 			columnKeyProperty: p,
 			columnKeyValue:    v,
 		}))
 	}
+	if len(rows) == 0 {
+		propNatural = max(propNatural, lipgloss.Width("No properties found"))
+	}
 
-	t = t.WithTargetWidth(TermWidth())
+	if maxWidth <= 0 {
+		maxWidth = defaultWidth
+	}
+	const (
+		twoColBorders   = 3
+		twoColMinWidth  = 2
+		propMaxFraction = 2
+	)
+	avail := max(maxWidth-twoColBorders, twoColMinWidth)
+	propWidth := min(propNatural, max(avail/propMaxFraction, 1))
+	valWidth := max(avail-propWidth, 1)
 
-	t = t.WithRows(tr)
-	return t
+	return table.New([]table.Column{
+		table.NewColumn(columnKeyProperty, columnKeyProperty, propWidth),
+		table.NewColumn(columnKeyValue, columnKeyValue, valWidth),
+	}).
+		BorderRounded().
+		WithBaseStyle(styleTable).
+		WithNoPagination().
+		WithRows(tr)
 }
 
 func getJSONHelper(command string) string {

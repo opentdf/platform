@@ -71,13 +71,9 @@ message Resource {
   }
 
   oneof resource {
-<<<<<<< HEAD
-    // a set of attribute value FQNs, such as those on a TDF, between 1 and 20 in count
-=======
     option (buf.validate.oneof).required = true;
 
-    // a set of attribute value FQNs, such as those on a TDF, containing at least 1 value
->>>>>>> 9350636 (fix(authz): require resource oneof in v2 Resource validation (#4372))
+    // a set of attribute value FQNs, such as those on a TDF, between 1 and 20 in count
     AttributeValues attribute_values = 2 [(buf.validate.field).cel = {
       id: "attribute_values_required"
       message: "if provided, resource.attribute_values must be between 1 and 20 in count with all valid FQNs"

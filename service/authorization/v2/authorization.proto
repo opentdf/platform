@@ -71,6 +71,8 @@ message Resource {
   }
 
   oneof resource {
+    option (buf.validate.oneof).required = true;
+
     // a set of attribute value FQNs, such as those on a TDF, between 1 and 20 in count
     AttributeValues attribute_values = 2 [(buf.validate.field).cel = {
       id: "attribute_values_required"

@@ -87,7 +87,7 @@ Prefer the automated GitHub Actions workflow (`.github/workflows/backport.yaml`)
 
 - **Before merge**: add the target label `backport release/<target>` (e.g., `backport release/sdk/v0.6` or `backport release/service/v0.10`) to the PR. Labels and release branches are created automatically on `.0` releases (`.github/workflows/create-release-branch.yaml`).
 - **After merge**: add the `backport release/<target>` label to the merged PR and comment `/backport` to trigger the workflow.
-- **Conflicts & signing**: the workflow uses `korthout/backport-action` with `conflict_resolution: draft_commit_conflicts` (opening a draft PR with conflict markers to resolve if cherry-picking fails) and automatically signs the backport commits via the GitHub App.
+- **Conflicts & signing**: the workflow uses `korthout/backport-action` with `conflict_resolution: draft_commit_conflicts` (opening a draft PR with conflict markers to resolve if cherry-picking fails) and automatically signs the recreated `HEAD` commit via the GitHub App (earlier commits in a multi-commit backport are not signed by the App).
 
 ## Security & Configuration Tips
 

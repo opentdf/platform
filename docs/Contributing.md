@@ -110,7 +110,7 @@ Backports to release branches are automated via `.github/workflows/backport.yaml
 - **Before merging a PR**: apply the `backport release/<target>` label(s). A backport PR titled `<original title> [backport to <target_branch>]` is opened automatically on merge.
 - **After a PR is already merged**: apply the `backport release/<target>` label(s) and comment `/backport` on the PR.
 - **Merge conflicts**: if cherry-picking hits conflicts, the workflow opens a draft PR with the conflict markers committed (`draft_commit_conflicts`) for you to resolve.
-- **Commit signing**: backport commits created by the workflow are signed automatically by the GitHub App.
+- **Commit signing**: the workflow automatically signs the recreated `HEAD` commit via the GitHub App (for a multi-commit backport, earlier commits are not signed by the App).
 
 ## Advice for Code Contributors
 

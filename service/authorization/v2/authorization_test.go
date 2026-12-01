@@ -242,6 +242,26 @@ var (
 			expectedValidationError: "resources",
 		},
 		{
+			name: "invalid resource - ephemeral_id only (missing resource oneof)",
+			request: &authzV2.GetDecisionMultiResourceRequest{
+				EntityIdentifier: &authzV2.EntityIdentifier{
+					Identifier: &authzV2.EntityIdentifier_Token{
+						Token: &entity.Token{
+							EphemeralId: "123",
+							Jwt:         "sample-jwt-token",
+						},
+					},
+				},
+				Action: sampleActionCreate,
+				Resources: []*authzV2.Resource{
+					{
+						EphemeralId: "res-1",
+					},
+				},
+			},
+			expectedValidationError: "resources[0].resource",
+		},
+		{
 			name: "invalid resource - registered resource FQN is empty",
 			request: &authzV2.GetDecisionMultiResourceRequest{
 				EntityIdentifier: &authzV2.EntityIdentifier{
@@ -780,6 +800,40 @@ func Test_GetDecisionRequest_Fails(t *testing.T) {
 				Action: sampleActionCreate,
 			},
 			expectedValidationError: "resource",
+		},
+		{
+			name: "empty resource (missing resource oneof)",
+			request: &authzV2.GetDecisionRequest{
+				EntityIdentifier: &authzV2.EntityIdentifier{
+					Identifier: &authzV2.EntityIdentifier_Token{
+						Token: &entity.Token{
+							EphemeralId: "123",
+							Jwt:         "sample-jwt-token",
+						},
+					},
+				},
+				Action:   sampleActionCreate,
+				Resource: &authzV2.Resource{},
+			},
+			expectedValidationError: "resource.resource",
+		},
+		{
+			name: "resource with ephemeral_id only (missing resource oneof)",
+			request: &authzV2.GetDecisionRequest{
+				EntityIdentifier: &authzV2.EntityIdentifier{
+					Identifier: &authzV2.EntityIdentifier_Token{
+						Token: &entity.Token{
+							EphemeralId: "123",
+							Jwt:         "sample-jwt-token",
+						},
+					},
+				},
+				Action: sampleActionCreate,
+				Resource: &authzV2.Resource{
+					EphemeralId: "res-1",
+				},
+			},
+			expectedValidationError: "resource.resource",
 		},
 		{
 			name: "action missing name",

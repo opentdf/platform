@@ -883,21 +883,12 @@ SELECT
     JSON_STRIP_NULLS(JSON_BUILD_OBJECT('labels', ad.metadata -> 'labels', 'created_at', ad.created_at, 'updated_at', ad.updated_at)) AS metadata,
     ad.namespace_id,
     ad.active,
-    n.name as namespace_name,
-    COUNT(*) OVER() AS total
+    n.name as namespace_name
 FROM attribute_definitions ad
 LEFT JOIN attribute_namespaces n ON n.id = ad.namespace_id
 WHERE ad.namespace_id = $1
-GROUP BY ad.id, n.name
-LIMIT $3 
-OFFSET $2
+ORDER BY ad.created_at DESC, ad.id ASC
 `
-
-type listAttributesSummaryParams struct {
-	NamespaceID string `json:"namespace_id"`
-	Offset      int32  `json:"offset_"`
-	Limit       int32  `json:"limit_"`
-}
 
 type listAttributesSummaryRow struct {
 	ID            string                  `json:"id"`
@@ -907,7 +898,6 @@ type listAttributesSummaryRow struct {
 	NamespaceID   string                  `json:"namespace_id"`
 	Active        bool                    `json:"active"`
 	NamespaceName pgtype.Text             `json:"namespace_name"`
-	Total         int64                   `json:"total"`
 }
 
 // listAttributesSummary
@@ -919,16 +909,13 @@ type listAttributesSummaryRow struct {
 //	    JSON_STRIP_NULLS(JSON_BUILD_OBJECT('labels', ad.metadata -> 'labels', 'created_at', ad.created_at, 'updated_at', ad.updated_at)) AS metadata,
 //	    ad.namespace_id,
 //	    ad.active,
-//	    n.name as namespace_name,
-//	    COUNT(*) OVER() AS total
+//	    n.name as namespace_name
 //	FROM attribute_definitions ad
 //	LEFT JOIN attribute_namespaces n ON n.id = ad.namespace_id
 //	WHERE ad.namespace_id = $1
-//	GROUP BY ad.id, n.name
-//	LIMIT $3
-//	OFFSET $2
-func (q *Queries) listAttributesSummary(ctx context.Context, arg listAttributesSummaryParams) ([]listAttributesSummaryRow, error) {
-	rows, err := q.db.Query(ctx, listAttributesSummary, arg.NamespaceID, arg.Offset, arg.Limit)
+//	ORDER BY ad.created_at DESC, ad.id ASC
+func (q *Queries) listAttributesSummary(ctx context.Context, namespaceID string) ([]listAttributesSummaryRow, error) {
+	rows, err := q.db.Query(ctx, listAttributesSummary, namespaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -944,7 +931,6 @@ func (q *Queries) listAttributesSummary(ctx context.Context, arg listAttributesS
 			&i.NamespaceID,
 			&i.Active,
 			&i.NamespaceName,
-			&i.Total,
 		); err != nil {
 			return nil, err
 		}

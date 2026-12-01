@@ -49,14 +49,11 @@ SELECT
     JSON_STRIP_NULLS(JSON_BUILD_OBJECT('labels', ad.metadata -> 'labels', 'created_at', ad.created_at, 'updated_at', ad.updated_at)) AS metadata,
     ad.namespace_id,
     ad.active,
-    n.name as namespace_name,
-    COUNT(*) OVER() AS total
+    n.name as namespace_name
 FROM attribute_definitions ad
 LEFT JOIN attribute_namespaces n ON n.id = ad.namespace_id
 WHERE ad.namespace_id = $1
-GROUP BY ad.id, n.name
-LIMIT @limit_ 
-OFFSET @offset_; 
+ORDER BY ad.created_at DESC, ad.id ASC;
 
 -- name: listAttributesByDefOrValueFqns :many
 -- get the attribute definition for the provided value or definition fqn

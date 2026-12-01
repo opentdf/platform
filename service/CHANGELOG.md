@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.25.6](https://github.com/opentdf/platform/compare/service/v0.25.5...service/v0.25.6) (2026-12-01)
+
+
+### Bug Fixes
+
+* **policy:** DSPX-5758 restore the mistakenly suppressed namespace deactivation/reactivation warning logs [backport to release/service/v0.25] ([#4387](https://github.com/opentdf/platform/issues/4387)) ([17a12ac](https://github.com/opentdf/platform/commit/17a12aca4c37d035fbcc84c5b173a57128c99ebc))
+
 ## [0.25.5](https://github.com/opentdf/platform/compare/service/v0.25.4...service/v0.25.5) (2026-11-04)
 
 

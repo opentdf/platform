@@ -33,16 +33,16 @@ func makeUnsignedJWT(t *testing.T, payload map[string]any) string {
 		base64.RawURLEncoding.EncodeToString(payloadBytes) + "."
 }
 
-func makeClaimsEntity(t *testing.T, ephemeralID string, claims map[string]any, category entity.Entity_Category) *entity.Entity {
+func makeSubjectClaimsEntity(t *testing.T, claims map[string]any) *entity.Entity {
 	t.Helper()
 	s, err := structpb.NewStruct(claims)
 	require.NoError(t, err)
 	a, err := anypb.New(s)
 	require.NoError(t, err)
 	return &entity.Entity{
-		EphemeralId: ephemeralID,
+		EphemeralId: "tok-0-sub",
 		EntityType:  &entity.Entity_Claims{Claims: a},
-		Category:    category,
+		Category:    entity.Entity_CATEGORY_SUBJECT,
 	}
 }
 
@@ -106,7 +106,7 @@ func TestDelegationTransformerDirectTokenIsNoOp(t *testing.T) {
 	original := &entity.EntityChain{
 		EphemeralId: "tok-0",
 		Entities: []*entity.Entity{
-			makeClaimsEntity(t, "tok-0-sub", map[string]any{"sub": "sarah.chen"}, entity.Entity_CATEGORY_SUBJECT),
+			makeSubjectClaimsEntity(t, map[string]any{"sub": "sarah.chen"}),
 		},
 	}
 
@@ -128,7 +128,7 @@ func TestDelegationTransformerModeBOBOSubjectAndEnvironment(t *testing.T) {
 	baseChain := &entity.EntityChain{
 		EphemeralId: "tok-0",
 		Entities: []*entity.Entity{
-			makeClaimsEntity(t, "tok-0-sub", map[string]any{"sub": "sarah.chen"}, entity.Entity_CATEGORY_SUBJECT),
+			makeSubjectClaimsEntity(t, map[string]any{"sub": "sarah.chen"}),
 		},
 	}
 
@@ -154,7 +154,7 @@ func TestDelegationTransformerModeBOBOSubjectAndEnvironment(t *testing.T) {
 		actorClaims := unpackClaimsMap(t, actor)
 		assert.Equal(t, "tdfbot-npe", actorClaims["sub"])
 		assert.Equal(t, "spiffe://corp.example/ns/agents/sa/tdfbot", actorClaims["spiffe_id"])
-		assert.Equal(t, float64(1), actorClaims["delegation_depth"])
+		assert.InDelta(t, 1, actorClaims["delegation_depth"], 0)
 	})
 
 	t.Run("ActorCategory=ENVIRONMENT emits actor as CATEGORY_ENVIRONMENT", func(t *testing.T) {
@@ -176,7 +176,7 @@ func TestDelegationTransformerModeBOBOSubjectAndEnvironment(t *testing.T) {
 
 		actorClaims := unpackClaimsMap(t, actor)
 		assert.Equal(t, "tdfbot-npe", actorClaims["sub"])
-		assert.Equal(t, float64(1), actorClaims["delegation_depth"])
+		assert.InDelta(t, 1, actorClaims["delegation_depth"], 0)
 	})
 }
 
@@ -385,7 +385,7 @@ func TestDelegationTransformerNestedActDepthLimit(t *testing.T) {
 	baseChain := &entity.EntityChain{
 		EphemeralId: "tok-0",
 		Entities: []*entity.Entity{
-			makeClaimsEntity(t, "tok-0-sub", map[string]any{"sub": "sarah.chen"}, entity.Entity_CATEGORY_SUBJECT),
+			makeSubjectClaimsEntity(t, map[string]any{"sub": "sarah.chen"}),
 		},
 	}
 
@@ -421,7 +421,7 @@ func TestDelegationTransformerNestedActDepthLimit(t *testing.T) {
 		assert.Equal(t, entity.Entity_CATEGORY_SUBJECT, act1.GetCategory())
 		act1Claims := unpackClaimsMap(t, act1)
 		assert.Equal(t, "tdfbot-npe", act1Claims["sub"])
-		assert.Equal(t, float64(1), act1Claims["delegation_depth"])
+		assert.InDelta(t, 1, act1Claims["delegation_depth"], 0)
 		assert.NotContains(t, act1Claims, "act")
 
 		act2 := got.GetEntities()[2]
@@ -429,7 +429,7 @@ func TestDelegationTransformerNestedActDepthLimit(t *testing.T) {
 		assert.Equal(t, entity.Entity_CATEGORY_SUBJECT, act2.GetCategory())
 		act2Claims := unpackClaimsMap(t, act2)
 		assert.Equal(t, "gateway-npe", act2Claims["sub"])
-		assert.Equal(t, float64(2), act2Claims["delegation_depth"])
+		assert.InDelta(t, 2, act2Claims["delegation_depth"], 0)
 	})
 }
 
@@ -443,7 +443,7 @@ func TestDelegationTransformerRequireMayAct(t *testing.T) {
 	baseChain := &entity.EntityChain{
 		EphemeralId: "tok-0",
 		Entities: []*entity.Entity{
-			makeClaimsEntity(t, "tok-0-sub", map[string]any{"sub": "sarah.chen"}, entity.Entity_CATEGORY_SUBJECT),
+			makeSubjectClaimsEntity(t, map[string]any{"sub": "sarah.chen"}),
 		},
 	}
 

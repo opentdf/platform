@@ -275,7 +275,10 @@ func (p *transformingProvider) CreateEntityChainsFromTokens(
 		return nil, err
 	}
 	if resp == nil {
-		return nil, nil
+		return nil, connect.NewError(
+			connect.CodeInternal,
+			"entity resolution provider returned nil response",
+		)
 	}
 
 	tokens := req.GetTokens()

@@ -162,7 +162,7 @@ func TestCustomStrategyBackendWorksInMultiStrategyService(t *testing.T) {
 	backendType := "admitit-test-" + t.Name()
 
 	require.ErrorIs(t, pkgers.RegisterStrategyBackend("", func(context.Context, string, map[string]any) (types.Provider, error) {
-		return nil, nil
+		return nil, errors.New("unexpected strategy backend factory call")
 	}), pkgers.ErrEmptyName)
 	require.ErrorIs(t, pkgers.RegisterStrategyBackend(backendType, nil), pkgers.ErrNilFactory)
 
@@ -177,7 +177,7 @@ func TestCustomStrategyBackendWorksInMultiStrategyService(t *testing.T) {
 	require.NoError(t, err)
 
 	err = pkgers.RegisterStrategyBackend(backendType, func(context.Context, string, map[string]any) (types.Provider, error) {
-		return nil, nil
+		return nil, errors.New("unexpected strategy backend factory call")
 	})
 	require.ErrorIs(t, err, pkgers.ErrAlreadyRegistered)
 
@@ -228,7 +228,7 @@ func TestChainTransformerRegistryAndWrapper(t *testing.T) {
 
 	customName := "custom-transformer-" + t.Name()
 	require.ErrorIs(t, pkgers.RegisterChainTransformer("", func(map[string]any) (pkgers.ChainTransformer, error) {
-		return nil, nil
+		return nil, errors.New("unexpected chain transformer factory call")
 	}), pkgers.ErrEmptyName)
 	require.ErrorIs(t, pkgers.RegisterChainTransformer(customName, nil), pkgers.ErrNilFactory)
 
@@ -251,7 +251,7 @@ func TestChainTransformerRegistryAndWrapper(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.ErrorIs(t, pkgers.RegisterChainTransformer(customName, func(map[string]any) (pkgers.ChainTransformer, error) {
-		return nil, nil
+		return nil, errors.New("unexpected chain transformer factory call")
 	}), pkgers.ErrAlreadyRegistered)
 
 	base := &stubERSProvider{}

@@ -34,7 +34,11 @@ WITH definitions AS (
     SELECT av.id, av.attribute_definition_id, av.active, vf.fqn
     FROM definitions d
     JOIN attribute_values av ON av.attribute_definition_id = d.id AND av.active = TRUE
-    JOIN attribute_fqns vf ON vf.value_id = av.id
+    -- Keep the lookup tied to each selected sibling. OFFSET 0 prevents the
+    -- planner from flattening this into a join that can scan every FQN.
+    JOIN LATERAL (
+        SELECT fqn FROM attribute_fqns WHERE value_id = av.id OFFSET 0
+    ) vf ON TRUE
     WHERE d.rule = 'HIERARCHY' AND NOT EXISTS (SELECT 1 FROM requested_values rv WHERE rv.id = av.id)
 )
 SELECT d.id AS definition_id, d.definition_fqn, d.rule,
@@ -94,7 +98,11 @@ type getEntitleableAttributeValuesRow struct {
 //	    SELECT av.id, av.attribute_definition_id, av.active, vf.fqn
 //	    FROM definitions d
 //	    JOIN attribute_values av ON av.attribute_definition_id = d.id AND av.active = TRUE
-//	    JOIN attribute_fqns vf ON vf.value_id = av.id
+//	    -- Keep the lookup tied to each selected sibling. OFFSET 0 prevents the
+//	    -- planner from flattening this into a join that can scan every FQN.
+//	    JOIN LATERAL (
+//	        SELECT fqn FROM attribute_fqns WHERE value_id = av.id OFFSET 0
+//	    ) vf ON TRUE
 //	    WHERE d.rule = 'HIERARCHY' AND NOT EXISTS (SELECT 1 FROM requested_values rv WHERE rv.id = av.id)
 //	)
 //	SELECT d.id AS definition_id, d.definition_fqn, d.rule,

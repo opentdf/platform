@@ -685,10 +685,10 @@ func TestKASResolver_FailClosed(t *testing.T) {
 	})
 
 	t.Run("resolver returns error", func(t *testing.T) {
-		sentinel := errors.New("resolver backend unavailable")
+		errResolver := errors.New("resolver backend unavailable")
 		resolver := &stubKASResolver{
 			resolve: func(_ context.Context, _ KASIdentity) ([]KASLocation, error) {
-				return nil, sentinel
+				return nil, errResolver
 			},
 		}
 		reader, err := client.LoadTDF(
@@ -698,7 +698,7 @@ func TestKASResolver_FailClosed(t *testing.T) {
 		)
 		require.NoError(t, err)
 		err = reader.Init(t.Context())
-		require.ErrorIs(t, err, sentinel)
+		require.ErrorIs(t, err, errResolver)
 		assert.Len(t, resolver.recordedCalls(), 1)
 	})
 
@@ -995,8 +995,8 @@ func TestGroupRewrapRequestsByKID(t *testing.T) {
 	t.Run("single KID is unchanged", func(t *testing.T) {
 		t.Parallel()
 		reqs := []*kaspb.UnsignedRewrapRequest_WithPolicyRequest{
-			{Policy: policy1, KeyAccessObjects: []*kaspb.UnsignedRewrapRequest_WithKeyAccessObject{kao("kao-0", "k1")}},
-			{Policy: policy2, KeyAccessObjects: []*kaspb.UnsignedRewrapRequest_WithKeyAccessObject{kao("kao-0", "k1")}},
+			{Policy: policy1, KeyAccessObjects: []*kaspb.UnsignedRewrapRequest_WithKeyAccessObject{kao("kao-0", "kid-1")}},
+			{Policy: policy2, KeyAccessObjects: []*kaspb.UnsignedRewrapRequest_WithKeyAccessObject{kao("kao-0", "kid-1")}},
 		}
 		groups := groupRewrapRequestsByKID(reqs)
 		require.Len(t, groups, 1)
@@ -1006,8 +1006,8 @@ func TestGroupRewrapRequestsByKID(t *testing.T) {
 	t.Run("mixed KIDs split per KID", func(t *testing.T) {
 		t.Parallel()
 		reqs := []*kaspb.UnsignedRewrapRequest_WithPolicyRequest{
-			{Policy: policy1, KeyAccessObjects: []*kaspb.UnsignedRewrapRequest_WithKeyAccessObject{kao("kao-0", "k1"), kao("kao-1", "k2")}},
-			{Policy: policy2, KeyAccessObjects: []*kaspb.UnsignedRewrapRequest_WithKeyAccessObject{kao("kao-0", "k2")}},
+			{Policy: policy1, KeyAccessObjects: []*kaspb.UnsignedRewrapRequest_WithKeyAccessObject{kao("kao-0", "kid-1"), kao("kao-1", "kid-2")}},
+			{Policy: policy2, KeyAccessObjects: []*kaspb.UnsignedRewrapRequest_WithKeyAccessObject{kao("kao-0", "kid-2")}},
 		}
 		groups := groupRewrapRequestsByKID(reqs)
 		require.Len(t, groups, 2)
@@ -1015,7 +1015,7 @@ func TestGroupRewrapRequestsByKID(t *testing.T) {
 		require.Len(t, groups[0], 1)
 		assert.Equal(t, "policy-1", groups[0][0].GetPolicy().GetId())
 		require.Len(t, groups[0][0].GetKeyAccessObjects(), 1)
-		assert.Equal(t, "k1", groups[0][0].GetKeyAccessObjects()[0].GetKeyAccessObject().GetKid())
+		assert.Equal(t, "kid-1", groups[0][0].GetKeyAccessObjects()[0].GetKeyAccessObject().GetKid())
 
 		require.Len(t, groups[1], 2)
 		assert.Equal(t, "policy-1", groups[1][0].GetPolicy().GetId())
@@ -1023,7 +1023,7 @@ func TestGroupRewrapRequestsByKID(t *testing.T) {
 		assert.Equal(t, "policy-2", groups[1][1].GetPolicy().GetId())
 		for _, req := range groups[1] {
 			for _, k := range req.GetKeyAccessObjects() {
-				assert.Equal(t, "k2", k.GetKeyAccessObject().GetKid())
+				assert.Equal(t, "kid-2", k.GetKeyAccessObject().GetKid())
 			}
 		}
 	})

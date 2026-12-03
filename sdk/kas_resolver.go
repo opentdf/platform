@@ -13,7 +13,7 @@ type KASIdentity struct {
 
 // KASLocation describes a candidate network endpoint for reaching a KAS.
 // BaseURL may include a non-empty path prefix (for example,
-// "https://gw.example/tdflite" or "https://gw.example/tdflite/kas").
+// "https://gw.example/gateway" or "https://gw.example/gateway/kas").
 type KASLocation struct {
 	BaseURL string
 }

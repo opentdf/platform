@@ -257,8 +257,8 @@ func TestParseBaseUrl(t *testing.T) {
 		},
 		{
 			name:        "Valid URL with path prefix and trailing kas suffix",
-			input:       "https://example.com/tdflite/kas",
-			expected:    "https://example.com/tdflite",
+			input:       "https://example.com/gateway/kas",
+			expected:    "https://example.com/gateway",
 			expectError: false,
 		},
 		{

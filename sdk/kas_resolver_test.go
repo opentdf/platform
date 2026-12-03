@@ -22,6 +22,9 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 )
 
+// testPathPrefix is the path under which test KAS servers are mounted.
+const testPathPrefix = "/gateway"
+
 type stubKASResolver struct {
 	mu      sync.Mutex
 	calls   []KASIdentity
@@ -141,7 +144,7 @@ func (k *prefixTestKAS) recordedPaths() []string {
 }
 
 // mountPrefixKASServer starts an httptest.Server that serves KAS ConnectRPC
-// ONLY under prefix (for example "/tdflite") when prefix is non-empty, or at
+// ONLY under prefix (for example "/gateway") when prefix is non-empty, or at
 // root when prefix is empty. Requests to any other path return 404.
 func mountPrefixKASServer(t *testing.T, kasSvc *prefixTestKAS, prefix string) *httptest.Server {
 	t.Helper()
@@ -238,23 +241,23 @@ func TestParseBaseURL_PathPrefixPreservation(t *testing.T) {
 		},
 		{
 			name:     "single path prefix with /kas",
-			input:    "https://gw.example/tdflite/kas",
-			expected: "https://gw.example/tdflite",
+			input:    "https://gw.example/gateway/kas",
+			expected: "https://gw.example/gateway",
 		},
 		{
 			name:     "single path prefix with /kas/",
-			input:    "https://gw.example/tdflite/kas/",
-			expected: "https://gw.example/tdflite",
+			input:    "https://gw.example/gateway/kas/",
+			expected: "https://gw.example/gateway",
 		},
 		{
 			name:     "single path prefix without /kas",
-			input:    "https://gw.example/tdflite",
-			expected: "https://gw.example/tdflite",
+			input:    "https://gw.example/gateway",
+			expected: "https://gw.example/gateway",
 		},
 		{
 			name:     "single path prefix with trailing slash",
-			input:    "https://gw.example/tdflite/",
-			expected: "https://gw.example/tdflite",
+			input:    "https://gw.example/gateway/",
+			expected: "https://gw.example/gateway",
 		},
 		{
 			name:     "multi-segment path prefix with /kas",
@@ -288,13 +291,13 @@ func TestParseBaseURL_PathPrefixPreservation(t *testing.T) {
 		},
 		{
 			name:     "query and fragment stripped while prefix preserved",
-			input:    "https://gw.example/tdflite/kas?foo=bar#frag",
-			expected: "https://gw.example/tdflite",
+			input:    "https://gw.example/gateway/kas?foo=bar#frag",
+			expected: "https://gw.example/gateway",
 		},
 		{
 			name:     "IPv6 with port and path prefix",
-			input:    "http://[::1]:8080/tdflite/kas",
-			expected: "http://[::1]:8080/tdflite",
+			input:    "http://[::1]:8080/gateway/kas",
+			expected: "http://[::1]:8080/gateway",
 		},
 		{
 			name:     "IPv6 without port and /kas",
@@ -308,12 +311,12 @@ func TestParseBaseURL_PathPrefixPreservation(t *testing.T) {
 		},
 		{
 			name:        "missing scheme",
-			input:       "gw.example/tdflite/kas",
+			input:       "gw.example/gateway/kas",
 			expectError: true,
 		},
 		{
 			name:        "missing host",
-			input:       "https:///tdflite/kas",
+			input:       "https:///gateway/kas",
 			expectError: true,
 		},
 		{
@@ -328,7 +331,7 @@ func TestParseBaseURL_PathPrefixPreservation(t *testing.T) {
 		},
 		{
 			name:        "space in host",
-			input:       "https://exa mple.com/tdflite",
+			input:       "https://exa mple.com/gateway",
 			expectError: true,
 		},
 		{
@@ -353,19 +356,19 @@ func TestParseBaseURL_PathPrefixPreservation(t *testing.T) {
 }
 
 func TestPathPrefixEndToEnd_CreateAndDecrypt(t *testing.T) {
-	for _, suffix := range []string{"/tdflite/kas", "/tdflite"} {
+	for _, suffix := range []string{testPathPrefix + "/kas", testPathPrefix} {
 		t.Run("kas_url_"+suffix, func(t *testing.T) {
 			kasSvc := newPrefixTestKAS(t, "prefix-kid")
-			srv := mountPrefixKASServer(t, kasSvc, "/tdflite")
+			srv := mountPrefixKASServer(t, kasSvc, testPathPrefix)
 			client := newTestSDKForResolver(t, srv.URL)
 
 			kasURL := srv.URL + suffix
 			plaintext := []byte("path-prefix-end-to-end-secret")
 
-			// CreateTDF with empty PublicKey triggers getPublicKey -> parseBaseURL -> /tdflite/kas.AccessService/PublicKey.
+			// CreateTDF with empty PublicKey triggers getPublicKey -> parseBaseURL -> /gateway/kas.AccessService/PublicKey.
 			tdfBytes := encryptTestTDF(t, client, KASInfo{URL: kasURL}, plaintext)
 
-			// LoadTDF + Read triggers Rewrap -> parseBaseURL -> /tdflite/kas.AccessService/Rewrap.
+			// LoadTDF + Read triggers Rewrap -> parseBaseURL -> /gateway/kas.AccessService/Rewrap.
 			reader, err := client.LoadTDF(
 				bytes.NewReader(tdfBytes),
 				WithKasAllowlist([]string{kasURL}),
@@ -378,8 +381,8 @@ func TestPathPrefixEndToEnd_CreateAndDecrypt(t *testing.T) {
 			assert.Equal(t, plaintext, got)
 
 			paths := kasSvc.recordedPaths()
-			assert.Contains(t, paths, "/tdflite"+kasconnect.AccessServicePublicKeyProcedure)
-			assert.Contains(t, paths, "/tdflite"+kasconnect.AccessServiceRewrapProcedure)
+			assert.Contains(t, paths, testPathPrefix+kasconnect.AccessServicePublicKeyProcedure)
+			assert.Contains(t, paths, testPathPrefix+kasconnect.AccessServiceRewrapProcedure)
 		})
 	}
 }
@@ -398,11 +401,11 @@ func TestKASResolver_FailoverAndPathPrefix(t *testing.T) {
 	}))
 	t.Cleanup(unhealthySrv.Close)
 
-	// Candidate 3: healthy KAS mounted strictly under /tdflite.
+	// Candidate 3: healthy KAS mounted strictly under /gateway.
 	liveKAS := newPrefixTestKAS(t, "resolver-kid-1")
-	liveSrv := mountPrefixKASServer(t, liveKAS, "/tdflite")
+	liveSrv := mountPrefixKASServer(t, liveKAS, testPathPrefix)
 
-	const logicalKASURI = "https://logical-kas.internal/tdflite/kas"
+	const logicalKASURI = "https://logical-kas.example/gateway/kas"
 	client := newTestSDKForResolver(t, liveSrv.URL)
 	plaintext := []byte("resolved-via-failover-to-prefixed-kas")
 
@@ -416,9 +419,9 @@ func TestKASResolver_FailoverAndPathPrefix(t *testing.T) {
 	resolver := &stubKASResolver{
 		resolve: func(_ context.Context, _ KASIdentity) ([]KASLocation, error) {
 			return []KASLocation{
-				{BaseURL: deadURL + "/tdflite/kas"},
-				{BaseURL: unhealthySrv.URL + "/tdflite"},
-				{BaseURL: liveSrv.URL + "/tdflite/kas"},
+				{BaseURL: deadURL + testPathPrefix + "/kas"},
+				{BaseURL: unhealthySrv.URL + testPathPrefix},
+				{BaseURL: liveSrv.URL + testPathPrefix + "/kas"},
 			}, nil
 		},
 	}
@@ -442,14 +445,14 @@ func TestKASResolver_FailoverAndPathPrefix(t *testing.T) {
 		KID: "resolver-kid-1",
 	}, calls[0])
 	assert.Equal(t, int32(1), unhealthyHits.Load(), "candidate 2 should have been tried before candidate 3")
-	assert.Contains(t, liveKAS.recordedPaths(), "/tdflite"+kasconnect.AccessServiceRewrapProcedure)
+	assert.Contains(t, liveKAS.recordedPaths(), testPathPrefix+kasconnect.AccessServiceRewrapProcedure)
 }
 
 func TestKASResolver_AllowlistEnforcedBeforeResolve(t *testing.T) {
 	liveKAS := newPrefixTestKAS(t, "allowlist-kid")
-	liveSrv := mountPrefixKASServer(t, liveKAS, "/tdflite")
+	liveSrv := mountPrefixKASServer(t, liveKAS, testPathPrefix)
 
-	const disallowedLogicalURI = "https://untrusted-kas.internal/tdflite/kas"
+	const disallowedLogicalURI = "https://untrusted-kas.example/gateway/kas"
 	client := newTestSDKForResolver(t, liveSrv.URL)
 	tdfBytes := encryptTestTDF(t, client, KASInfo{
 		URL:       disallowedLogicalURI,
@@ -460,14 +463,14 @@ func TestKASResolver_AllowlistEnforcedBeforeResolve(t *testing.T) {
 
 	resolver := &stubKASResolver{
 		resolve: func(_ context.Context, _ KASIdentity) ([]KASLocation, error) {
-			return []KASLocation{{BaseURL: liveSrv.URL + "/tdflite"}}, nil
+			return []KASLocation{{BaseURL: liveSrv.URL + testPathPrefix}}, nil
 		},
 	}
 
 	t.Run("LoadTDF", func(t *testing.T) {
 		reader, err := client.LoadTDF(
 			bytes.NewReader(tdfBytes),
-			WithKasAllowlist([]string{"https://trusted-kas.internal"}),
+			WithKasAllowlist([]string{"https://trusted-kas.example"}),
 			WithKASResolver(resolver),
 		)
 		require.NoError(t, err)
@@ -489,9 +492,9 @@ func TestKASResolver_AllowlistEnforcedBeforeResolve(t *testing.T) {
 			t.Context(),
 			WithTDFType(Standard),
 			WithTDFs(bulkItem),
-			WithBulkKasAllowlist([]string{"https://trusted-kas.internal"}),
+			WithBulkKasAllowlist([]string{"https://trusted-kas.example"}),
 			WithTDF3DecryptOptions(
-				WithKasAllowlist([]string{"https://trusted-kas.internal"}),
+				WithKasAllowlist([]string{"https://trusted-kas.example"}),
 				WithKASResolver(resolver),
 			),
 		)
@@ -503,9 +506,9 @@ func TestKASResolver_AllowlistEnforcedBeforeResolve(t *testing.T) {
 
 func TestKASResolver_FailClosed(t *testing.T) {
 	liveKAS := newPrefixTestKAS(t, "failclosed-kid")
-	liveSrv := mountPrefixKASServer(t, liveKAS, "/tdflite")
+	liveSrv := mountPrefixKASServer(t, liveKAS, testPathPrefix)
 
-	const logicalKASURI = "https://logical-kas.internal/tdflite/kas"
+	const logicalKASURI = "https://logical-kas.example/gateway/kas"
 	client := newTestSDKForResolver(t, liveSrv.URL)
 	tdfBytes := encryptTestTDF(t, client, KASInfo{
 		URL:       logicalKASURI,
@@ -564,8 +567,8 @@ func TestKASResolver_FailClosed(t *testing.T) {
 			resolve: func(_ context.Context, _ KASIdentity) ([]KASLocation, error) {
 				return []KASLocation{
 					{BaseURL: "not-a-valid-url"},
-					{BaseURL: deadURL + "/tdflite"},
-					{BaseURL: failingSrv.URL + "/tdflite/kas"},
+					{BaseURL: deadURL + testPathPrefix},
+					{BaseURL: failingSrv.URL + testPathPrefix + "/kas"},
 				}, nil
 			},
 		}
@@ -587,7 +590,7 @@ func TestKASResolver_FailClosed(t *testing.T) {
 		resolver := &stubKASResolver{
 			resolve: func(_ context.Context, _ KASIdentity) ([]KASLocation, error) {
 				return []KASLocation{
-					{BaseURL: liveSrv.URL + "/tdflite"},
+					{BaseURL: liveSrv.URL + testPathPrefix},
 				}, nil
 			},
 		}

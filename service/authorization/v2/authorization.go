@@ -14,6 +14,7 @@ import (
 	"github.com/opentdf/platform/protocol/go/policy"
 	otdf "github.com/opentdf/platform/sdk"
 	"github.com/opentdf/platform/service/internal/access/v2"
+	"github.com/opentdf/platform/service/internal/subjectmappingbuiltin"
 	"github.com/opentdf/platform/service/logger"
 	ctxAuth "github.com/opentdf/platform/service/pkg/auth"
 	"github.com/opentdf/platform/service/pkg/cache"
@@ -109,6 +110,12 @@ func NewRegistration() *serviceregistry.Service[authzV2Connect.AuthorizationServ
 
 				if authZCfg.AllowDirectEntitlements {
 					l.Info("direct entitlements are enabled for authorization service")
+				}
+
+				if authZCfg.SubjectConditionCaseMode() != subjectmappingbuiltin.CaseExact {
+					l.Info("subject condition case folding is enabled for authorization service",
+						slog.String("subject_condition_case", authZCfg.SubjectConditionCase),
+					)
 				}
 
 				return as, nil
@@ -331,7 +338,7 @@ func (as *Service) newJustInTimePDP(ctx context.Context) (*access.JustInTimePDP,
 		as.config.AllowDirectEntitlements,
 		as.config.AllowDynamicValueMappings,
 		as.config.EnforceNamespacedEntitlements,
-		access.WithSubjectConditionCaseFold(as.config.SubjectConditionCaseFold()),
+		access.WithSubjectConditionCaseMode(as.config.SubjectConditionCaseMode()),
 	)
 }
 

@@ -19,20 +19,37 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 )
 
+// CaseMode selects how string claim values are compared against subject-condition values.
+type CaseMode int
+
+const (
+	// CaseExact compares strings byte for byte. This is the default.
+	CaseExact CaseMode = iota
+	// CaseFoldASCII folds only ASCII letters (A-Z and a-z). Every other byte must match
+	// exactly, so characters from other scripts never match an ASCII condition value.
+	CaseFoldASCII
+	// CaseFoldUnicode applies Unicode simple case folding (strings.EqualFold). It is not
+	// ASCII-only: U+017F LATIN SMALL LETTER LONG S folds to "s" and U+212A KELVIN SIGN folds
+	// to "k", so a claim like "\u017fecret" matches the condition value "secret". Use it only
+	// when the compared claims are controlled by the identity provider, never with claims an
+	// end user can set (display names, self-registered usernames or emails).
+	CaseFoldUnicode
+)
+
 type evalConfig struct {
-	caseFold bool
+	caseMode CaseMode
 }
 
 // EvalOption configures subject-condition evaluation behavior.
 type EvalOption func(*evalConfig)
 
-// WithCaseFold controls whether Unicode simple case folding (strings.EqualFold)
-// is applied on both sides of string claim comparisons for IN, IN_CONTAINS,
-// and NOT_IN subject conditions. When false (the default), exact byte-for-byte
-// comparison is used.
-func WithCaseFold(fold bool) EvalOption {
+// WithCaseMode sets how string claim values are compared for IN, IN_CONTAINS, and NOT_IN
+// subject conditions and dynamic value resolvers. Folding applies to both sides of the
+// comparison. Any mode other than CaseExact widens IN and IN_CONTAINS matching (and narrows
+// NOT_IN); see CaseFoldUnicode for the cross-script risk of Unicode folding.
+func WithCaseMode(mode CaseMode) EvalOption {
 	return func(c *evalConfig) {
-		c.caseFold = fold
+		c.caseMode = mode
 	}
 }
 
@@ -254,7 +271,7 @@ func evaluateCondition(condition *policy.Condition, entity flattening.Flattened,
 			// slog.Debug("possible value", "", possibleValue)
 			for _, mappedValue := range mappedValues {
 				// slog.Debug("comparing values: ", "possible=", possibleValue, "mapped=", mappedValue)
-				if matchConditionValue(possibleValue, mappedValue, cfg.caseFold) {
+				if matchConditionValue(possibleValue, mappedValue, cfg.caseMode) {
 					// slog.Debug("comparison true")
 					result = true
 					break
@@ -269,7 +286,7 @@ func evaluateCondition(condition *policy.Condition, entity flattening.Flattened,
 		for _, possibleValue := range condition.GetSubjectExternalValues() {
 			for _, mappedValue := range mappedValues {
 				// slog.Debug("comparing values: ", "possible=", possibleValue, "mapped=", mappedValue)
-				if matchConditionValue(possibleValue, mappedValue, cfg.caseFold) {
+				if matchConditionValue(possibleValue, mappedValue, cfg.caseMode) {
 					// slog.Debug("comparison true")
 					notInResult = false
 					break
@@ -289,7 +306,7 @@ func evaluateCondition(condition *policy.Condition, entity flattening.Flattened,
 			for _, mappedValue := range mappedValues {
 				mappedValueStr := fmt.Sprintf("%v", mappedValue)
 				// slog.Debug("comparing values: ", "possible=", possibleValue, "mapped=", mappedValueStr)
-				if matchConditionContains(mappedValueStr, possibleValue, cfg.caseFold) {
+				if matchConditionContains(mappedValueStr, possibleValue, cfg.caseMode) {
 					result = true
 					break
 				}
@@ -308,22 +325,68 @@ func evaluateCondition(condition *policy.Condition, entity flattening.Flattened,
 	return result, nil
 }
 
-func matchConditionValue(possibleValue string, mappedValue any, caseFold bool) bool {
-	if !caseFold {
+func matchConditionValue(possibleValue string, mappedValue any, mode CaseMode) bool {
+	if mode == CaseExact {
 		return possibleValue == mappedValue
 	}
 	mappedStr, ok := mappedValue.(string)
 	if !ok {
 		return false
 	}
-	return strings.EqualFold(possibleValue, mappedStr)
+	return equalCase(possibleValue, mappedStr, mode)
 }
 
-func matchConditionContains(haystack, needle string, caseFold bool) bool {
-	if !caseFold {
-		return strings.Contains(haystack, needle)
+func equalCase(a, b string, mode CaseMode) bool {
+	switch mode {
+	case CaseFoldASCII:
+		return equalFoldASCII(a, b)
+	case CaseFoldUnicode:
+		return strings.EqualFold(a, b)
+	case CaseExact:
 	}
-	return containsFold(haystack, needle)
+	return a == b
+}
+
+func matchConditionContains(haystack, needle string, mode CaseMode) bool {
+	switch mode {
+	case CaseFoldASCII:
+		return strings.Contains(toLowerASCII(haystack), toLowerASCII(needle))
+	case CaseFoldUnicode:
+		return containsFold(haystack, needle)
+	case CaseExact:
+	}
+	return strings.Contains(haystack, needle)
+}
+
+// equalFoldASCII reports whether a and b are equal when only ASCII letters are folded.
+// Non-ASCII bytes must match exactly.
+func equalFoldASCII(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range len(a) {
+		if lowerASCII(a[i]) != lowerASCII(b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// toLowerASCII lowercases ASCII letters only and leaves every other byte unchanged, so byte
+// offsets and UTF-8 sequences are preserved.
+func toLowerASCII(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		b[i] = lowerASCII(c)
+	}
+	return string(b)
+}
+
+func lowerASCII(c byte) byte {
+	if 'A' <= c && c <= 'Z' {
+		return c + ('a' - 'A')
+	}
+	return c
 }
 
 // containsFold reports whether substr is within s under Unicode simple case folding,

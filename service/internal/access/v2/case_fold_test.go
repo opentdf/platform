@@ -8,6 +8,7 @@ import (
 	"github.com/opentdf/platform/protocol/go/policy"
 	attrs "github.com/opentdf/platform/protocol/go/policy/attributes"
 	otdfSDK "github.com/opentdf/platform/sdk"
+	"github.com/opentdf/platform/service/internal/subjectmappingbuiltin"
 	"github.com/opentdf/platform/service/logger"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -84,7 +85,7 @@ func TestPolicyDecisionPoint_SubjectConditionCaseFolding(t *testing.T) {
 		nil,
 		false,
 		false,
-		WithSubjectConditionCaseFold(true),
+		WithSubjectConditionCaseMode(subjectmappingbuiltin.CaseFoldASCII),
 	)
 	require.NoError(t, err)
 
@@ -165,7 +166,7 @@ func TestJustInTimePDP_SubjectConditionCaseFolding(t *testing.T) {
 	definitionFQN := "https://example.com/attr/clearance"
 	valueFQN := definitionFQN + "/value/secret"
 
-	buildJITPDP := func(caseFold bool, cached bool) *JustInTimePDP {
+	buildJITPDP := func(mode subjectmappingbuiltin.CaseMode, cached bool) *JustInTimePDP {
 		sm := &policy.SubjectMapping{
 			Id:             "sm-1",
 			AttributeValue: &policy.Value{Fqn: valueFQN, Value: "secret"},
@@ -242,7 +243,7 @@ func TestJustInTimePDP_SubjectConditionCaseFolding(t *testing.T) {
 			cached, // allowDirectEntitlements=true triggers buildFullPolicyPDP when cached
 			false,
 			false,
-			WithSubjectConditionCaseFold(caseFold),
+			WithSubjectConditionCaseMode(mode),
 		)
 		require.NoError(t, err)
 		return pdp
@@ -256,7 +257,7 @@ func TestJustInTimePDP_SubjectConditionCaseFolding(t *testing.T) {
 		{name: "cached full policy path", cached: true},
 	} {
 		t.Run(mode.name, func(t *testing.T) {
-			exactDecision, err := buildJITPDP(false, mode.cached).GetDecision(
+			exactDecision, err := buildJITPDP(subjectmappingbuiltin.CaseExact, mode.cached).GetDecision(
 				t.Context(),
 				entityChainIdentifier(),
 				&policy.Action{Name: "read"},
@@ -267,7 +268,7 @@ func TestJustInTimePDP_SubjectConditionCaseFolding(t *testing.T) {
 			require.NoError(t, err)
 			assert.False(t, exactDecision.AllPermitted, "exact mode should deny uppercase SECRET against secret")
 
-			foldDecision, err := buildJITPDP(true, mode.cached).GetDecision(
+			foldDecision, err := buildJITPDP(subjectmappingbuiltin.CaseFoldASCII, mode.cached).GetDecision(
 				t.Context(),
 				entityChainIdentifier(),
 				&policy.Action{Name: "read"},

@@ -171,17 +171,17 @@ func mountPrefixKASServer(t *testing.T, kasSvc *prefixTestKAS, prefix string) *h
 	return srv
 }
 
-func newTestSDKForResolver(t *testing.T, platformURL string) *SDK {
+func newTestSDKForResolver(t *testing.T, platformURL string, extra ...Option) *SDK {
 	t.Helper()
 	ats := getTokenSource(t)
-	client, err := New(
-		platformURL,
+	opts := append([]Option{
 		WithPlatformConfiguration(PlatformConfiguration{
 			"platform_endpoint": platformURL,
 		}),
 		withCustomAccessTokenSource(&ats),
 		WithInsecurePlaintextConn(),
-	)
+	}, extra...)
+	client, err := New(platformURL, opts...)
 	require.NoError(t, err)
 	return client
 }
@@ -339,12 +339,57 @@ func TestParseBaseURL_PathPrefixPreservation(t *testing.T) {
 			input:       "https://example.com:notaport/kas",
 			expectError: true,
 		},
+		{
+			name:     "IPv6 zone ID stays escaped",
+			input:    "http://[fe80::1%25en0]:8080/gateway/kas",
+			expected: "http://[fe80::1%25en0]:8080/gateway",
+		},
+		{
+			name:     "userinfo is dropped",
+			input:    "https://user:pass@gw.example/gateway/kas",
+			expected: "https://gw.example/gateway",
+		},
+		{
+			name:        "dot-dot segment",
+			input:       "https://gw.example/gateway/../admin",
+			expectError: true,
+		},
+		{
+			name:        "dot-dot segment before kas suffix",
+			input:       "https://gw.example/tenantA/../tenantB/kas",
+			expectError: true,
+		},
+		{
+			name:        "dot segment",
+			input:       "https://gw.example/./gateway",
+			expectError: true,
+		},
+		{
+			name:        "empty interior segment",
+			input:       "https://gw.example/gateway//kas",
+			expectError: true,
+		},
+		{
+			name:        "percent-encoded slash",
+			input:       "https://gw.example/gateway%2Fadmin/kas",
+			expectError: true,
+		},
+		{
+			name:        "percent-encoded dot-dot",
+			input:       "https://gw.example/gateway/%2e%2e/admin",
+			expectError: true,
+		},
+		{
+			name:        "percent-encoded backslash",
+			input:       "https://gw.example/gateway%5C..%5Cadmin",
+			expectError: true,
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := parseBaseURL(tt.input)
+			got, err := kasBaseURL(tt.input, true)
 			if tt.expectError {
 				require.Error(t, err)
 				return
@@ -355,20 +400,118 @@ func TestParseBaseURL_PathPrefixPreservation(t *testing.T) {
 	}
 }
 
+func TestParseBaseURL_DefaultDropsPath(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		input    string
+		expected string
+	}{
+		{"https://kas.example", "https://kas.example"},
+		{"https://kas.example:8080/kas", "https://kas.example:8080"},
+		{"https://gw.example/gateway/kas", "https://gw.example"},
+		{"https://example.com/kas-ns-inactive-key-test", "https://example.com"},
+		{"https://gw.example/api/kas", "https://gw.example"},
+		// Paths are not interpreted by default, so dot segments are ignored rather than rejected.
+		{"https://gw.example/gateway/../admin", "https://gw.example"},
+		{"http://[::1]/kas", "http://[::1]"},
+		{"http://[fe80::1%25en0]/kas", "http://[fe80::1%25en0]"},
+		{"http://[fe80::1%25en0]:8080/kas", "http://[fe80::1%25en0]:8080"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.input, func(t *testing.T) {
+			t.Parallel()
+			got, err := parseBaseURL(tt.input)
+			require.NoError(t, err)
+			assert.Equal(t, tt.expected, got)
+		})
+	}
+}
+
+func TestAllowList_PathAware(t *testing.T) {
+	t.Parallel()
+
+	allowList, err := newAllowList([]string{
+		"https://gw.example/tenantA/kas",
+		"https://kas.example",
+		"https://legacy.example/kas",
+	})
+	require.NoError(t, err)
+
+	tests := []struct {
+		url       string
+		hostOnly  bool
+		pathAware bool
+	}{
+		{"https://gw.example/tenantA/kas", true, true},
+		{"https://gw.example/tenantA", true, true},
+		{"https://gw.example:443/tenantA/kas/", true, true},
+		{"https://gw.example/tenantB/kas", true, false},
+		{"https://gw.example/tenantA/sub/kas", true, false},
+		{"https://gw.example/tenantA/../admin", true, false},
+		{"https://gw.example/tenantA/%2e%2e/admin", true, false},
+		{"https://gw.example/kas", true, false},
+		{"https://gw.example", true, false},
+		{"https://kas.example/anything/kas", true, true},
+		{"https://kas.example/anything/../kas", true, false},
+		{"https://legacy.example/other", true, true},
+		{"https://other.example/tenantA/kas", false, false},
+		{"http://gw.example/tenantA/kas", false, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.url, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.hostOnly, allowList.IsAllowed(tt.url), "host-only")
+			assert.Equal(t, tt.hostOnly, allowList.allows(tt.url, false), "allows(pathAware=false)")
+			assert.Equal(t, tt.pathAware, allowList.allows(tt.url, true), "allows(pathAware=true)")
+		})
+	}
+
+	t.Run("host-wide entry wins over path entry", func(t *testing.T) {
+		t.Parallel()
+		al, err := newAllowList([]string{"https://gw.example/tenantA/kas", "https://gw.example"})
+		require.NoError(t, err)
+		assert.True(t, al.allows("https://gw.example/tenantB/kas", true))
+
+		al, err = newAllowList([]string{"https://gw.example", "https://gw.example/tenantA/kas"})
+		require.NoError(t, err)
+		assert.True(t, al.allows("https://gw.example/tenantB/kas", true))
+	})
+}
+
+func TestPathPrefixEndToEnd_DefaultIgnoresPrefix(t *testing.T) {
+	// Without WithKASPathPrefixPreservation the SDK keeps dialing host root, so
+	// a KAS that is only reachable under a prefix is not found.
+	kasSvc := newPrefixTestKAS(t, "prefix-kid")
+	srv := mountPrefixKASServer(t, kasSvc, testPathPrefix)
+	client := newTestSDKForResolver(t, srv.URL)
+
+	var buf bytes.Buffer
+	_, err := client.CreateTDFContext(
+		t.Context(),
+		&buf,
+		bytes.NewReader([]byte("x")),
+		WithAutoconfigure(false),
+		WithKasInformation(KASInfo{URL: srv.URL + testPathPrefix + "/kas"}),
+	)
+	require.Error(t, err)
+	assert.Empty(t, kasSvc.recordedPaths(), "the prefixed KAS must not be reached without the option")
+}
+
 func TestPathPrefixEndToEnd_CreateAndDecrypt(t *testing.T) {
 	for _, suffix := range []string{testPathPrefix + "/kas", testPathPrefix} {
 		t.Run("kas_url_"+suffix, func(t *testing.T) {
 			kasSvc := newPrefixTestKAS(t, "prefix-kid")
 			srv := mountPrefixKASServer(t, kasSvc, testPathPrefix)
-			client := newTestSDKForResolver(t, srv.URL)
+			client := newTestSDKForResolver(t, srv.URL, WithKASPathPrefixPreservation())
 
 			kasURL := srv.URL + suffix
 			plaintext := []byte("path-prefix-end-to-end-secret")
 
-			// CreateTDF with empty PublicKey triggers getPublicKey -> parseBaseURL -> /gateway/kas.AccessService/PublicKey.
+			// CreateTDF with empty PublicKey triggers getPublicKey -> kasBaseURL -> /gateway/kas.AccessService/PublicKey.
 			tdfBytes := encryptTestTDF(t, client, KASInfo{URL: kasURL}, plaintext)
 
-			// LoadTDF + Read triggers Rewrap -> parseBaseURL -> /gateway/kas.AccessService/Rewrap.
+			// LoadTDF + Read triggers Rewrap -> kasBaseURL -> /gateway/kas.AccessService/Rewrap.
 			reader, err := client.LoadTDF(
 				bytes.NewReader(tdfBytes),
 				WithKasAllowlist([]string{kasURL}),
@@ -639,4 +782,83 @@ func TestKASResolver_NilDefaultUnchanged(t *testing.T) {
 			assert.Equal(t, plaintext, got)
 		})
 	}
+}
+
+func TestPathPrefix_AllowlistIsPathAware(t *testing.T) {
+	tenantA := newPrefixTestKAS(t, "tenant-a-kid")
+	srv := mountPrefixKASServer(t, tenantA, "/tenantA")
+	client := newTestSDKForResolver(t, srv.URL, WithKASPathPrefixPreservation())
+
+	allowed := srv.URL + "/tenantA/kas"
+	for _, kaoURL := range []string{
+		srv.URL + "/tenantB/kas",
+		srv.URL + "/tenantA/../tenantB/kas",
+		srv.URL + "/tenantA/%2e%2e/tenantB/kas",
+		srv.URL + "/kas",
+	} {
+		t.Run(kaoURL, func(t *testing.T) {
+			tdfBytes := encryptTestTDF(t, client, KASInfo{
+				URL:       kaoURL,
+				PublicKey: tenantA.publicPEM,
+				KID:       tenantA.kid,
+				Algorithm: "rsa:2048",
+			}, []byte("cross-prefix"))
+
+			t.Run("direct", func(t *testing.T) {
+				reader, err := client.LoadTDF(bytes.NewReader(tdfBytes), WithKasAllowlist([]string{allowed}))
+				require.NoError(t, err)
+				err = reader.Init(t.Context())
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), "KasAllowlist")
+				assert.Empty(t, tenantA.recordedPaths(), "no KAS may be dialed for a cross-prefix KAO")
+			})
+
+			t.Run("resolver", func(t *testing.T) {
+				// A resolver implies path-aware matching even without the SDK option.
+				plainClient := newTestSDKForResolver(t, srv.URL)
+				resolver := &stubKASResolver{
+					resolve: func(_ context.Context, _ KASIdentity) ([]KASLocation, error) {
+						return []KASLocation{{BaseURL: allowed}}, nil
+					},
+				}
+				reader, err := plainClient.LoadTDF(
+					bytes.NewReader(tdfBytes),
+					WithKasAllowlist([]string{allowed}),
+					WithKASResolver(resolver),
+				)
+				require.NoError(t, err)
+				err = reader.Init(t.Context())
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), "KasAllowlist")
+				assert.Empty(t, resolver.recordedCalls())
+			})
+
+			t.Run("bulk", func(t *testing.T) {
+				var out bytes.Buffer
+				item := &BulkTDF{Reader: bytes.NewReader(tdfBytes), Writer: &out}
+				err := client.BulkDecrypt(
+					t.Context(),
+					WithTDFType(Standard),
+					WithTDFs(item),
+					WithBulkKasAllowlist([]string{allowed}),
+					WithTDF3DecryptOptions(WithKasAllowlist([]string{allowed})),
+				)
+				require.Error(t, err)
+				require.Error(t, item.Error)
+				assert.Contains(t, item.Error.Error(), "KasAllowlist")
+				assert.Empty(t, tenantA.recordedPaths())
+			})
+		})
+	}
+
+	t.Run("same prefix is allowed", func(t *testing.T) {
+		plaintext := []byte("same-prefix")
+		tdfBytes := encryptTestTDF(t, client, KASInfo{URL: allowed}, plaintext)
+		reader, err := client.LoadTDF(bytes.NewReader(tdfBytes), WithKasAllowlist([]string{allowed}))
+		require.NoError(t, err)
+		got, err := io.ReadAll(reader)
+		require.NoError(t, err)
+		assert.Equal(t, plaintext, got)
+		assert.Contains(t, tenantA.recordedPaths(), "/tenantA"+kasconnect.AccessServiceRewrapProcedure)
+	})
 }

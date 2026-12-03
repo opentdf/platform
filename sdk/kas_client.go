@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -43,7 +42,11 @@ type KASClient struct {
 	// Set this to enable legacy, non-batch rewrap requests
 	supportSingleRewrapEndpoint bool
 	fulfillableObligations      []string
-	kasResolver                 KASResolver
+	// kasResolver, when set, maps each logical KAS URI to candidate endpoints.
+	kasResolver KASResolver
+	// preserveKASPath keeps the path prefix of KAO KAS URLs when dialing them
+	// directly. Resolved locations always keep their path prefix.
+	preserveKASPath bool
 }
 
 type kaoResult struct {
@@ -93,7 +96,7 @@ func (k *KASClient) makeRewrapRequest(ctx context.Context, requests []*kas.Unsig
 		return k.makeResolvedRewrapRequest(ctx, kasURL, firstKAO.GetKid(), rewrapRequest, requests)
 	}
 
-	parsedURL, err := parseBaseURL(kasURL)
+	parsedURL, err := kasBaseURL(kasURL, k.preserveKASPath)
 	if err != nil {
 		return nil, fmt.Errorf("cannot parse kas url(%s): %w", kasURL, err)
 	}
@@ -138,7 +141,7 @@ func (k *KASClient) makeResolvedRewrapRequest(
 			candidateErrs = append(candidateErrs, ctxErr)
 			break
 		}
-		parsedURL, parseErr := parseBaseURL(loc.BaseURL)
+		parsedURL, parseErr := kasBaseURL(loc.BaseURL, true)
 		if parseErr != nil {
 			candidateErrs = append(candidateErrs, fmt.Errorf("cannot parse resolved kas url(%s): %w", loc.BaseURL, parseErr))
 			continue
@@ -375,7 +378,16 @@ func (k *KASClient) processResponse(response *kas.RewrapResponse, decryptor ocry
 	return policyResults, nil
 }
 
+// parseBaseURL returns the scheme://host[:port] of a KAS URL, discarding any
+// path. This is the default way a KAS is dialed.
 func parseBaseURL(rawURL string) (string, error) {
+	return kasBaseURL(rawURL, false)
+}
+
+// kasBaseURL returns the base URL used to dial the KAS at rawURL. When
+// preservePath is false only scheme://host[:port] is kept. When it is true the
+// normalized path prefix (see kasPathPrefix) is appended.
+func kasBaseURL(rawURL string, preservePath bool) (string, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return "", err
@@ -384,26 +396,56 @@ func parseBaseURL(rawURL string) (string, error) {
 		return "", fmt.Errorf("invalid kas url %q: missing scheme or host", rawURL)
 	}
 
-	host := u.Hostname()
-	port := u.Port()
-
-	// Add port only if it's present; preserve brackets for bare IPv6 literals.
-	addr := host
-	if port != "" {
-		addr = net.JoinHostPort(host, port)
-	} else if strings.Contains(host, ":") {
-		addr = "[" + host + "]"
+	// u.Host keeps IPv6 brackets, the port and the zone ID; String re-escapes
+	// the zone ID and drops any userinfo.
+	base := (&url.URL{Scheme: u.Scheme, Host: u.Host}).String()
+	if !preservePath {
+		return base, nil
 	}
 
-	// Preserve non-empty path prefixes while stripping trailing slashes and a
-	// trailing "/kas" segment (the legacy REST KAS suffix) so ConnectRPC RPC
-	// paths join cleanly onto the base URL.
+	prefix, err := kasPathPrefix(u)
+	if err != nil {
+		return "", fmt.Errorf("invalid kas url %q: %w", rawURL, err)
+	}
+	return base + prefix, nil
+}
+
+// kasPathPrefix returns the escaped path of a KAS URL with trailing slashes and
+// a trailing "/kas" segment (the legacy KAS suffix) removed, so ConnectRPC
+// procedure paths join cleanly onto it. It returns "" for a root URL.
+//
+// Paths an intermediary could reinterpret are rejected: "." and ".." segments,
+// empty segments, backslashes, and percent-encoded "/", "\" or ".".
+func kasPathPrefix(u *url.URL) (string, error) {
 	path := strings.TrimRight(u.EscapedPath(), "/")
-	if strings.HasSuffix(path, "/kas") {
-		path = strings.TrimRight(strings.TrimSuffix(path, "/kas"), "/")
+	if path == "" {
+		return "", nil
 	}
-
-	return u.Scheme + "://" + addr + path, nil
+	if strings.Contains(path, `\`) {
+		return "", errors.New("kas url path must not contain backslashes")
+	}
+	lower := strings.ToLower(path)
+	for _, encoded := range []string{"%2f", "%5c", "%2e"} {
+		if strings.Contains(lower, encoded) {
+			return "", fmt.Errorf("kas url path must not contain encoded %q", encoded)
+		}
+	}
+	segments := strings.Split(path, "/")
+	if segments[0] != "" {
+		return "", errors.New("kas url path must be absolute")
+	}
+	for _, seg := range segments[1:] {
+		switch seg {
+		case "":
+			return "", errors.New("kas url path must not contain empty segments")
+		case ".", "..":
+			return "", errors.New("kas url path must not contain dot segments")
+		}
+	}
+	if segments[len(segments)-1] == "kas" {
+		path = strings.TrimSuffix(path, "/kas")
+	}
+	return path, nil
 }
 
 func (k *KASClient) getRewrapRequest(reqs []*kas.UnsignedRewrapRequest_WithPolicyRequest, pubKey string) (*kas.RewrapRequest, error) {
@@ -543,7 +585,7 @@ func (s SDK) getPublicKey(ctx context.Context, kasurl, algorithm, kidToFind stri
 			return cachedValue, nil
 		}
 	}
-	parsedURL, err := parseBaseURL(kasurl)
+	parsedURL, err := kasBaseURL(kasurl, s.kasPathPrefixPreservation)
 	if err != nil {
 		return nil, fmt.Errorf("cannot parse kas url(%s): %w", kasurl, err)
 	}

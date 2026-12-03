@@ -1039,7 +1039,6 @@ func (p *Provider) verifyRewrapRequests(ctx context.Context, req *kaspb.Unsigned
 			}
 		default:
 			// handle unsupported key types
-			keyType := kao.GetKeyAccessObject().GetKeyType()
 			p.Logger.WarnContext(ctx, "unsupported key type",
 				slog.String("key_type", keyType),
 				slog.String("kao_id", kao.GetKeyAccessObjectId()))

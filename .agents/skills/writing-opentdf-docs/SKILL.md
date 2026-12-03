@@ -1,62 +1,118 @@
 ---
 name: writing-opentdf-docs
-description: Write, update, or review user-facing OpenTDF guides, configuration examples, and Mermaid diagrams. Use for consistent structure, precise Platform and SDK naming, and docs that can be reused across sites.
+description: Write, update, or review user-facing Platform and SDK guides, configuration examples, and Mermaid diagrams. Use when authoring or auditing docs in docs/ or READMEs to enforce task-first structure, trust boundaries, white-label component naming, paired Mermaid diagrams, and MDX/Docusaurus import portability.
 ---
 
 # Writing user-facing docs
 
-Start with the reader's task. Check nearby docs for conventions and verify
-behavior against the implementation, default configuration, API definitions, or
-tests for the version being documented.
+Start with the reader's task and verify every claim, default, and example
+against the code, protobuf/OpenAPI definitions, and tests for the version being
+documented. Read [references/examples.md](references/examples.md) when drafting
+a new guide or reviewing rewrites.
 
-## Structure a guide
+## 1. Structure a guide around boundaries and misconceptions
 
-1. **Define the feature.** Say what it controls and who uses it. Link to any
-   similarly named service or feature and explain the difference in one sentence.
-2. **Explain how it works.** Name the components, what each one owns, and what
-   passes between them. For configuration that maps external inputs to internal
-   behavior, show the input, mapping, and result.
-3. **State the defaults.** Identify the applicable version and distinguish
-   built-in behavior from quickstart fixtures and custom settings.
-4. **Show how to configure it.** Use the smallest complete example for the task,
-   or say which existing configuration a snippet must be merged into. Explain
-   what it adds, replaces, or inherits. Use placeholders for secrets.
-5. **Show how to verify it.** Give the expected result and, for controls such as
-   authorization, an example of an operation that should be denied.
+Use this order for conceptual and configuration guides. Keep narrow reference
+tables or short how-tos in their surrounding format.
 
-Use this order for conceptual and configuration guides where it fits. For a
-reference or a narrow how-to, keep the surrounding format and include only the
-context the reader needs.
+1. **Define scope, disambiguation, and anti-patterns.**
+   - State what the feature controls and who configures it in the opening
+     paragraph.
+   - Disambiguate similarly named layers in one sentence (for example, API
+     endpoint authorization vs. the Authorization Service's resource decisions).
+   - Call out the primary operator misconception up front (for example, *"Do
+     not create quickstart roles in production IAM; map existing IAM roles
+     instead"* or *"Do not grant admin access when a caller only needs one
+     RPC"*).
+2. **Show the architecture and ownership boundary.**
+   - Separate what lives in external infrastructure (such as an IdP or KMS),
+     what lives in Platform configuration, and what runs in client, SDK, or PEP
+     code.
+   - When configuration maps external inputs to internal behavior, trace the
+     input, mapping rule, and effective permission or outcome.
+3. **Separate binary defaults from quickstart fixtures.**
+   - Name the default engine or version (for example, `version: v1`).
+   - Distinguish defaults compiled into the binary from sample data seeded by
+     `docker compose` or provisioning scripts.
+4. **Show minimal task-scoped configuration.**
+   - Show the smallest working configuration for the task and state which file
+     or root key it merges into.
+   - State **additive vs. replacement** behavior explicitly: whether setting a
+     field appends to built-in rules, suppresses default mappings, or replaces
+     the base policy wholesale.
+   - Use obvious placeholders for secrets and environment-specific URLs.
+5. **Show positive and negative verification.**
+   - Give concrete checks proving both that the intended operation succeeds and,
+     for security or access controls, that an out-of-scope operation is denied.
 
-## Draw diagrams that explain behavior
+## 2. Keep prose white-label and portable across doc sites
 
-- Use a fenced `mermaid` diagram when a flow, boundary, or mapping is easier to
-  understand visually. Use flowcharts for relationships and sequence diagrams
-  for ordered exchanges.
-- Name components consistently across prose and diagrams. Label edges with the
-  action, input, or rule that explains the transition.
-- When comparing a default with a customization, use the same orientation,
-  labels for equivalent stages, and ordering where practical. Make the changed
-  mapping visible and state any inherited behavior in the adjacent text.
-- Give the diagram's main takeaway in text. Render the diagram in the target
-  renderer when available and check labels and layout; distinguish syntax checks
-  from visual review.
+Guides in `docs/` are imported into downstream documentation sites (including
+Docusaurus MDX sites via `docusaurus-plugin-remote-content` and commercial
+platform docs). Avoid generic `OpenTDF` branding in prose and diagrams.
 
-## Name the component in reusable prose
+| Referent | Use in prose, headings, and diagrams | Avoid |
+| --- | --- | --- |
+| Running server suite | **the Platform** | *OpenTDF*, *OpenTDF server* |
+| Specific service | **Key Access Server (KAS)**, **Authorization Service**, **Entity Resolution Service (ERS)**, **Policy Service** | *OpenTDF KAS*, *OpenTDF authz* |
+| Client libraries | **the SDK**, **Go SDK**, **Java SDK**, **Web SDK** | *OpenTDF client*, *OpenTDF SDK* |
+| Command-line tool | **the CLI (`otdfctl`)** or **`otdfctl`** | *the OpenTDF CLI* |
+| Payload format | **TDF** (or **NanoTDF**) | *OpenTDF file* |
+| Open-source project or spec | **OpenTDF** (only when naming the OSS org or specification itself) | Using *OpenTDF* for runtime components |
 
-- Use **Platform** for the running service suite, **SDK** for a client library
-  (such as **Go SDK**), and the specific service or tool name where it is more
-  precise. Apply the same names to headings, diagram labels, and link text.
-- Use **OpenTDF** when referring to the actual project or specification. Avoid
-  using it as a generic name for a component in guides that may be imported into
-  another documentation site.
-- Keep literal API names, configuration keys and values, default role names
-  such as `opentdf-admin`, file names, commands, and package paths intact.
+Never rename literal identifiers: preserve exact config keys, environment
+variables (`OPENTDF_*`), discovery paths (`/.well-known/opentdf-configuration`),
+built-in role strings (`opentdf-admin`, `opentdf-standard`), filenames
+(`opentdf.yaml`), CLI flags, and Go/protobuf package paths.
 
-## Review before handing off
+## 3. Keep Markdown safe for remote MDX import
 
-- Check that defaults and examples agree with code and that the example's
-  expected behavior is testable. Run the relevant checks when available.
-- Check heading anchors, links, and code fences. For an import, check where
-  repository-relative links and assets will resolve in the destination.
-- State which examples and diagrams were verified and what remains unchecked.
+Downstream sites fetch individual files from `docs/` without copying `service/`,
+`sdk/`, or `docs/openapi/`, and compile `.md` files with an MDX parser.
+
+- **No relative links outside imported `docs/` pages.** Do not link to
+  `../service/...`, `../sdk/...`, or `./openapi/...`; those paths 404 after
+  import. Do not replace them with `https://github.com/opentdf/...` links in
+  white-label guides. Inline a concise summary table or rule excerpt instead.
+- **Check sibling `docs/*.md` links.** Before adding `./OtherGuide.md` to an
+  imported file (such as `docs/Configuring.md`), confirm the target file is also
+  imported at that relative path or keep the section self-contained.
+- **Escape MDX-sensitive characters.** Always wrap `<placeholders>`,
+  `{variables}`, generic types, and URL templates in backticks so MDX never
+  parses them as JSX tags or expressions.
+- **Use portable callouts.** Use standard Markdown blockquotes (`> **Note:**` or
+  `> **Warning:**`) rather than GitHub-only `> [!NOTE]` alerts or
+  Docusaurus-only `:::note` admonitions unless the target file is strictly `.mdx`.
+
+## 4. Draw paired, self-consistent Mermaid diagrams
+
+- Use `flowchart LR` (or `TB`) for architecture, trust boundaries, and mapping
+  rules; use `sequenceDiagram` for ordered multi-party protocol flows (such as
+  OIDC or token exchange).
+- Match node names to the exact component terms used in prose (**Platform**,
+  **Authorization Service**, **PEP**, **IdP**), and label every edge with the
+  artifact, action, or mapping rule.
+- When showing how custom configuration changes default behavior, pair a
+  **default** diagram with a **custom** diagram using the same orientation, node
+  shapes, and stage order. Include any inherited fallback rules in the custom
+  diagram (or call them out immediately below) so operators see the full
+  effective state.
+- Summarize the diagram's takeaway in adjacent text so readers do not rely on
+  visual layout alone.
+
+## 5. Verify before handoff
+
+Run these checks before marking documentation work complete:
+
+1. **Code & behavior accuracy:** Verify defaults, claim paths, RPC names, and
+   example configs against code or unit tests. If `sdk/README.md` Go blocks
+   changed, run `cd sdk && go test -run TestREADMECodeBlocks`.
+2. **Prose wrapping & lint:** Wrap prose and list items at 80 columns (`MD013`
+   with `code_blocks: false`) and run `markdownlint-cli2` when available.
+3. **MDX & link portability:** Check that no `<...>` or `{...}` appears outside
+   backticks or fenced blocks, and verify that links obey Section 3.
+4. **Terminology scan:** Search the file for case-insensitive `opentdf` and
+   confirm every match is a literal identifier or an intentional reference to
+   the open-source project/specification.
+5. **Disclosure:** State which examples and tests ran, and note if Mermaid
+   visual rendering was not checked in a browser.

@@ -15,8 +15,9 @@ This repo is a Go workspace (`go.work`) containing multiple Go modules, built us
 ## User-facing Documentation
 
 Load the [writing-opentdf-docs skill](.agents/skills/writing-opentdf-docs/SKILL.md)
-when writing or reviewing guides and configuration examples. It covers structure,
-diagrams, and component naming for reusable docs.
+when writing or reviewing guides in `docs/` or READMEs. It covers trust-boundary
+structure, paired Mermaid diagrams, white-label component naming, and
+MDX/Docusaurus import portability.
 
 ## Build, Test, and Development Commands
 

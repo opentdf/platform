@@ -7,9 +7,9 @@ platform administrator access. Map the roles or groups your identity provider
 (IdP) already issues; you do not need to create `opentdf-admin` in your identity
 and access management (IAM) system.
 
-Endpoint authorization answers **“May this caller invoke `GetDecision`?”** The
-[Authorization Service][authz-api] then answers **“May the entity in this request
-perform this action on this resource?”** The caller and evaluated entity can be
+Endpoint authorization decides whether a caller may invoke `GetDecision`; the
+[Authorization Service][authz-api] decides whether the entity in that request
+may perform an action on a resource. The caller and evaluated entity can be
 different. For example, a backend PEP can use its own access token to call
 `GetDecision` and supply the user's token as the entity input. The PEP enforces
 the returned decision.
@@ -20,8 +20,8 @@ the returned decision.
 flowchart LR
     IAM["IAM / IdP"] -->|Issues access token| PEP["PEP"]
     PEP -->|Calls API with access token| Authn["Platform validates token"]
-    Authn -->|Verified claims| Casbin["Casbin maps subjects and checks the endpoint"]
-    Casbin -->|If allowed| API["Requested API, e.g. GetDecision"]
+    Authn -->|Verified claims| Casbin["Platform: Casbin endpoint policy"]
+    Casbin -->|Endpoint allowed| API["Authorization Service: GetDecision"]
     API -->|Decision for the entity in the request| PEP
 ```
 
@@ -50,16 +50,19 @@ Service API version: Casbin v1 can authorize calls to the v2 `GetDecision` endpo
 | `username_claim` | `preferred_username` | Username in the access token |
 | `client_id_claim` | `azp` | Client ID (endpoint matching in v2 only) |
 
-The built-in Casbin v1 policy and default mappings work as follows:
+The built-in Casbin v1 policy maps IAM role claims to policy roles. The role
+names in the diagram are the values the policy recognizes; it does not create
+roles in your IdP. The [local quickstart][quickstart] provisions sample Keycloak
+roles and accounts separately.
 
 ```mermaid
 flowchart LR
     Admin["Token role: opentdf-admin"] -->|Default mapping| AdminRole["role:admin"]
+    AdminRole -->|Allows| All["All protected endpoints"]
     Standard["Token role: opentdf-standard"] -->|Default mapping| StandardRole["role:standard"]
-    Authenticated["Authenticated request"] --> Fallback["role:unknown"]
-    AdminRole --> All["All protected endpoints"]
-    StandardRole --> Read["Policy reads, decision RPCs, and Rewrap"]
-    Fallback --> Rewrap["KAS Rewrap"]
+    StandardRole -->|Allows| Read["Policy reads, decision RPCs, and Rewrap"]
+    Authenticated["Any authenticated caller"] -->|Built-in fallback subject| Fallback["role:unknown"]
+    Fallback -->|Allows| Rewrap["KAS Rewrap"]
 ```
 
 - `role:admin` grants full endpoint access.
@@ -115,10 +118,12 @@ server:
 
 ```mermaid
 flowchart LR
-    Ops["Operator token: corp-platform-operators"] -->|g| Admin["role:admin"]
-    Admin -->|p| All["All protected endpoints"]
-    SA["PEP service account token: corp-decision-callers"] -->|g| PEP["role:pep-decision"]
-    PEP -->|p| Decision["GetDecision"]
+    Ops["Token role: corp-platform-operators"] -->|Custom mapping| AdminRole["role:admin"]
+    AdminRole -->|Allows| All["All protected endpoints"]
+    PEP["Token role: corp-decision-callers"] -->|Custom mapping| PEPRole["role:pep-decision"]
+    PEPRole -->|Allows| Decision["GetDecision"]
+    Authenticated["Any authenticated caller"] -->|Built-in fallback subject| Fallback["role:unknown"]
+    Fallback -->|Allows| Rewrap["KAS Rewrap"]
 ```
 
 In v1, a nonempty `extension` appends rules to the base policy and suppresses the
@@ -222,6 +227,7 @@ not add an audience.
    evaluated entity.
 
 [authz-api]: ./openapi/authorization/v2/authorization.openapi.yaml
+[quickstart]: ./Consuming.md#running-the-platform-locally
 [v1-policy]: ../service/internal/auth/authz/casbin/v1/casbin_policy.csv
 [v2-policy]: ../service/internal/auth/authz/casbin/v2/policy.csv
 [rfc8693]: https://datatracker.ietf.org/doc/html/rfc8693

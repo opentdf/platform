@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/opentdf/platform/protocol/go/common"
 	"github.com/opentdf/platform/protocol/go/policy"
 	"github.com/opentdf/platform/protocol/go/policy/attributes"
@@ -17,32 +18,11 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 )
 
-// CreateAttributeValueOption configures optional behavior when creating an attribute value.
-type CreateAttributeValueOption func(*createAttributeValueOptions)
-
-type createAttributeValueOptions struct {
-	position *int
-}
-
-// WithHierarchyPosition places the newly created value at the 0-based index pos in a
-// HIERARCHY attribute definition's values_order, where 0 is the highest rank and
-// len(existing) appends at the tail (lowest rank).
-//
-// Rejected fail-closed when the parent attribute definition is not a HIERARCHY attribute
-// (db.ErrHierarchyPositionNonHierarchy) or when pos is outside [0, len(existing)]
-// (db.ErrHierarchyPositionOutOfRange).
-func WithHierarchyPosition(pos int) CreateAttributeValueOption {
-	return func(o *createAttributeValueOptions) {
-		p := pos
-		o.position = &p
-	}
-}
-
-// ComputeHierarchyValuesOrder validates an explicit 0-based insertion position against
+// computeHierarchyValuesOrder validates an explicit 0-based insertion position against
 // the parent attribute definition's rule and existing ordered value IDs, and returns a
 // new values_order slice with newValueID inserted at position without mutating
 // existingValueIDs.
-func ComputeHierarchyValuesOrder(
+func computeHierarchyValuesOrder(
 	rule policy.AttributeRuleTypeEnum,
 	existingValueIDs []string,
 	newValueID string,
@@ -61,30 +41,43 @@ func ComputeHierarchyValuesOrder(
 	return ordered, nil
 }
 
-func (c PolicyDBClient) CreateAttributeValue(ctx context.Context, attributeID string, r *attributes.CreateAttributeValueRequest, opts ...CreateAttributeValueOption) (*policy.Value, error) {
-	var options createAttributeValueOptions
-	for _, opt := range opts {
-		if opt != nil {
-			opt(&options)
-		}
-	}
-
+// CreateAttributeValue creates a value under the attribute definition. When r.Position is set,
+// the value is inserted at that 0-based index of the definition's values_order (HIERARCHY only;
+// the index counts active and deactivated values). Otherwise the insert trigger appends it.
+//
+// Explicit positioning reads and rewrites values_order, so it locks the definition row first
+// and must run in a transaction. If the client is not already in one, it opens one.
+func (c PolicyDBClient) CreateAttributeValue(ctx context.Context, attributeID string, r *attributes.CreateAttributeValueRequest) (*policy.Value, error) {
 	var (
+		position         *int
 		parentRule       policy.AttributeRuleTypeEnum
 		existingValueIDs []string
 	)
-	if options.position != nil {
-		parentAttr, err := c.GetAttribute(ctx, attributeID)
+	if r.Position != nil {
+		if _, inTx := c.queries.db.(pgx.Tx); !inTx {
+			var created *policy.Value
+			err := c.RunInTx(ctx, func(txClient *PolicyDBClient) error {
+				var txErr error
+				created, txErr = txClient.CreateAttributeValue(ctx, attributeID, r)
+				return txErr
+			})
+			return created, err
+		}
+
+		pos := int(r.GetPosition())
+		position = &pos
+
+		// Hold the definition row lock until commit. Concurrent value inserts (whose trigger
+		// appends to values_order) and other positioned creates wait for it, so the order read
+		// here cannot go stale before it is rewritten below.
+		locked, err := c.queries.lockAttributeDefinitionForValuesOrder(ctx, attributeID)
 		if err != nil {
-			return nil, err
+			return nil, db.WrapIfKnownInvalidQueryErr(err)
 		}
-		parentRule = parentAttr.GetRule()
-		existingValueIDs = make([]string, 0, len(parentAttr.GetValues()))
-		for _, v := range parentAttr.GetValues() {
-			existingValueIDs = append(existingValueIDs, v.GetId())
-		}
+		parentRule = attributesRuleTypeEnumTransformOut(string(locked.Rule))
+		existingValueIDs = locked.ValuesOrder
 		// Validate rule and bounds fail-closed before inserting any row.
-		if _, err := ComputeHierarchyValuesOrder(parentRule, existingValueIDs, "", *options.position); err != nil {
+		if _, err := computeHierarchyValuesOrder(parentRule, existingValueIDs, "", pos); err != nil {
 			return nil, err
 		}
 	}
@@ -105,8 +98,8 @@ func (c PolicyDBClient) CreateAttributeValue(ctx context.Context, attributeID st
 		return nil, db.WrapIfKnownInvalidQueryErr(err)
 	}
 
-	if options.position != nil {
-		newOrder, err := ComputeHierarchyValuesOrder(parentRule, existingValueIDs, createdID, *options.position)
+	if position != nil {
+		newOrder, err := computeHierarchyValuesOrder(parentRule, existingValueIDs, createdID, *position)
 		if err != nil {
 			return nil, err
 		}

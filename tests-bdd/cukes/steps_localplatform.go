@@ -61,6 +61,8 @@ type platformStartOptions struct {
 	provisionDefaultPolicy bool
 	ersConfig              *ERSInlineConfig
 	httpWriteTimeout       time.Duration
+	// authIssuers are additional trusted token issuers injected under server.auth.issuers.
+	authIssuers []map[string]any
 }
 
 func (s *LocalPlatformStepDefinitions) aUser(ctx context.Context, username string, email string, attributes *godog.Table) (context.Context, error) {
@@ -182,7 +184,7 @@ func (s *LocalPlatformStepDefinitions) commonLocalPlatform(ctx context.Context, 
 	if !exists {
 		version = platformImageEnvironmentLocalImage
 	}
-	platformConfigPath, err := createPlatformConfiguration(localPlatformOptions, scenarioContext.ScenarioOptions, version == debugVersion, options.platformProvisionPath, options.ersConfig, options.httpWriteTimeout)
+	platformConfigPath, err := createPlatformConfiguration(localPlatformOptions, scenarioContext.ScenarioOptions, version == debugVersion, options.platformProvisionPath, options.ersConfig, options.httpWriteTimeout, options.authIssuers)
 	if err != nil {
 		return ctx, err
 	}
@@ -567,7 +569,7 @@ func createPlatformComposeConfiguration(options *LocalDevOptions) (string, error
 }
 
 // createPlatformConfiguration generates a platform configuration from a go text template for platform option settings
-func createPlatformConfiguration(options *LocalDevOptions, scenarioOptions *LocalDevScenarioOptions, devMode bool, platformTemplatePath *string, ersConfig *ERSInlineConfig, httpWriteTimeout time.Duration) (string, error) {
+func createPlatformConfiguration(options *LocalDevOptions, scenarioOptions *LocalDevScenarioOptions, devMode bool, platformTemplatePath *string, ersConfig *ERSInlineConfig, httpWriteTimeout time.Duration, authIssuers []map[string]any) (string, error) {
 	tempFileName := path.Join(options.CukesDir, "opentdf.yaml")
 	platformKeysDir := options.KeysDir
 	pgHost := "localhost"
@@ -600,33 +602,51 @@ func createPlatformConfiguration(options *LocalDevOptions, scenarioOptions *Loca
 		return tempFileName, err
 	}
 
-	renderedBytes := strBuffer.Bytes()
-	if ersConfig != nil {
-		var configMap map[interface{}]interface{}
-		if err := yaml.Unmarshal(renderedBytes, &configMap); err != nil {
-			return tempFileName, fmt.Errorf("failed to parse rendered platform config: %w", err)
-		}
-		services, ok := configMap["services"].(map[interface{}]interface{})
-		if !ok {
-			return tempFileName, errors.New("services section not found in platform config")
-		}
-		ersSection, err := buildEntityResolutionConfig(ersConfig, options.Hostname, scenarioOptions.LDAPPort)
-		if err != nil {
-			return tempFileName, fmt.Errorf("failed to build ERS config: %w", err)
-		}
-		services["entityresolution"] = ersSection
-		renderedBytes, err = yaml.Marshal(configMap)
-		if err != nil {
-			return tempFileName, fmt.Errorf("failed to marshal patched platform config: %w", err)
-		}
+	renderedBytes, err := patchPlatformConfiguration(strBuffer.Bytes(), options, scenarioOptions, ersConfig, authIssuers)
+	if err != nil {
+		return tempFileName, err
 	}
 
-	err := os.WriteFile(tempFileName, renderedBytes, os.FileMode(0o755)) //nolint:mnd // mkdir dir
+	err = os.WriteFile(tempFileName, renderedBytes, os.FileMode(0o755)) //nolint:mnd // mkdir dir
 	if err != nil {
 		return tempFileName, err
 	}
 
 	return tempFileName, nil
+}
+
+// patchPlatformConfiguration applies scenario-specific overrides that cannot be
+// expressed through the platform templates. It returns rendered unchanged when
+// there is nothing to patch.
+func patchPlatformConfiguration(rendered []byte, options *LocalDevOptions, scenarioOptions *LocalDevScenarioOptions, ersConfig *ERSInlineConfig, authIssuers []map[string]any) ([]byte, error) {
+	if ersConfig == nil && len(authIssuers) == 0 {
+		return rendered, nil
+	}
+	var configMap map[interface{}]interface{}
+	if err := yaml.Unmarshal(rendered, &configMap); err != nil {
+		return nil, fmt.Errorf("failed to parse rendered platform config: %w", err)
+	}
+	if ersConfig != nil {
+		services, ok := configMap["services"].(map[interface{}]interface{})
+		if !ok {
+			return nil, errors.New("services section not found in platform config")
+		}
+		ersSection, err := buildEntityResolutionConfig(ersConfig, options.Hostname, scenarioOptions.LDAPPort)
+		if err != nil {
+			return nil, fmt.Errorf("failed to build ERS config: %w", err)
+		}
+		services["entityresolution"] = ersSection
+	}
+	if len(authIssuers) > 0 {
+		if err := injectAuthIssuers(configMap, authIssuers); err != nil {
+			return nil, err
+		}
+	}
+	patched, err := yaml.Marshal(configMap)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal patched platform config: %w", err)
+	}
+	return patched, nil
 }
 
 func RegisterLocalPlatformStepDefinitions(ctx *godog.ScenarioContext, x *PlatformTestSuiteContext) {

@@ -27,6 +27,10 @@ type Request struct {
 	// Subject information extracted from JWT
 	Token jwt.Token
 
+	// Issuer is the verified issuer of Token, passed to role providers via
+	// RoleRequest.Issuer. Empty falls back to the configured primary issuer.
+	Issuer string
+
 	// RPC method path (e.g., "/policy.attributes.AttributesService/UpdateAttribute")
 	// Used as the primary resource identifier in v2 model.
 	RPC string
@@ -129,6 +133,17 @@ type Option func(*optionConfig)
 type optionConfig struct {
 	// RoleProvider extracts role/group subjects for authorization.
 	RoleProvider platformauthz.RoleProvider
+
+	// IssuerScope scopes roles and subjects by verified token issuer.
+	IssuerScope IssuerScopeFunc `json:"-"`
+}
+
+// WithIssuerScope scopes the roles and subjects each verified token issuer may
+// contribute to authorization decisions.
+func WithIssuerScope(fn IssuerScopeFunc) Option {
+	return func(cfg *optionConfig) {
+		cfg.IssuerScope = fn
+	}
 }
 
 // WithRoleProvider sets the role provider used for subject extraction.

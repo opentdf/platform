@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"crypto"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -67,6 +68,11 @@ var defaultAsymmetricAlgorithms = map[jwa.SignatureAlgorithm]bool{
 }
 
 // Verifier validates raw access tokens for one or more issuers.
+//
+// Experimental: the multi-issuer verifier API is new and may change. In
+// particular, VerifiedToken.Token and NewKeySetVerifier expose
+// github.com/lestrrat-go/jwx/v2 types, matching the rest of the platform's
+// auth surface (AccessTokenVerifier, authz.RoleProvider).
 type Verifier interface {
 	// Accepts reports whether this verifier is authoritative for the given issuer string.
 	Accepts(iss string) bool
@@ -74,13 +80,51 @@ type Verifier interface {
 	VerifyAccessToken(ctx context.Context, raw string) (VerifiedToken, error)
 }
 
-// VerifiedToken carries the verified JWT and normalized metadata extracted during verification.
+// VerifiedToken carries the verified JWT and metadata extracted during verification.
 type VerifiedToken struct {
-	Token      jwt.Token
-	Issuer     string
-	Claims     map[string]any
-	Confirmed  *Confirmation
-	Namespaces []string
+	// Token is the verified JWT.
+	Token jwt.Token
+	// Issuer is the verified iss claim.
+	Issuer string
+	// Claims is a plain map copy of the verified token's claims.
+	Claims map[string]any
+	// Confirmed holds the parsed RFC 7800 cnf claim when present. Verifiers
+	// only parse and policy-check cnf; the caller must enforce the binding
+	// (for example, a DPoP proof for jkt or the mTLS client certificate for
+	// x5t#S256).
+	Confirmed *Confirmation
+}
+
+// IssuerAuthorization scopes what a verified issuer's tokens may contribute to
+// platform authorization. The zero value grants nothing beyond the platform's
+// default role: role claims are dropped and the username and client ID claims
+// are not used as policy subjects.
+type IssuerAuthorization struct {
+	// AllowedRoles lists the role values (as returned by the configured role
+	// provider) that tokens from this issuer may carry into authorization.
+	// Roles not in the list are dropped. "*" allows every role and must be the
+	// only entry. Empty (the default) drops all roles.
+	AllowedRoles []string `mapstructure:"allowed_roles" json:"allowed_roles"`
+	// TrustSubject lets this issuer's username and client ID claims be used as
+	// authorization policy subjects. Defaults to false so an added issuer
+	// cannot match policies written for another issuer's users or clients.
+	TrustSubject bool `mapstructure:"trust_subject" json:"trust_subject"`
+}
+
+// FullIssuerAuthorization trusts every role and subject an issuer asserts.
+// The platform uses it for the primary server.auth.issuer.
+func FullIssuerAuthorization() IssuerAuthorization {
+	return IssuerAuthorization{AllowedRoles: []string{AllRoles}, TrustSubject: true}
+}
+
+// AllRoles is the IssuerAuthorization.AllowedRoles wildcard.
+const AllRoles = "*"
+
+// AuthorizationScoper is implemented by Verifiers that declare how much their
+// issuers are trusted for platform authorization. Verifiers registered with
+// the platform that do not implement it get the zero IssuerAuthorization.
+type AuthorizationScoper interface {
+	AuthorizationScope() IssuerAuthorization
 }
 
 // Confirmation holds parsed RFC 7800 confirmation (`cnf`) claim fields.
@@ -91,17 +135,25 @@ type Confirmation struct {
 
 // IssuerConfig configures a trusted JWT issuer and its verification policy.
 type IssuerConfig struct {
-	Issuer              string            `mapstructure:"issuer" json:"issuer"`
-	Audiences           []string          `mapstructure:"audiences" json:"audiences"`
-	JWKS                JWKSConfig        `mapstructure:"jwks" json:"jwks"`
-	AllowedAlgs         []string          `mapstructure:"allowed_algs" json:"allowed_algs"`
-	RequireConfirmation bool              `mapstructure:"require_cnf" json:"require_cnf"`
-	ConfirmationMethods []string          `mapstructure:"confirmation_methods" json:"confirmation_methods"`
-	ClaimMapping        map[string]string `mapstructure:"claim_mapping" json:"claim_mapping"`
-	Namespaces          []string          `mapstructure:"namespaces" json:"namespaces"`
+	Issuer              string     `mapstructure:"issuer" json:"issuer"`
+	Audiences           []string   `mapstructure:"audiences" json:"audiences"`
+	JWKS                JWKSConfig `mapstructure:"jwks" json:"jwks"`
+	AllowedAlgs         []string   `mapstructure:"allowed_algs" json:"allowed_algs"`
+	RequireConfirmation bool       `mapstructure:"require_cnf" json:"require_cnf"`
+	ConfirmationMethods []string   `mapstructure:"confirmation_methods" json:"confirmation_methods"`
+	// Authorization scopes the roles and subjects this issuer's tokens may
+	// contribute to platform authorization. Defaults to none.
+	Authorization IssuerAuthorization `mapstructure:"authorization" json:"authorization"`
 }
 
 // JWKSConfig configures how verification keys are resolved and pinned for an issuer.
+//
+// Key source precedence: PinnedKeysFile/PinnedKeysJSON (offline, no network)
+// take priority. Otherwise, when JWKSURI is set and Discovery is unset or
+// false, keys are fetched from JWKSURI directly with no OIDC discovery. When
+// Discovery is true, or neither JWKSURI nor pinned keys are set, the issuer's
+// /.well-known/openid-configuration is fetched; JWKSURI then overrides the
+// discovered jwks_uri.
 type JWKSConfig struct {
 	Discovery         *bool    `mapstructure:"discovery" json:"discovery"`
 	JWKSURI           string   `mapstructure:"jwks_uri" json:"jwks_uri"`
@@ -156,16 +208,25 @@ func ParseConfirmation(token jwt.Token) (Confirmation, bool, error) {
 	return confirmed, true, nil
 }
 
+// VerifierOption configures optional Verifier behavior.
+type VerifierOption func(*verifierOptions)
+
+type verifierOptions struct {
+	skew time.Duration
+}
+
+// WithClockSkew sets the acceptable clock skew for exp/nbf/iat validation.
+// Negative values are treated as zero.
+func WithClockSkew(skew time.Duration) VerifierOption {
+	return func(o *verifierOptions) {
+		o.skew = max(skew, 0)
+	}
+}
+
 // NewPinnedIssuerVerifier creates an offline Verifier backed strictly by static
 // pinned JWKS material (PinnedKeysJSON and/or PinnedKeysFile) and optional
 // RFC 7638 SHA-256 JWK thumbprint pins. It makes zero network calls.
-func NewPinnedIssuerVerifier(cfg IssuerConfig) (Verifier, error) {
-	return NewPinnedIssuerVerifierWithSkew(cfg, 0)
-}
-
-// NewPinnedIssuerVerifierWithSkew creates an offline pinned-key Verifier with
-// the specified acceptable clock skew for exp/nbf/iat validation.
-func NewPinnedIssuerVerifierWithSkew(cfg IssuerConfig, skew time.Duration) (Verifier, error) {
+func NewPinnedIssuerVerifier(cfg IssuerConfig, opts ...VerifierOption) (Verifier, error) {
 	if cfg.JWKS.Discovery != nil && *cfg.JWKS.Discovery {
 		return nil, fmt.Errorf("%w: pinned issuer verifier requires jwks.discovery to be false or unset", ErrInvalidIssuerConfig)
 	}
@@ -213,12 +274,14 @@ func NewPinnedIssuerVerifierWithSkew(cfg IssuerConfig, skew time.Duration) (Veri
 		keySet = filtered
 	}
 
-	return NewKeySetVerifier(cfg, keySet, skew)
+	return NewKeySetVerifier(cfg, keySet, opts...)
 }
 
 // NewKeySetVerifier creates a Verifier enforcing cfg's verification policy
 // against keySet (which may be a static jwk.Set or a refreshing jwk.CachedSet).
-func NewKeySetVerifier(cfg IssuerConfig, keySet jwk.Set, skew time.Duration) (Verifier, error) {
+// Tokens must carry iss, aud and exp. When cfg.JWKS.PinnedThumbprints is set,
+// keySet must currently contain at least one pinned key.
+func NewKeySetVerifier(cfg IssuerConfig, keySet jwk.Set, opts ...VerifierOption) (Verifier, error) {
 	issuer := strings.TrimSpace(cfg.Issuer)
 	if issuer == "" {
 		return nil, fmt.Errorf("%w: issuer is required", ErrInvalidIssuerConfig)
@@ -244,33 +307,21 @@ func NewKeySetVerifier(cfg IssuerConfig, keySet jwk.Set, skew time.Duration) (Ve
 		return nil, err
 	}
 
-	var claimMapping map[string]string
-	if len(cfg.ClaimMapping) > 0 {
-		claimMapping = make(map[string]string, len(cfg.ClaimMapping))
-		for k, v := range cfg.ClaimMapping {
-			target := strings.TrimSpace(k)
-			source := strings.TrimSpace(v)
-			if target == "" || source == "" {
-				return nil, fmt.Errorf("%w: claim_mapping keys and values must be non-empty", ErrInvalidIssuerConfig)
-			}
-			claimMapping[target] = source
+	authorization, err := NormalizeIssuerAuthorization(cfg.Authorization)
+	if err != nil {
+		return nil, err
+	}
+	if len(pinnedThumbprints) > 0 {
+		if err := requirePinnedKeyPresent(keySet, pinnedThumbprints); err != nil {
+			return nil, err
 		}
 	}
 
-	var namespaces []string
-	if len(cfg.Namespaces) > 0 {
-		namespaces = make([]string, 0, len(cfg.Namespaces))
-		for _, ns := range cfg.Namespaces {
-			trimmed := strings.TrimSpace(ns)
-			if trimmed == "" {
-				return nil, fmt.Errorf("%w: namespaces entries must be non-empty", ErrInvalidIssuerConfig)
-			}
-			namespaces = append(namespaces, trimmed)
+	var o verifierOptions
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&o)
 		}
-	}
-
-	if skew < 0 {
-		skew = 0
 	}
 
 	return &keySetVerifier{
@@ -281,10 +332,48 @@ func NewKeySetVerifier(cfg IssuerConfig, keySet jwk.Set, skew time.Duration) (Ve
 		pinnedThumbprints:   pinnedThumbprints,
 		requireConfirmation: cfg.RequireConfirmation,
 		confirmationMethods: confirmationMethods,
-		claimMapping:        claimMapping,
-		namespaces:          namespaces,
-		skew:                skew,
+		authorization:       authorization,
+		skew:                o.skew,
 	}, nil
+}
+
+// NormalizeIssuerAuthorization trims and validates an IssuerAuthorization.
+func NormalizeIssuerAuthorization(a IssuerAuthorization) (IssuerAuthorization, error) {
+	out := IssuerAuthorization{TrustSubject: a.TrustSubject}
+	for _, role := range a.AllowedRoles {
+		trimmed := strings.TrimSpace(role)
+		if trimmed == "" {
+			return IssuerAuthorization{}, fmt.Errorf("%w: authorization.allowed_roles entries must be non-empty", ErrInvalidIssuerConfig)
+		}
+		if !slices.Contains(out.AllowedRoles, trimmed) {
+			out.AllowedRoles = append(out.AllowedRoles, trimmed)
+		}
+	}
+	if slices.Contains(out.AllowedRoles, AllRoles) && len(out.AllowedRoles) > 1 {
+		return IssuerAuthorization{}, fmt.Errorf("%w: authorization.allowed_roles wildcard %q must be the only entry", ErrInvalidIssuerConfig, AllRoles)
+	}
+	return out, nil
+}
+
+// requirePinnedKeyPresent fails when keySet holds no key matching a pinned
+// thumbprint, so a mistyped pin fails at startup instead of on every request.
+func requirePinnedKeyPresent(keySet jwk.Set, pins map[string]struct{}) error {
+	seen := 0
+	for i := range keySet.Len() {
+		key, ok := keySet.Key(i)
+		if !ok || key == nil {
+			continue
+		}
+		seen++
+		tp, err := JWKThumbprintSHA256(key)
+		if err != nil {
+			continue
+		}
+		if _, pinned := pins[tp]; pinned {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: none of the %d keys in the key set matched configured pinned_thumbprints", ErrThumbprintMismatch, seen)
 }
 
 type keySetVerifier struct {
@@ -295,13 +384,20 @@ type keySetVerifier struct {
 	pinnedThumbprints   map[string]struct{}
 	requireConfirmation bool
 	confirmationMethods []string
-	claimMapping        map[string]string
-	namespaces          []string
+	authorization       IssuerAuthorization
 	skew                time.Duration
 }
 
 func (v *keySetVerifier) Accepts(iss string) bool {
 	return iss != "" && iss == v.issuer
+}
+
+// AuthorizationScope implements AuthorizationScoper.
+func (v *keySetVerifier) AuthorizationScope() IssuerAuthorization {
+	return IssuerAuthorization{
+		AllowedRoles: slices.Clone(v.authorization.AllowedRoles),
+		TrustSubject: v.authorization.TrustSubject,
+	}
 }
 
 func (v *keySetVerifier) VerifyAccessToken(ctx context.Context, raw string) (VerifiedToken, error) {
@@ -344,6 +440,7 @@ func (v *keySetVerifier) VerifyAccessToken(ctx context.Context, raw string) (Ver
 			jwt.WithKey(alg, key),
 			jwt.WithValidate(true),
 			jwt.WithIssuer(v.issuer),
+			jwt.WithRequiredClaim(jwt.ExpirationKey),
 			jwt.WithAcceptableSkew(v.skew),
 		)
 		if parseErr == nil {
@@ -369,17 +466,16 @@ func (v *keySetVerifier) VerifyAccessToken(ctx context.Context, raw string) (Ver
 		confirmedPtr = &confirmed
 	}
 
-	claims, err := v.extractClaims(ctx, verified)
+	claims, err := verified.AsMap(ctx)
 	if err != nil {
 		return VerifiedToken{}, fmt.Errorf("extract token claims: %w", err)
 	}
 
 	return VerifiedToken{
-		Token:      verified,
-		Issuer:     verified.Issuer(),
-		Claims:     claims,
-		Confirmed:  confirmedPtr,
-		Namespaces: slices.Clone(v.namespaces),
+		Token:     verified,
+		Issuer:    verified.Issuer(),
+		Claims:    claims,
+		Confirmed: confirmedPtr,
 	}, nil
 }
 
@@ -489,43 +585,6 @@ func (v *keySetVerifier) validateConfirmation(token jwt.Token) (Confirmation, bo
 		return Confirmation{}, false, fmt.Errorf("%w: cnf claim contains no supported confirmation method", ErrInvalidConfirmation)
 	}
 	return confirmed, true, nil
-}
-
-func (v *keySetVerifier) extractClaims(ctx context.Context, token jwt.Token) (map[string]any, error) {
-	claims, err := token.AsMap(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if len(v.claimMapping) == 0 {
-		return claims, nil
-	}
-
-	for target, source := range v.claimMapping {
-		if val, ok := lookupClaimPath(claims, source); ok {
-			claims[target] = val
-		}
-	}
-	return claims, nil
-}
-
-func lookupClaimPath(claims map[string]any, path string) (any, bool) {
-	if val, ok := claims[path]; ok {
-		return val, true
-	}
-	parts := strings.Split(path, ".")
-	var current any = claims
-	for _, part := range parts {
-		m, ok := current.(map[string]any)
-		if !ok {
-			return nil, false
-		}
-		val, exists := m[part]
-		if !exists {
-			return nil, false
-		}
-		current = val
-	}
-	return current, true
 }
 
 func confirmationMatchesMethods(confirmed *Confirmation, methods []string) bool {
@@ -641,6 +700,10 @@ func normalizeThumbprints(thumbprints []string) (map[string]struct{}, error) {
 		trimmed := strings.TrimSpace(tp)
 		if trimmed == "" {
 			return nil, fmt.Errorf("%w: pinned_thumbprints entries must be non-empty", ErrInvalidIssuerConfig)
+		}
+		decoded, err := base64.RawURLEncoding.DecodeString(trimmed)
+		if err != nil || len(decoded) != sha256.Size {
+			return nil, fmt.Errorf("%w: pinned_thumbprints entry %q must be an unpadded base64url RFC 7638 SHA-256 thumbprint", ErrInvalidIssuerConfig, trimmed)
 		}
 		out[trimmed] = struct{}{}
 	}

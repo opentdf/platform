@@ -234,6 +234,14 @@ func (c AuthNConfig) validateIssuers(hasProgrammaticVerifiers bool) error {
 		if len(issCfg.Audiences) == 0 && strings.TrimSpace(c.Audience) == "" {
 			return fmt.Errorf("config Auth.Issuers[%d] (%q) requires at least one audience", i, iss)
 		}
+		for _, method := range issCfg.ConfirmationMethods {
+			// The platform enforces cnf only through DPoP proofs; it cannot
+			// check an RFC 8705 mTLS certificate binding, so accepting
+			// x5t#S256 here would give false assurance.
+			if strings.TrimSpace(method) == pkgauth.ConfirmationMethodX5TS256 {
+				return fmt.Errorf("config Auth.Issuers[%d] (%q): confirmation method %q is not supported; only %q (DPoP) is enforced", i, iss, pkgauth.ConfirmationMethodX5TS256, pkgauth.ConfirmationMethodJKT)
+			}
+		}
 	}
 
 	legacyIssuer := strings.TrimSpace(c.Issuer)

@@ -149,7 +149,7 @@ func TestNewPinnedIssuerVerifier_ConfigValidation(t *testing.T) {
 		{
 			name: "missing audiences",
 			cfg: IssuerConfig{
-				Issuer: "https://tdflite.local/b/test",
+				Issuer: "https://idp.example/test",
 				JWKS:   JWKSConfig{Discovery: boolPtr(false), PinnedKeysJSON: validJWKS},
 			},
 			wantErr: ErrInvalidIssuerConfig,
@@ -157,7 +157,7 @@ func TestNewPinnedIssuerVerifier_ConfigValidation(t *testing.T) {
 		{
 			name: "empty audience entry",
 			cfg: IssuerConfig{
-				Issuer:    "https://tdflite.local/b/test",
+				Issuer:    "https://idp.example/test",
 				Audiences: []string{" "},
 				JWKS:      JWKSConfig{Discovery: boolPtr(false), PinnedKeysJSON: validJWKS},
 			},
@@ -166,7 +166,7 @@ func TestNewPinnedIssuerVerifier_ConfigValidation(t *testing.T) {
 		{
 			name: "discovery true rejected for pinned verifier",
 			cfg: IssuerConfig{
-				Issuer:    "https://tdflite.local/b/test",
+				Issuer:    "https://idp.example/test",
 				Audiences: []string{"opentdf"},
 				JWKS:      JWKSConfig{Discovery: boolPtr(true), PinnedKeysJSON: validJWKS},
 			},
@@ -175,7 +175,7 @@ func TestNewPinnedIssuerVerifier_ConfigValidation(t *testing.T) {
 		{
 			name: "jwks_uri rejected for pinned verifier",
 			cfg: IssuerConfig{
-				Issuer:    "https://tdflite.local/b/test",
+				Issuer:    "https://idp.example/test",
 				Audiences: []string{"opentdf"},
 				JWKS:      JWKSConfig{Discovery: boolPtr(false), JWKSURI: "https://example.com/jwks", PinnedKeysJSON: validJWKS},
 			},
@@ -184,7 +184,7 @@ func TestNewPinnedIssuerVerifier_ConfigValidation(t *testing.T) {
 		{
 			name: "missing pinned keys",
 			cfg: IssuerConfig{
-				Issuer:    "https://tdflite.local/b/test",
+				Issuer:    "https://idp.example/test",
 				Audiences: []string{"opentdf"},
 				JWKS:      JWKSConfig{Discovery: boolPtr(false)},
 			},
@@ -193,7 +193,7 @@ func TestNewPinnedIssuerVerifier_ConfigValidation(t *testing.T) {
 		{
 			name: "invalid pinned keys JSON",
 			cfg: IssuerConfig{
-				Issuer:    "https://tdflite.local/b/test",
+				Issuer:    "https://idp.example/test",
 				Audiences: []string{"opentdf"},
 				JWKS:      JWKSConfig{Discovery: boolPtr(false), PinnedKeysJSON: "{not-json"},
 			},
@@ -202,7 +202,7 @@ func TestNewPinnedIssuerVerifier_ConfigValidation(t *testing.T) {
 		{
 			name: "missing pinned keys file",
 			cfg: IssuerConfig{
-				Issuer:    "https://tdflite.local/b/test",
+				Issuer:    "https://idp.example/test",
 				Audiences: []string{"opentdf"},
 				JWKS:      JWKSConfig{Discovery: boolPtr(false), PinnedKeysFile: filepath.Join(t.TempDir(), "missing.json")},
 			},
@@ -211,7 +211,7 @@ func TestNewPinnedIssuerVerifier_ConfigValidation(t *testing.T) {
 		{
 			name: "symmetric key rejected",
 			cfg: IssuerConfig{
-				Issuer:    "https://tdflite.local/b/test",
+				Issuer:    "https://idp.example/test",
 				Audiences: []string{"opentdf"},
 				JWKS:      JWKSConfig{Discovery: boolPtr(false), PinnedKeysJSON: octJWKS},
 			},
@@ -220,7 +220,7 @@ func TestNewPinnedIssuerVerifier_ConfigValidation(t *testing.T) {
 		{
 			name: "alg none rejected",
 			cfg: IssuerConfig{
-				Issuer:      "https://tdflite.local/b/test",
+				Issuer:      "https://idp.example/test",
 				Audiences:   []string{"opentdf"},
 				AllowedAlgs: []string{"none"},
 				JWKS:        JWKSConfig{Discovery: boolPtr(false), PinnedKeysJSON: validJWKS},
@@ -230,7 +230,7 @@ func TestNewPinnedIssuerVerifier_ConfigValidation(t *testing.T) {
 		{
 			name: "symmetric alg HS256 rejected",
 			cfg: IssuerConfig{
-				Issuer:      "https://tdflite.local/b/test",
+				Issuer:      "https://idp.example/test",
 				Audiences:   []string{"opentdf"},
 				AllowedAlgs: []string{"HS256"},
 				JWKS:        JWKSConfig{Discovery: boolPtr(false), PinnedKeysJSON: validJWKS},
@@ -240,7 +240,7 @@ func TestNewPinnedIssuerVerifier_ConfigValidation(t *testing.T) {
 		{
 			name: "unknown confirmation method rejected",
 			cfg: IssuerConfig{
-				Issuer:              "https://tdflite.local/b/test",
+				Issuer:              "https://idp.example/test",
 				Audiences:           []string{"opentdf"},
 				ConfirmationMethods: []string{"unsupported"},
 				JWKS:                JWKSConfig{Discovery: boolPtr(false), PinnedKeysJSON: validJWKS},
@@ -250,7 +250,7 @@ func TestNewPinnedIssuerVerifier_ConfigValidation(t *testing.T) {
 		{
 			name: "empty pinned thumbprint rejected",
 			cfg: IssuerConfig{
-				Issuer:    "https://tdflite.local/b/test",
+				Issuer:    "https://idp.example/test",
 				Audiences: []string{"opentdf"},
 				JWKS: JWKSConfig{
 					Discovery:         boolPtr(false),
@@ -263,7 +263,7 @@ func TestNewPinnedIssuerVerifier_ConfigValidation(t *testing.T) {
 		{
 			name: "pinned thumbprint does not match any key in JWKS",
 			cfg: IssuerConfig{
-				Issuer:    "https://tdflite.local/b/test",
+				Issuer:    "https://idp.example/test",
 				Audiences: []string{"opentdf"},
 				JWKS: JWKSConfig{
 					Discovery:         boolPtr(false),
@@ -274,22 +274,58 @@ func TestNewPinnedIssuerVerifier_ConfigValidation(t *testing.T) {
 			wantErr: ErrThumbprintMismatch,
 		},
 		{
-			name: "empty claim_mapping value rejected",
+			name: "padded pinned thumbprint rejected",
 			cfg: IssuerConfig{
-				Issuer:       "https://tdflite.local/b/test",
-				Audiences:    []string{"opentdf"},
-				ClaimMapping: map[string]string{"groups": ""},
-				JWKS:         JWKSConfig{Discovery: boolPtr(false), PinnedKeysJSON: validJWKS},
+				Issuer:    "https://idp.example/test",
+				Audiences: []string{"opentdf"},
+				JWKS: JWKSConfig{
+					PinnedKeysJSON:    validJWKS,
+					PinnedThumbprints: []string{ecKey.thumbprint + "="},
+				},
 			},
 			wantErr: ErrInvalidIssuerConfig,
 		},
 		{
-			name: "empty namespace entry rejected",
+			name: "pinned thumbprint of wrong length rejected",
 			cfg: IssuerConfig{
-				Issuer:     "https://tdflite.local/b/test",
-				Audiences:  []string{"opentdf"},
-				Namespaces: []string{""},
-				JWKS:       JWKSConfig{Discovery: boolPtr(false), PinnedKeysJSON: validJWKS},
+				Issuer:    "https://idp.example/test",
+				Audiences: []string{"opentdf"},
+				JWKS: JWKSConfig{
+					PinnedKeysJSON:    validJWKS,
+					PinnedThumbprints: []string{ecKey.thumbprint[:20]},
+				},
+			},
+			wantErr: ErrInvalidIssuerConfig,
+		},
+		{
+			name: "non-base64url pinned thumbprint rejected",
+			cfg: IssuerConfig{
+				Issuer:    "https://idp.example/test",
+				Audiences: []string{"opentdf"},
+				JWKS: JWKSConfig{
+					PinnedKeysJSON:    validJWKS,
+					PinnedThumbprints: []string{"not a thumbprint"},
+				},
+			},
+			wantErr: ErrInvalidIssuerConfig,
+		},
+		{
+			name: "empty allowed_roles entry rejected",
+			cfg: IssuerConfig{
+				Issuer:        "https://idp.example/test",
+				Audiences:     []string{"opentdf"},
+				JWKS:          JWKSConfig{PinnedKeysJSON: validJWKS},
+				Authorization: IssuerAuthorization{AllowedRoles: []string{" "}},
+			},
+			wantErr: ErrInvalidIssuerConfig,
+		},
+		{
+			name: "wildcard allowed_roles mixed with other roles rejected",
+			cfg: IssuerConfig{
+				Issuer:        "https://idp.example/test",
+				Audiences:     []string{"opentdf"},
+				JWKS:          JWKSConfig{PinnedKeysJSON: validJWKS},
+				Authorization: IssuerAuthorization{AllowedRoles: []string{AllRoles, "opentdf-admin"}},
 			},
 			wantErr: ErrInvalidIssuerConfig,
 		},
@@ -307,9 +343,9 @@ func TestNewPinnedIssuerVerifier_ConfigValidation(t *testing.T) {
 
 func TestPinnedIssuerVerifier_VerifyAccessToken(t *testing.T) {
 	const (
-		tdfliteIssuer = "https://tdflite.local/b/edge-bundle-42"
-		audienceA     = "opentdf-platform"
-		audienceB     = "kas-edge"
+		secondaryIssuer = "https://idp.example/edge-42"
+		audienceA       = "opentdf-platform"
+		audienceB       = "kas-edge"
 	)
 
 	ecPinned := newECKeyMaterial(t, "ec-pinned")
@@ -326,7 +362,7 @@ func TestPinnedIssuerVerifier_VerifyAccessToken(t *testing.T) {
 	now := time.Now()
 	baseClaims := func() map[string]any {
 		return map[string]any{
-			jwt.IssuerKey:     tdfliteIssuer,
+			jwt.IssuerKey:     secondaryIssuer,
 			jwt.SubjectKey:    "edge-operator-1",
 			jwt.AudienceKey:   []string{audienceA},
 			jwt.IssuedAtKey:   now.Add(-time.Minute),
@@ -337,7 +373,7 @@ func TestPinnedIssuerVerifier_VerifyAccessToken(t *testing.T) {
 	// Build an alg:none token for fail-closed check.
 	noneHeader := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none","typ":"JWT"}`))
 	nonePayloadBytes, err := json.Marshal(map[string]any{
-		"iss": tdfliteIssuer,
+		"iss": secondaryIssuer,
 		"sub": "attacker",
 		"aud": audienceA,
 		"exp": now.Add(time.Hour).Unix(),
@@ -354,9 +390,9 @@ func TestPinnedIssuerVerifier_VerifyAccessToken(t *testing.T) {
 		assertTok func(t *testing.T, vt VerifiedToken)
 	}{
 		{
-			name: "valid offline TDFLite STS token with RFC 7638 thumbprint pin",
+			name: "valid offline pinned STS token with RFC 7638 thumbprint pin",
 			cfg: IssuerConfig{
-				Issuer:    tdfliteIssuer,
+				Issuer:    secondaryIssuer,
 				Audiences: []string{audienceA, audienceB},
 				JWKS: JWKSConfig{
 					Discovery:         boolPtr(false),
@@ -364,11 +400,6 @@ func TestPinnedIssuerVerifier_VerifyAccessToken(t *testing.T) {
 					PinnedThumbprints: []string{ecPinned.thumbprint},
 				},
 				AllowedAlgs: []string{"ES256"},
-				ClaimMapping: map[string]string{
-					"roles": "realm_access.roles",
-					"actor": "sub",
-				},
-				Namespaces: []string{"edge", "kas"},
 			},
 			buildTok: func() string {
 				c := baseClaims()
@@ -378,17 +409,16 @@ func TestPinnedIssuerVerifier_VerifyAccessToken(t *testing.T) {
 			},
 			wantSub: "edge-operator-1",
 			assertTok: func(t *testing.T, vt VerifiedToken) {
-				assert.Equal(t, tdfliteIssuer, vt.Issuer)
-				assert.Equal(t, []string{"edge", "kas"}, vt.Namespaces)
-				assert.Equal(t, "edge-operator-1", vt.Claims["actor"])
-				assert.Equal(t, []any{"tdf-reader"}, vt.Claims["roles"])
+				assert.Equal(t, secondaryIssuer, vt.Issuer)
+				assert.Equal(t, "edge-operator-1", vt.Claims[jwt.SubjectKey])
+				assert.Equal(t, map[string]any{"roles": []any{"tdf-reader"}}, vt.Claims["realm_access"])
 				assert.Nil(t, vt.Confirmed)
 			},
 		},
 		{
 			name: "valid token loaded from pinned_keys_file",
 			cfg: IssuerConfig{
-				Issuer:    tdfliteIssuer,
+				Issuer:    secondaryIssuer,
 				Audiences: []string{audienceA},
 				JWKS: JWKSConfig{
 					Discovery:         boolPtr(false),
@@ -404,7 +434,7 @@ func TestPinnedIssuerVerifier_VerifyAccessToken(t *testing.T) {
 		{
 			name: "valid Ed25519 EdDSA pinned key",
 			cfg: IssuerConfig{
-				Issuer:      tdfliteIssuer,
+				Issuer:      secondaryIssuer,
 				Audiences:   []string{audienceA},
 				AllowedAlgs: []string{"EdDSA"},
 				JWKS: JWKSConfig{
@@ -421,7 +451,7 @@ func TestPinnedIssuerVerifier_VerifyAccessToken(t *testing.T) {
 		{
 			name: "valid RSA PS256 pinned key",
 			cfg: IssuerConfig{
-				Issuer:      tdfliteIssuer,
+				Issuer:      secondaryIssuer,
 				Audiences:   []string{audienceA},
 				AllowedAlgs: []string{"PS256"},
 				JWKS: JWKSConfig{
@@ -438,7 +468,7 @@ func TestPinnedIssuerVerifier_VerifyAccessToken(t *testing.T) {
 		{
 			name: "valid keyless JWK and JWT without kid",
 			cfg: IssuerConfig{
-				Issuer:    tdfliteIssuer,
+				Issuer:    secondaryIssuer,
 				Audiences: []string{audienceA},
 				JWKS: JWKSConfig{
 					Discovery:         boolPtr(false),
@@ -454,7 +484,7 @@ func TestPinnedIssuerVerifier_VerifyAccessToken(t *testing.T) {
 		{
 			name: "valid token with required cnf jkt",
 			cfg: IssuerConfig{
-				Issuer:              tdfliteIssuer,
+				Issuer:              secondaryIssuer,
 				Audiences:           []string{audienceA},
 				RequireConfirmation: true,
 				ConfirmationMethods: []string{ConfirmationMethodJKT},
@@ -478,7 +508,7 @@ func TestPinnedIssuerVerifier_VerifyAccessToken(t *testing.T) {
 		{
 			name: "valid token with required cnf x5t#S256",
 			cfg: IssuerConfig{
-				Issuer:              tdfliteIssuer,
+				Issuer:              secondaryIssuer,
 				Audiences:           []string{audienceA},
 				RequireConfirmation: true,
 				ConfirmationMethods: []string{ConfirmationMethodX5TS256},
@@ -502,7 +532,7 @@ func TestPinnedIssuerVerifier_VerifyAccessToken(t *testing.T) {
 		{
 			name: "fail closed: key present in JWKS but not in pinned_thumbprints",
 			cfg: IssuerConfig{
-				Issuer:    tdfliteIssuer,
+				Issuer:    secondaryIssuer,
 				Audiences: []string{audienceA},
 				JWKS: JWKSConfig{
 					Discovery:         boolPtr(false),
@@ -518,7 +548,7 @@ func TestPinnedIssuerVerifier_VerifyAccessToken(t *testing.T) {
 		{
 			name: "fail closed: rogue key with matching kid",
 			cfg: IssuerConfig{
-				Issuer:    tdfliteIssuer,
+				Issuer:    secondaryIssuer,
 				Audiences: []string{audienceA},
 				JWKS: JWKSConfig{
 					Discovery:         boolPtr(false),
@@ -534,7 +564,7 @@ func TestPinnedIssuerVerifier_VerifyAccessToken(t *testing.T) {
 		{
 			name: "fail closed: disallowed alg RS256 when only ES256 allowed",
 			cfg: IssuerConfig{
-				Issuer:      tdfliteIssuer,
+				Issuer:      secondaryIssuer,
 				Audiences:   []string{audienceA},
 				AllowedAlgs: []string{"ES256"},
 				JWKS: JWKSConfig{
@@ -550,7 +580,7 @@ func TestPinnedIssuerVerifier_VerifyAccessToken(t *testing.T) {
 		{
 			name: "fail closed: alg none token rejected",
 			cfg: IssuerConfig{
-				Issuer:    tdfliteIssuer,
+				Issuer:    secondaryIssuer,
 				Audiences: []string{audienceA},
 				JWKS: JWKSConfig{
 					Discovery:      boolPtr(false),
@@ -563,7 +593,7 @@ func TestPinnedIssuerVerifier_VerifyAccessToken(t *testing.T) {
 		{
 			name: "fail closed: missing cnf when require_cnf is true",
 			cfg: IssuerConfig{
-				Issuer:              tdfliteIssuer,
+				Issuer:              secondaryIssuer,
 				Audiences:           []string{audienceA},
 				RequireConfirmation: true,
 				JWKS: JWKSConfig{
@@ -579,7 +609,7 @@ func TestPinnedIssuerVerifier_VerifyAccessToken(t *testing.T) {
 		{
 			name: "fail closed: wrong cnf method when confirmation_methods restricts to jkt",
 			cfg: IssuerConfig{
-				Issuer:              tdfliteIssuer,
+				Issuer:              secondaryIssuer,
 				Audiences:           []string{audienceA},
 				RequireConfirmation: true,
 				ConfirmationMethods: []string{ConfirmationMethodJKT},
@@ -598,7 +628,7 @@ func TestPinnedIssuerVerifier_VerifyAccessToken(t *testing.T) {
 		{
 			name: "fail closed: malformed cnf claim",
 			cfg: IssuerConfig{
-				Issuer:              tdfliteIssuer,
+				Issuer:              secondaryIssuer,
 				Audiences:           []string{audienceA},
 				RequireConfirmation: true,
 				JWKS: JWKSConfig{
@@ -616,7 +646,7 @@ func TestPinnedIssuerVerifier_VerifyAccessToken(t *testing.T) {
 		{
 			name: "fail closed: expired token",
 			cfg: IssuerConfig{
-				Issuer:    tdfliteIssuer,
+				Issuer:    secondaryIssuer,
 				Audiences: []string{audienceA},
 				JWKS: JWKSConfig{
 					Discovery:      boolPtr(false),
@@ -631,9 +661,26 @@ func TestPinnedIssuerVerifier_VerifyAccessToken(t *testing.T) {
 			wantErr: assert.AnError,
 		},
 		{
+			name: "fail closed: missing exp",
+			cfg: IssuerConfig{
+				Issuer:    secondaryIssuer,
+				Audiences: []string{audienceA},
+				JWKS: JWKSConfig{
+					Discovery:      boolPtr(false),
+					PinnedKeysJSON: marshalJWKS(t, ecPinned.pubJWK),
+				},
+			},
+			buildTok: func() string {
+				c := baseClaims()
+				delete(c, jwt.ExpirationKey)
+				return signTestJWT(t, ecPinned, c, false)
+			},
+			wantErr: assert.AnError,
+		},
+		{
 			name: "fail closed: wrong audience",
 			cfg: IssuerConfig{
-				Issuer:    tdfliteIssuer,
+				Issuer:    secondaryIssuer,
 				Audiences: []string{audienceA},
 				JWKS: JWKSConfig{
 					Discovery:      boolPtr(false),
@@ -650,7 +697,7 @@ func TestPinnedIssuerVerifier_VerifyAccessToken(t *testing.T) {
 		{
 			name: "fail closed: wrong issuer",
 			cfg: IssuerConfig{
-				Issuer:    tdfliteIssuer,
+				Issuer:    secondaryIssuer,
 				Audiences: []string{audienceA},
 				JWKS: JWKSConfig{
 					Discovery:      boolPtr(false),
@@ -659,7 +706,7 @@ func TestPinnedIssuerVerifier_VerifyAccessToken(t *testing.T) {
 			},
 			buildTok: func() string {
 				c := baseClaims()
-				c[jwt.IssuerKey] = "https://tdflite.local/b/other-bundle"
+				c[jwt.IssuerKey] = "https://idp.example/other"
 				return signTestJWT(t, ecPinned, c, false)
 			},
 			wantErr: assert.AnError,
@@ -697,18 +744,27 @@ func TestKeySetVerifier_DynamicThumbprintMismatch(t *testing.T) {
 	pinnedKey := newECKeyMaterial(t, "k1")
 	rotatedKey := newECKeyMaterial(t, "k2")
 
-	// Simulate a dynamic JWKS that rotated to an unpinned key.
-	dynamicSet := jwk.NewSet()
-	require.NoError(t, dynamicSet.AddKey(rotatedKey.pubJWK))
-
-	verifier, err := NewKeySetVerifier(IssuerConfig{
+	cfg := IssuerConfig{
 		Issuer:    "https://idp.example.com",
 		Audiences: []string{"opentdf"},
 		JWKS: JWKSConfig{
 			PinnedThumbprints: []string{pinnedKey.thumbprint},
 		},
-	}, dynamicSet, time.Minute)
+	}
+
+	// A key set with no pinned key fails at construction (startup).
+	unpinnedSet := jwk.NewSet()
+	require.NoError(t, unpinnedSet.AddKey(rotatedKey.pubJWK))
+	_, err := NewKeySetVerifier(cfg, unpinnedSet, WithClockSkew(time.Minute))
+	require.ErrorIs(t, err, ErrThumbprintMismatch)
+
+	// Simulate a dynamic JWKS that later rotated to an unpinned key.
+	dynamicSet := jwk.NewSet()
+	require.NoError(t, dynamicSet.AddKey(pinnedKey.pubJWK))
+	verifier, err := NewKeySetVerifier(cfg, dynamicSet, WithClockSkew(time.Minute))
 	require.NoError(t, err)
+	require.NoError(t, dynamicSet.RemoveKey(pinnedKey.pubJWK))
+	require.NoError(t, dynamicSet.AddKey(rotatedKey.pubJWK))
 
 	now := time.Now()
 	tok := signTestJWT(t, rotatedKey, map[string]any{
@@ -722,4 +778,71 @@ func TestKeySetVerifier_DynamicThumbprintMismatch(t *testing.T) {
 	_, err = verifier.VerifyAccessToken(t.Context(), tok)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrThumbprintMismatch)
+}
+
+func TestKeySetVerifier_ClockSkewOption(t *testing.T) {
+	key := newECKeyMaterial(t, "skew-1")
+	set := jwk.NewSet()
+	require.NoError(t, set.AddKey(key.pubJWK))
+	cfg := IssuerConfig{Issuer: "https://idp.example/skew", Audiences: []string{"opentdf"}}
+
+	now := time.Now()
+	tok := signTestJWT(t, key, map[string]any{
+		jwt.IssuerKey:     cfg.Issuer,
+		jwt.SubjectKey:    "alice",
+		jwt.AudienceKey:   []string{"opentdf"},
+		jwt.ExpirationKey: now.Add(-30 * time.Second),
+	}, false)
+
+	strict, err := NewKeySetVerifier(cfg, set)
+	require.NoError(t, err)
+	_, err = strict.VerifyAccessToken(t.Context(), tok)
+	require.Error(t, err, "expired token must fail without skew")
+
+	lenient, err := NewKeySetVerifier(cfg, set, WithClockSkew(time.Minute))
+	require.NoError(t, err)
+	_, err = lenient.VerifyAccessToken(t.Context(), tok)
+	require.NoError(t, err, "token within skew must pass")
+
+	negative, err := NewKeySetVerifier(cfg, set, WithClockSkew(-time.Hour))
+	require.NoError(t, err)
+	_, err = negative.VerifyAccessToken(t.Context(), tok)
+	require.Error(t, err, "negative skew is treated as zero")
+}
+
+func TestKeySetVerifier_AuthorizationScope(t *testing.T) {
+	key := newECKeyMaterial(t, "scope-1")
+	jwks := marshalJWKS(t, key.pubJWK)
+
+	tests := []struct {
+		name string
+		in   IssuerAuthorization
+		want IssuerAuthorization
+	}{
+		{name: "zero value grants nothing", in: IssuerAuthorization{}, want: IssuerAuthorization{}},
+		{
+			name: "allowlist trimmed and deduplicated",
+			in:   IssuerAuthorization{AllowedRoles: []string{" opentdf-standard ", "opentdf-standard"}},
+			want: IssuerAuthorization{AllowedRoles: []string{"opentdf-standard"}},
+		},
+		{
+			name: "explicit full trust",
+			in:   IssuerAuthorization{AllowedRoles: []string{AllRoles}, TrustSubject: true},
+			want: FullIssuerAuthorization(),
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			v, err := NewPinnedIssuerVerifier(IssuerConfig{
+				Issuer:        "https://idp.example/scope",
+				Audiences:     []string{"opentdf"},
+				JWKS:          JWKSConfig{PinnedKeysJSON: jwks},
+				Authorization: tc.in,
+			})
+			require.NoError(t, err)
+			scoper, ok := v.(AuthorizationScoper)
+			require.True(t, ok)
+			assert.Equal(t, tc.want, scoper.AuthorizationScope())
+		})
+	}
 }

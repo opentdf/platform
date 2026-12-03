@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/lestrrat-go/jwx/v2/jwt"
 	"github.com/opentdf/platform/service/logger"
+	pkgauth "github.com/opentdf/platform/service/pkg/auth"
 	platformauthz "github.com/opentdf/platform/service/pkg/authz"
 	"github.com/opentdf/platform/service/pkg/dotnotation"
 )
@@ -27,15 +29,32 @@ var (
 	ErrSubjectExtractorRoles      = errors.New("subject extractor role provider is required")
 )
 
+// IssuerScopeFunc resolves what a verified token issuer may contribute to
+// authorization subjects. It receives the verified iss claim.
+type IssuerScopeFunc func(issuer string) pkgauth.IssuerAuthorization
+
 type SubjectExtractor struct {
 	userNameClaim string
 	clientIDClaim string
 	roleProvider  platformauthz.RoleProvider
+	issuerScope   IssuerScopeFunc
 	logger        *logger.Logger
 }
 
+// SubjectExtractorOption configures optional SubjectExtractor behavior.
+type SubjectExtractorOption func(*SubjectExtractor)
+
+// WithSubjectIssuerScope scopes roles and subjects by the token's verified
+// issuer. Without it (or with a nil func) every issuer is fully trusted, which
+// is the single-issuer behavior.
+func WithSubjectIssuerScope(fn IssuerScopeFunc) SubjectExtractorOption {
+	return func(e *SubjectExtractor) {
+		e.issuerScope = fn
+	}
+}
+
 // NewSubjectExtractor constructs a subject extractor with required dependencies.
-func NewSubjectExtractor(userNameClaim, clientIDClaim string, roleProvider platformauthz.RoleProvider, log *logger.Logger) (SubjectExtractor, error) {
+func NewSubjectExtractor(userNameClaim, clientIDClaim string, roleProvider platformauthz.RoleProvider, log *logger.Logger, opts ...SubjectExtractorOption) (SubjectExtractor, error) {
 	if log == nil {
 		return SubjectExtractor{}, ErrSubjectExtractorLogger
 	}
@@ -43,12 +62,31 @@ func NewSubjectExtractor(userNameClaim, clientIDClaim string, roleProvider platf
 		return SubjectExtractor{}, ErrSubjectExtractorRoles
 	}
 
-	return SubjectExtractor{
+	e := SubjectExtractor{
 		userNameClaim: userNameClaim,
 		clientIDClaim: clientIDClaim,
 		roleProvider:  roleProvider,
 		logger:        log,
-	}, nil
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&e)
+		}
+	}
+	return e, nil
+}
+
+func filterRoles(roles, allowed []string) []string {
+	if slices.Contains(allowed, pkgauth.AllRoles) {
+		return roles
+	}
+	filtered := make([]string, 0, len(roles))
+	for _, role := range roles {
+		if slices.Contains(allowed, role) {
+			filtered = append(filtered, role)
+		}
+	}
+	return filtered
 }
 
 // BuildV1SubjectsFromToken preserves legacy subjects: claims.Groups plus
@@ -63,6 +101,7 @@ func (e SubjectExtractor) BuildV1SubjectsFromToken(ctx context.Context, token jw
 	if err != nil {
 		return nil, nil, err
 	}
+	claims = e.scopeClaims(token, claims)
 
 	subjects = append(subjects, claims.Groups...)
 	subjects = append(subjects, claims.Subject)
@@ -82,6 +121,7 @@ func (e SubjectExtractor) BuildV2SubjectsFromToken(ctx context.Context, token jw
 	if err != nil {
 		return nil, nil, err
 	}
+	claims = e.scopeClaims(token, claims)
 	roles := normalizeV2Roles(claims.Groups)
 
 	if claims.ClientID != "" {
@@ -126,6 +166,9 @@ func (e SubjectExtractor) ClaimsForRequest(ctx context.Context, token jwt.Token,
 	claims, _ := platformauthz.ClaimsFromContext(ctx)
 	claims.Subject = e.usernameFromToken(token)
 	claims.Groups = roles
+	if e.issuerScope != nil {
+		claims.Groups = filterRoles(roles, e.scopeFor(token).AllowedRoles)
+	}
 	if claims.ClientID == "" {
 		clientID, err := e.ClientIDFromToken(ctx, token)
 		if err == nil {
@@ -155,6 +198,34 @@ func (e SubjectExtractor) ClientIDFromToken(ctx context.Context, token jwt.Token
 		return "", fmt.Errorf("%w at [%s]", ErrClientIDClaimNotString, e.clientIDClaim)
 	}
 	return clientID, nil
+}
+
+// scopeFor returns the issuer scope for token. Without an IssuerScopeFunc
+// every issuer is fully trusted.
+func (e SubjectExtractor) scopeFor(token jwt.Token) pkgauth.IssuerAuthorization {
+	if e.issuerScope == nil {
+		return pkgauth.FullIssuerAuthorization()
+	}
+	iss := ""
+	if token != nil {
+		iss = token.Issuer()
+	}
+	return e.issuerScope(iss)
+}
+
+// scopeClaims drops roles, the username and the client ID that the token's
+// issuer is not trusted to assert.
+func (e SubjectExtractor) scopeClaims(token jwt.Token, claims platformauthz.RequestClaims) platformauthz.RequestClaims {
+	if e.issuerScope == nil {
+		return claims
+	}
+	scope := e.scopeFor(token)
+	claims.Groups = filterRoles(claims.Groups, scope.AllowedRoles)
+	if !scope.TrustSubject {
+		claims.Subject = ""
+		claims.ClientID = ""
+	}
+	return claims
 }
 
 func normalizeV2Roles(roles []string) []string {

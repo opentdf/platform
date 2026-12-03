@@ -46,6 +46,7 @@ type casbinConfig struct {
 	internalauthz.PolicyConfig
 	Adapter      persist.Adapter
 	RoleProvider platformauthz.RoleProvider
+	IssuerScope  internalauthz.IssuerScopeFunc `json:"-"`
 }
 
 // newCasbinEnforcer creates a new casbin enforcer
@@ -130,6 +131,7 @@ func newCasbinEnforcer(c casbinConfig, logger *logger.Logger) (*Enforcer, error)
 		c.ClientIDClaim,
 		c.RoleProvider,
 		logger,
+		internalauthz.WithSubjectIssuerScope(c.IssuerScope),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create subject extractor: %w", err)

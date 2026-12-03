@@ -580,7 +580,7 @@ Root level key `entityresolution`
 
 | Field                   | Description                                                                                    | Default    | Environment Variable                                    |
 | ----------------------- | ---------------------------------------------------------------------------------------------- | ---------- | ------------------------------------------------------- |
-| `mode`                  | The mode in which to run ERS (`keycloak` or `claims`)                                          | `keycloak` | OPENTDF_SERVICES_ENTITYRESOLUTION_MODE                  |
+| `mode`                  | The mode in which to run ERS (`keycloak`, `claims`, `multi-strategy`, or a registered custom provider name). Matching is exact; an unrecognized value logs a warning and falls back to `keycloak`. | `keycloak` | OPENTDF_SERVICES_ENTITYRESOLUTION_MODE                  |
 | `url`                   | Endpoint URL for the entity resolution service (specific to `keycloak` mode)                   | `""`       | OPENTDF_SERVICES_ENTITYRESOLUTION_URL                   |
 | `clientid`              | Keycloak client ID for authentication (specific to `keycloak` mode)                            | `""`       | OPENTDF_SERVICES_ENTITYRESOLUTION_CLIENTID              |
 | `clientsecret`          | Keycloak client secret for authentication(specific to `keycloak` mode)                         | `""`       | OPENTDF_SERVICES_ENTITYRESOLUTION_CLIENTSECRET          |
@@ -601,6 +601,7 @@ Root level key `entityresolution`
 | Field              | Description                                                                                                            | Default  | Environment Variable |
 | ------------------ | ---------------------------------------------------------------------------------------------------------------------- | -------- | -------------------- |
 | `cache_expiration` | Cache duration for entity resolution results (e.g., `30s`). Disabled if not set or zero. (specific to `keycloak` mode) | disabled |                      |
+| `chain_transformers` | Ordered list of entity chain transformers applied to `CreateEntityChainsFromTokens` results. Each entry has a `name` and an optional `config` map. See [Delegation chain transformer](#delegation-chain-transformer). | none (off) |                      |
 
 #### Example: Entity Resolution v1
 
@@ -634,6 +635,63 @@ services:
         username: true
     cache_expiration: 30s
 ```
+
+#### Delegation chain transformer
+
+The built-in `delegation` chain transformer adds RFC 8693 delegation support to
+ERS v2. It is off unless listed under `chain_transformers`. When enabled, a token
+with an `act` claim produces an entity chain that contains the token's own
+entities followed by one entity per actor:
+
+- Actors are `Entity_Claims` entities. Their claims are the claims of the `act`
+  object, without the nested `act`, plus a `delegation_depth` claim.
+- The outermost `act` is the current actor (`delegation_depth: 1`). Nested `act`
+  claims are earlier actors with increasing depth (RFC 8693 section 4.1).
+- Actor ephemeral IDs are `<chain-id>-act-<depth>`.
+- Tokens without an `act` claim are returned unchanged.
+
+No protocol change is involved: actors use the existing entity types and
+categories. With `actor_category: SUBJECT` the v2 PDP decides on every subject
+entity, so access is permitted only when the user **and** every actor are
+entitled. Write subject mappings for actors against their claims, for example
+`.sub` or `.client_id`. With `actor_category: ENVIRONMENT` actors are recorded
+in the chain but skipped by decisions.
+
+In `keycloak` mode, keycloak cannot resolve `Entity_Claims` entities, so ERS
+resolves them locally from their claims when any chain transformer is
+configured. Keycloak still resolves the user. As in `claims` mode, this means
+claims entities in caller-supplied entity chains are also taken as-is.
+
+| Field               | Description                                                                                                                                | Default   |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | --------- |
+| `max_depth`         | Maximum `act` nesting depth. Deeper chains are rejected.                                                                                   | `1`       |
+| `actor_category`    | `SUBJECT` (actors must be entitled) or `ENVIRONMENT` (actors are recorded only).                                                           | `SUBJECT` |
+| `actor_claims_from` | Name of the claim that carries the actor object.                                                                                           | `act`     |
+| `require_may_act`   | Require `may_act` authorization. The token's top-level `may_act` must match the least recent (deepest) actor. Each later hop must match a `may_act` nested in the previous one, or the `may_act` inside the previous actor's `act` object. The nested forms are an OpenTDF convention; RFC 8693 defines only the top-level claim. | `false`   |
+
+A `may_act` object matches an actor when every claim in it, other than a nested
+`may_act`, equals the actor's claim of the same name. Depth, `may_act` and
+malformed-claim failures fail closed: `CreateEntityChainsFromTokens` returns
+`PermissionDenied` and decisions on the token fail.
+
+```yaml
+services:
+  entityresolution:
+    # ... provider settings (keycloak, claims, or multi-strategy) ...
+    chain_transformers:
+      - name: delegation
+        config:
+          max_depth: 1
+          actor_category: SUBJECT
+          require_may_act: false
+```
+
+Platforms embedding the server can also register providers and transformers in
+code with `server.WithEntityResolutionProviders` and
+`server.WithEntityChainTransformers`. Programmatic transformers run after those
+from `chain_transformers`. A custom provider whose `ResolveEntities` cannot handle
+`Entity_Claims` entities can wrap itself with
+`entityresolution.WrapWithClaimsPassthrough` from `service/pkg/entityresolution`.
 
 
 ### Policy

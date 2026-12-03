@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -99,6 +100,10 @@ func resolveProvider(srp serviceregistry.RegistrationParams) (entityresolutionv2
 		}
 	}
 
+	if err := validateServerProviders(srp.ERSProviders); err != nil {
+		return nil, nil, err
+	}
+
 	mode := strings.TrimSpace(inputConfig.Mode)
 	if mode == "" {
 		mode = KeycloakMode
@@ -106,11 +111,29 @@ func resolveProvider(srp serviceregistry.RegistrationParams) (entityresolutionv2
 
 	factory, ok := lookupProviderFactory(mode, srp.ERSProviders)
 	if !ok {
-		return nil, nil, fmt.Errorf(
-			"unknown entity resolution mode %q (registered: %s)",
-			mode,
-			strings.Join(pkgers.RegisteredProviders(), ", "),
-		)
+		// Before provider registration existed, any unrecognized mode fell back to
+		// keycloak. Keep that so existing configs keep starting, but say so loudly.
+		known := knownProviderNames(srp.ERSProviders)
+		attrs := []any{
+			slog.String("mode", mode),
+			slog.String("fallback", KeycloakMode),
+			slog.Any("registered", known),
+		}
+		if suggestion := caseInsensitiveMatch(mode, known); suggestion != "" {
+			attrs = append(attrs, slog.String("did_you_mean", suggestion))
+		}
+		if srp.Logger != nil {
+			srp.Logger.Warn("unknown entity resolution mode; falling back to keycloak", attrs...)
+		}
+		mode = KeycloakMode
+		factory, ok = lookupProviderFactory(mode, srp.ERSProviders)
+		if !ok {
+			return nil, nil, fmt.Errorf(
+				"unknown entity resolution mode %q and keycloak fallback is not registered (registered: %s)",
+				strings.TrimSpace(inputConfig.Mode),
+				strings.Join(known, ", "),
+			)
+		}
 	}
 
 	handler, httpHandler, err := factory(pkgers.ProviderParams{
@@ -131,6 +154,11 @@ func resolveProvider(srp serviceregistry.RegistrationParams) (entityresolutionv2
 		return nil, nil, err
 	}
 	if len(transformers) > 0 {
+		if mode == KeycloakMode {
+			// Keycloak ResolveEntities cannot resolve Entity_Claims entities, which is
+			// how chain transformers such as delegation emit actors.
+			handler = pkgers.WrapWithClaimsPassthrough(handler)
+		}
 		handler = pkgers.WrapWithChainTransformers(handler, transformers...)
 	}
 
@@ -145,6 +173,41 @@ func lookupProviderFactory(mode string, serverOverrides []pkgers.NamedProviderFa
 		}
 	}
 	return pkgers.LookupProvider(mode)
+}
+
+// validateServerProviders rejects server-scoped provider entries that could never match.
+func validateServerProviders(serverOverrides []pkgers.NamedProviderFactory) error {
+	for idx, override := range serverOverrides {
+		name := strings.TrimSpace(override.Name)
+		if name == "" {
+			return fmt.Errorf("server-scoped entity resolution provider at index %d has an empty name", idx)
+		}
+		if override.Factory == nil {
+			return fmt.Errorf("server-scoped entity resolution provider %q has a nil factory", name)
+		}
+	}
+	return nil
+}
+
+// knownProviderNames lists globally registered and server-scoped provider names, sorted and deduplicated.
+func knownProviderNames(serverOverrides []pkgers.NamedProviderFactory) []string {
+	names := pkgers.RegisteredProviders()
+	for _, override := range serverOverrides {
+		if name := strings.TrimSpace(override.Name); name != "" {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
+}
+
+func caseInsensitiveMatch(mode string, known []string) string {
+	for _, name := range known {
+		if strings.EqualFold(name, mode) {
+			return name
+		}
+	}
+	return ""
 }
 
 func resolveChainTransformers(

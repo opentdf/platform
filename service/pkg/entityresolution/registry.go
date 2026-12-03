@@ -13,9 +13,6 @@ import (
 	"github.com/opentdf/platform/protocol/go/entity"
 	ersV2 "github.com/opentdf/platform/protocol/go/entityresolution/v2"
 	"github.com/opentdf/platform/protocol/go/entityresolution/v2/entityresolutionv2connectv2"
-	"github.com/opentdf/platform/service/entityresolution/multi-strategy/providers/claims"
-	"github.com/opentdf/platform/service/entityresolution/multi-strategy/providers/ldap"
-	"github.com/opentdf/platform/service/entityresolution/multi-strategy/providers/sql"
 	"github.com/opentdf/platform/service/entityresolution/multi-strategy/types"
 	"github.com/opentdf/platform/service/logger"
 	"github.com/opentdf/platform/service/pkg/cache"
@@ -23,6 +20,9 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
+// Built-in multi-strategy backend type names. The backends themselves are
+// registered by the service/entityresolution/multi-strategy package so that this
+// package stays free of SQL and LDAP driver dependencies.
 const (
 	// StrategyBackendClaims is the built-in multi-strategy backend type for JWT claims.
 	StrategyBackendClaims = "claims"
@@ -81,6 +81,9 @@ type StrategyBackendFactory func(ctx context.Context, name string, connection ma
 
 // ChainTransformer transforms a token-derived EntityChain after the underlying
 // ERS provider constructs it during CreateEntityChainsFromTokens.
+//
+// Transform must return a non-nil chain. To leave a chain unchanged, return the
+// input chain. A nil chain with a nil error is treated as an internal error.
 type ChainTransformer interface {
 	Name() string
 	Transform(ctx context.Context, rawToken string, chain *entity.EntityChain) (*entity.EntityChain, error)
@@ -93,20 +96,6 @@ type ChainTransformerFactory func(cfg map[string]any) (ChainTransformer, error)
 type ChainTransformerConfig struct {
 	Name   string         `mapstructure:"name" json:"name"`
 	Config map[string]any `mapstructure:"config" json:"config"`
-}
-
-func init() {
-	mustRegisterStrategyBackend(StrategyBackendClaims, func(_ context.Context, name string, _ map[string]any) (types.Provider, error) {
-		return claims.NewProvider(name, claims.Config{
-			Description: "JWT claims provider: " + name,
-		})
-	})
-	mustRegisterStrategyBackend(StrategyBackendSQL, func(ctx context.Context, name string, connection map[string]any) (types.Provider, error) {
-		return sql.NewProvider(ctx, name, parseSQLConfig(connection))
-	})
-	mustRegisterStrategyBackend(StrategyBackendLDAP, func(ctx context.Context, name string, connection map[string]any) (types.Provider, error) {
-		return ldap.NewProvider(ctx, name, parseLDAPConfig(connection))
-	})
 }
 
 // RegisterProvider registers a named v2 ERS provider factory in the global registry.
@@ -306,6 +295,12 @@ func (p *transformingProvider) CreateEntityChainsFromTokens(
 					fmt.Sprintf("chain transformer %q failed: %v", transformer.Name(), tfErr),
 				).WithCause(tfErr)
 			}
+			if next == nil {
+				return nil, connect.NewError(
+					connect.CodeInternal,
+					fmt.Sprintf("chain transformer %q returned a nil entity chain", transformer.Name()),
+				)
+			}
 			current = next
 		}
 		transformed[idx] = current
@@ -316,60 +311,23 @@ func (p *transformingProvider) CreateEntityChainsFromTokens(
 	}, nil
 }
 
-func mustRegisterStrategyBackend(providerType string, factory StrategyBackendFactory) {
-	if err := RegisterStrategyBackend(providerType, factory); err != nil {
-		panic(fmt.Sprintf("failed to register built-in strategy backend %q: %v", providerType, err))
-	}
+// unregisterProvider removes a provider registration. Test-only; exposed via export_test.go.
+func unregisterProvider(name string) {
+	providerMu.Lock()
+	defer providerMu.Unlock()
+	delete(providers, strings.TrimSpace(name))
 }
 
-func parseSQLConfig(connectionConfig map[string]any) sql.Config {
-	cfg := sql.DefaultConfig()
-	if driver, ok := connectionConfig["driver"].(string); ok {
-		cfg.Driver = driver
-	}
-	if host, ok := connectionConfig["host"].(string); ok {
-		cfg.Host = host
-	}
-	if port, ok := connectionConfig["port"].(int); ok {
-		cfg.Port = port
-	}
-	if database, ok := connectionConfig["database"].(string); ok {
-		cfg.Database = database
-	}
-	if username, ok := connectionConfig["username"].(string); ok {
-		cfg.Username = username
-	}
-	if password, ok := connectionConfig["password"].(string); ok {
-		cfg.Password = password
-	}
-	if sslMode, ok := connectionConfig["ssl_mode"].(string); ok {
-		cfg.SSLMode = sslMode
-	}
-	if desc, ok := connectionConfig["description"].(string); ok {
-		cfg.Description = desc
-	}
-	return cfg
+// unregisterStrategyBackend removes a strategy backend registration. Test-only; exposed via export_test.go.
+func unregisterStrategyBackend(providerType string) {
+	strategyBackendMu.Lock()
+	defer strategyBackendMu.Unlock()
+	delete(strategyBackends, strings.TrimSpace(providerType))
 }
 
-func parseLDAPConfig(connectionConfig map[string]any) ldap.Config {
-	cfg := ldap.DefaultConfig()
-	if host, ok := connectionConfig["host"].(string); ok {
-		cfg.Host = host
-	}
-	if port, ok := connectionConfig["port"].(int); ok {
-		cfg.Port = port
-	}
-	if useTLS, ok := connectionConfig["use_tls"].(bool); ok {
-		cfg.UseTLS = useTLS
-	}
-	if bindDN, ok := connectionConfig["bind_dn"].(string); ok {
-		cfg.BindDN = bindDN
-	}
-	if bindPassword, ok := connectionConfig["bind_password"].(string); ok {
-		cfg.BindPassword = bindPassword
-	}
-	if desc, ok := connectionConfig["description"].(string); ok {
-		cfg.Description = desc
-	}
-	return cfg
+// unregisterChainTransformer removes a chain transformer registration. Test-only; exposed via export_test.go.
+func unregisterChainTransformer(name string) {
+	chainTransformerMu.Lock()
+	defer chainTransformerMu.Unlock()
+	delete(chainTransformers, strings.TrimSpace(name))
 }

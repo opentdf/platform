@@ -117,12 +117,12 @@ func TestDelegationTransformerDirectTokenIsNoOp(t *testing.T) {
 	assert.Equal(t, "tok-0-sub", got.GetEntities()[0].GetEphemeralId())
 }
 
-func TestDelegationTransformerModeBOBOSubjectAndEnvironment(t *testing.T) {
+func TestDelegationTransformerOBOSubjectAndEnvironment(t *testing.T) {
 	oboJWT := makeUnsignedJWT(t, map[string]any{
 		"sub": "sarah.chen",
 		"act": map[string]any{
-			"sub":       "tdfbot-npe",
-			"spiffe_id": "spiffe://corp.example/ns/agents/sa/tdfbot",
+			"sub":       "npe-client",
+			"spiffe_id": "spiffe://corp.example/ns/agents/sa/npe-client",
 		},
 	})
 	baseChain := &entity.EntityChain{
@@ -152,8 +152,8 @@ func TestDelegationTransformerModeBOBOSubjectAndEnvironment(t *testing.T) {
 		assert.Equal(t, entity.Entity_CATEGORY_SUBJECT, actor.GetCategory())
 
 		actorClaims := unpackClaimsMap(t, actor)
-		assert.Equal(t, "tdfbot-npe", actorClaims["sub"])
-		assert.Equal(t, "spiffe://corp.example/ns/agents/sa/tdfbot", actorClaims["spiffe_id"])
+		assert.Equal(t, "npe-client", actorClaims["sub"])
+		assert.Equal(t, "spiffe://corp.example/ns/agents/sa/npe-client", actorClaims["spiffe_id"])
 		assert.InDelta(t, 1, actorClaims["delegation_depth"], 0)
 	})
 
@@ -175,7 +175,7 @@ func TestDelegationTransformerModeBOBOSubjectAndEnvironment(t *testing.T) {
 		assert.Equal(t, entity.Entity_CATEGORY_ENVIRONMENT, actor.GetCategory())
 
 		actorClaims := unpackClaimsMap(t, actor)
-		assert.Equal(t, "tdfbot-npe", actorClaims["sub"])
+		assert.Equal(t, "npe-client", actorClaims["sub"])
 		assert.InDelta(t, 1, actorClaims["delegation_depth"], 0)
 	})
 }
@@ -186,7 +186,7 @@ func TestDelegationTransformerRealV2PDPANDSemantics(t *testing.T) {
 		secretFQN  = "https://example.com/attr/clearance/value/secret"
 	)
 
-	// Policy grants "read" on clearance=secret to subjects whose .sub is in ["sarah.chen", "tdfbot-npe"].
+	// Policy grants "read" on clearance=secret to subjects whose .sub is in ["sarah.chen", "npe-client"].
 	// "untrusted-npe" is NOT entitled.
 	store := &inMemoryPolicyStore{
 		attributes: []*policy.Attribute{
@@ -220,7 +220,7 @@ func TestDelegationTransformerRealV2PDPANDSemantics(t *testing.T) {
 										{
 											SubjectExternalSelectorValue: ".sub",
 											Operator:                     policy.SubjectMappingOperatorEnum_SUBJECT_MAPPING_OPERATOR_ENUM_IN,
-											SubjectExternalValues:        []string{"sarah.chen", "tdfbot-npe"},
+											SubjectExternalValues:        []string{"sarah.chen", "npe-client"},
 										},
 									},
 								},
@@ -272,8 +272,8 @@ func TestDelegationTransformerRealV2PDPANDSemantics(t *testing.T) {
 		oboJWT := makeUnsignedJWT(t, map[string]any{
 			"sub": "sarah.chen",
 			"act": map[string]any{
-				"sub":       "tdfbot-npe",
-				"spiffe_id": "spiffe://corp.example/ns/agents/sa/tdfbot",
+				"sub":       "npe-client",
+				"spiffe_id": "spiffe://corp.example/ns/agents/sa/npe-client",
 			},
 		})
 
@@ -324,7 +324,7 @@ func TestDelegationTransformerRealV2PDPANDSemantics(t *testing.T) {
 		oboJWT := makeUnsignedJWT(t, map[string]any{
 			"sub": "bob.untrusted",
 			"act": map[string]any{
-				"sub": "tdfbot-npe",
+				"sub": "npe-client",
 			},
 		})
 
@@ -374,8 +374,8 @@ func TestDelegationTransformerNestedActDepthLimit(t *testing.T) {
 	nestedJWT := makeUnsignedJWT(t, map[string]any{
 		"sub": "sarah.chen",
 		"act": map[string]any{
-			"sub":       "tdfbot-npe",
-			"spiffe_id": "spiffe://corp.example/ns/agents/sa/tdfbot",
+			"sub":       "npe-client",
+			"spiffe_id": "spiffe://corp.example/ns/agents/sa/npe-client",
 			"act": map[string]any{
 				"sub":       "gateway-npe",
 				"spiffe_id": "spiffe://corp.example/ns/gateway/sa/gw",
@@ -420,7 +420,7 @@ func TestDelegationTransformerNestedActDepthLimit(t *testing.T) {
 		assert.Equal(t, "tok-0-act-1", act1.GetEphemeralId())
 		assert.Equal(t, entity.Entity_CATEGORY_SUBJECT, act1.GetCategory())
 		act1Claims := unpackClaimsMap(t, act1)
-		assert.Equal(t, "tdfbot-npe", act1Claims["sub"])
+		assert.Equal(t, "npe-client", act1Claims["sub"])
 		assert.InDelta(t, 1, act1Claims["delegation_depth"], 0)
 		assert.NotContains(t, act1Claims, "act")
 
@@ -450,7 +450,7 @@ func TestDelegationTransformerRequireMayAct(t *testing.T) {
 	t.Run("missing may_act fails closed", func(t *testing.T) {
 		raw := makeUnsignedJWT(t, map[string]any{
 			"sub": "sarah.chen",
-			"act": map[string]any{"sub": "tdfbot-npe"},
+			"act": map[string]any{"sub": "npe-client"},
 		})
 		_, err := tf.Transform(t.Context(), raw, baseChain)
 		require.ErrorIs(t, err, pkgers.ErrDelegationMayActRequired)
@@ -460,7 +460,7 @@ func TestDelegationTransformerRequireMayAct(t *testing.T) {
 		raw := makeUnsignedJWT(t, map[string]any{
 			"sub":     "sarah.chen",
 			"may_act": map[string]any{"sub": "other-npe"},
-			"act":     map[string]any{"sub": "tdfbot-npe"},
+			"act":     map[string]any{"sub": "npe-client"},
 		})
 		_, err := tf.Transform(t.Context(), raw, baseChain)
 		require.ErrorIs(t, err, pkgers.ErrDelegationMayActRequired)
@@ -470,7 +470,7 @@ func TestDelegationTransformerRequireMayAct(t *testing.T) {
 		raw := makeUnsignedJWT(t, map[string]any{
 			"sub":     "sarah.chen",
 			"may_act": map[string]any{},
-			"act":     map[string]any{"sub": "tdfbot-npe"},
+			"act":     map[string]any{"sub": "npe-client"},
 		})
 		_, err := tf.Transform(t.Context(), raw, baseChain)
 		require.ErrorIs(t, err, pkgers.ErrDelegationMayActRequired)
@@ -479,10 +479,10 @@ func TestDelegationTransformerRequireMayAct(t *testing.T) {
 	t.Run("matching may_act succeeds", func(t *testing.T) {
 		raw := makeUnsignedJWT(t, map[string]any{
 			"sub":     "sarah.chen",
-			"may_act": map[string]any{"sub": "tdfbot-npe"},
+			"may_act": map[string]any{"sub": "npe-client"},
 			"act": map[string]any{
-				"sub":       "tdfbot-npe",
-				"spiffe_id": "spiffe://corp.example/ns/agents/sa/tdfbot",
+				"sub":       "npe-client",
+				"spiffe_id": "spiffe://corp.example/ns/agents/sa/npe-client",
 			},
 		})
 		got, err := tf.Transform(t.Context(), raw, baseChain)
@@ -491,32 +491,93 @@ func TestDelegationTransformerRequireMayAct(t *testing.T) {
 		assert.Equal(t, "tok-0-act-1", got.GetEntities()[1].GetEphemeralId())
 	})
 
-	t.Run("nested act requires nested may_act", func(t *testing.T) {
-		rawMissingNested := makeUnsignedJWT(t, map[string]any{
+	// RFC 8693 section 4.1: the outermost act is the current actor and the most
+	// deeply nested act is the least recent one. For the delegation flow
+	// alice -> npe-client -> gateway-npe, the token carries
+	// act{sub: gateway-npe, act{sub: npe-client}} and alice's may_act names
+	// npe-client, the first party she delegated to.
+	t.Run("multi-hop chain: top-level may_act authorizes the deepest actor", func(t *testing.T) {
+		chainAct := map[string]any{
+			"sub": "gateway-npe",
+			"act": map[string]any{"sub": "npe-client"},
+		}
+
+		// Only the first hop is authorized: the outer actor has no authorization.
+		rawFirstHopOnly := makeUnsignedJWT(t, map[string]any{
 			"sub":     "sarah.chen",
-			"may_act": map[string]any{"sub": "tdfbot-npe"},
-			"act": map[string]any{
-				"sub": "tdfbot-npe",
-				"act": map[string]any{"sub": "gateway-npe"},
-			},
+			"may_act": map[string]any{"sub": "npe-client"},
+			"act":     chainAct,
 		})
-		_, err := tf.Transform(t.Context(), rawMissingNested, baseChain)
+		_, err := tf.Transform(t.Context(), rawFirstHopOnly, baseChain)
 		require.ErrorIs(t, err, pkgers.ErrDelegationMayActRequired)
 
-		rawWithNested := makeUnsignedJWT(t, map[string]any{
+		// Nested may_act: npe-client may in turn delegate to gateway-npe.
+		rawNested := makeUnsignedJWT(t, map[string]any{
 			"sub": "sarah.chen",
 			"may_act": map[string]any{
-				"sub":     "tdfbot-npe",
+				"sub":     "npe-client",
+				"may_act": map[string]any{"sub": "gateway-npe"},
+			},
+			"act": chainAct,
+		})
+		got, err := tf.Transform(t.Context(), rawNested, baseChain)
+		require.NoError(t, err)
+		require.Len(t, got.GetEntities(), 3)
+		current := unpackClaimsMap(t, got.GetEntities()[1])
+		assert.Equal(t, "gateway-npe", current["sub"], "depth 1 is the current (outermost) actor")
+		assert.InDelta(t, 1, current["delegation_depth"], 0)
+		earlier := unpackClaimsMap(t, got.GetEntities()[2])
+		assert.Equal(t, "npe-client", earlier["sub"], "depth 2 is the earlier actor")
+		assert.InDelta(t, 2, earlier["delegation_depth"], 0)
+
+		// Alternative: the earlier actor's own act object carries may_act for the next hop.
+		rawActorMayAct := makeUnsignedJWT(t, map[string]any{
+			"sub":     "sarah.chen",
+			"may_act": map[string]any{"sub": "npe-client"},
+			"act": map[string]any{
+				"sub": "gateway-npe",
+				"act": map[string]any{
+					"sub":     "npe-client",
+					"may_act": map[string]any{"sub": "gateway-npe"},
+				},
+			},
+		})
+		_, err = tf.Transform(t.Context(), rawActorMayAct, baseChain)
+		require.NoError(t, err)
+	})
+
+	t.Run("multi-hop chain: reversed may_act order is rejected", func(t *testing.T) {
+		// Top-level may_act naming the current (outermost) actor instead of the
+		// first delegate reads the chain backwards and must fail.
+		raw := makeUnsignedJWT(t, map[string]any{
+			"sub": "sarah.chen",
+			"may_act": map[string]any{
+				"sub":     "gateway-npe",
+				"may_act": map[string]any{"sub": "npe-client"},
+			},
+			"act": map[string]any{
+				"sub": "gateway-npe",
+				"act": map[string]any{"sub": "npe-client"},
+			},
+		})
+		_, err := tf.Transform(t.Context(), raw, baseChain)
+		require.ErrorIs(t, err, pkgers.ErrDelegationMayActRequired)
+	})
+
+	t.Run("multi-hop chain: unauthorized earlier actor is rejected", func(t *testing.T) {
+		raw := makeUnsignedJWT(t, map[string]any{
+			"sub": "sarah.chen",
+			"may_act": map[string]any{
+				"sub":     "npe-client",
 				"may_act": map[string]any{"sub": "gateway-npe"},
 			},
 			"act": map[string]any{
-				"sub": "tdfbot-npe",
-				"act": map[string]any{"sub": "gateway-npe"},
+				"sub": "gateway-npe",
+				"act": map[string]any{"sub": "rogue-npe"},
 			},
 		})
-		got, err := tf.Transform(t.Context(), rawWithNested, baseChain)
-		require.NoError(t, err)
-		require.Len(t, got.GetEntities(), 3)
+		_, err := tf.Transform(t.Context(), raw, baseChain)
+		require.ErrorIs(t, err, pkgers.ErrDelegationMayActRequired)
 	})
 }
 
@@ -527,6 +588,25 @@ func TestDelegationTransformerConfigAndMalformedInputs(t *testing.T) {
 
 		_, err = pkgers.NewDelegationTransformer(pkgers.DelegationConfig{ActorCategory: "BOGUS"})
 		require.ErrorIs(t, err, pkgers.ErrDelegationInvalidConfig)
+	})
+
+	t.Run("map config decoding accepts string values from env or flags", func(t *testing.T) {
+		tf, err := pkgers.NewDelegationTransformerFromConfig(map[string]any{
+			"max_depth":       "2",
+			"require_may_act": "false",
+		})
+		require.NoError(t, err)
+
+		raw := makeUnsignedJWT(t, map[string]any{
+			"sub": "sarah.chen",
+			"act": map[string]any{
+				"sub": "gateway-npe",
+				"act": map[string]any{"sub": "npe-client"},
+			},
+		})
+		got, err := tf.Transform(t.Context(), raw, &entity.EntityChain{EphemeralId: "tok-9"})
+		require.NoError(t, err)
+		require.Len(t, got.GetEntities(), 2)
 	})
 
 	t.Run("map config decoding works", func(t *testing.T) {
@@ -559,7 +639,7 @@ func TestDelegationTransformerConfigAndMalformedInputs(t *testing.T) {
 
 		stringActJWT := makeUnsignedJWT(t, map[string]any{
 			"sub": "sarah.chen",
-			"act": "tdfbot-npe",
+			"act": "npe-client",
 		})
 		_, err = tf.Transform(t.Context(), stringActJWT, chain)
 		require.ErrorIs(t, err, pkgers.ErrDelegationInvalidActClaim)

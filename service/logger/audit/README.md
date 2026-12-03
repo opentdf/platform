@@ -32,6 +32,8 @@ after a commit does not undo the operation.
   (KAS or a dependency could not finish).
 - Non-success events include `failure_reason`. All events include
   `policy_verified` and `suspected_tamper`; KAO events also include `kao_id`.
+  Events for KAOs stopped by a KAS key release hook also include `release_hook`
+  and, if set, `release_hook_reason`.
 - Unverified policy attributes are omitted. Downstream mappings must treat
   denials as `failure` and can route `suspected_tamper: true`.
 

@@ -62,8 +62,9 @@ type RegistrationParams struct {
 	// EXPERIMENTAL
 	KeyManagerCtxFactories []trust.NamedKeyManagerCtxFactory
 
-	// KASKeyReleaseHooks are opt-in fail-closed hooks executed by KAS after PDP
-	// Permit and before key unwrap/derivation.
+	// KASKeyReleaseHooks are opt-in fail-closed hooks executed by KAS per KAO
+	// after policy binding verification and PDP Permit, and before the DEK is
+	// released (encapsulated) to the client.
 	KASKeyReleaseHooks []release.Hook
 
 	////// The following functions are optional and intended to be called by the service //////

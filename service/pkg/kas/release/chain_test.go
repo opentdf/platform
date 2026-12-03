@@ -67,7 +67,7 @@ func TestChain_OrderingAndFailClosedOnDeny(t *testing.T) {
 		name: "hook-2",
 		before: func(_ context.Context, _ release.Request) (release.Verdict, error) {
 			calls = append(calls, "before:hook-2")
-			return release.Verdict{Allow: false, Reason: "DESTINATION_NOT_CERTIFIED"}, nil
+			return release.Verdict{Allow: false, Reason: "DESTINATION_NOT_ALLOWED"}, nil
 		},
 	}
 	h3 := &stubHook{
@@ -84,7 +84,7 @@ func TestChain_OrderingAndFailClosedOnDeny(t *testing.T) {
 	verdict, hookName, err := chain.Evaluate(t.Context(), release.Request{KeyID: "kid-1"})
 	require.NoError(t, err)
 	assert.False(t, verdict.Allow)
-	assert.Equal(t, "DESTINATION_NOT_CERTIFIED", verdict.Reason)
+	assert.Equal(t, "DESTINATION_NOT_ALLOWED", verdict.Reason)
 	assert.Equal(t, "hook-2", hookName)
 	assert.Equal(t, []string{"before:hook-1", "before:hook-2"}, calls)
 }
@@ -231,4 +231,99 @@ func TestHookRegistry_ConcurrentAccess(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+func TestChain_RollsBackAllowedHooksOnDenyErrorOrPanic(t *testing.T) {
+	sentinel := errors.New("audit sink down")
+	tests := []struct {
+		name      string
+		stop      func() (release.Verdict, error)
+		wantErrIs error
+	}{
+		{
+			name: "deny",
+			stop: func() (release.Verdict, error) {
+				return release.Verdict{Allow: false, Reason: "REVOKED"}, nil
+			},
+		},
+		{
+			name: "error",
+			stop: func() (release.Verdict, error) {
+				return release.Verdict{Allow: true}, sentinel
+			},
+			wantErrIs: sentinel,
+		},
+		{
+			name: "panic",
+			stop: func() (release.Verdict, error) {
+				panic("boom")
+			},
+			wantErrIs: release.ErrHookPanicked,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var events []string
+			allowing := func(name string) *stubHook {
+				return &stubHook{
+					name: name,
+					before: func(_ context.Context, _ release.Request) (release.Verdict, error) {
+						events = append(events, "before:"+name)
+						return release.Verdict{Allow: true}, nil
+					},
+					after: func(_ context.Context, _ release.Request, released bool) {
+						assert.False(t, released)
+						events = append(events, "after:"+name)
+					},
+				}
+			}
+			stopper := &stubHook{
+				name: "stopper",
+				before: func(_ context.Context, _ release.Request) (release.Verdict, error) {
+					events = append(events, "before:stopper")
+					return tt.stop()
+				},
+				after: func(_ context.Context, _ release.Request, _ bool) {
+					events = append(events, "after:stopper")
+				},
+			}
+
+			chain := release.NewChain(allowing("h1"), allowing("h2"), stopper, allowing("h4"))
+			verdict, hookName, err := chain.Evaluate(t.Context(), release.Request{})
+			if tt.wantErrIs != nil {
+				require.ErrorIs(t, err, tt.wantErrIs)
+			} else {
+				require.NoError(t, err)
+			}
+			assert.False(t, verdict.Allow)
+			assert.Equal(t, "stopper", hookName)
+
+			// Allowed hooks are rolled back in reverse order. The stopping hook
+			// and the hooks after it get no AfterRelease.
+			assert.Equal(t, []string{
+				"before:h1",
+				"before:h2",
+				"before:stopper",
+				"after:h2",
+				"after:h1",
+			}, events)
+		})
+	}
+}
+
+func TestChain_FirstHookDenyHasNothingToRollBack(t *testing.T) {
+	var afterCalls int
+	h := &stubHook{
+		name: "deny-first",
+		before: func(_ context.Context, _ release.Request) (release.Verdict, error) {
+			return release.Verdict{Allow: false}, nil
+		},
+		after: func(_ context.Context, _ release.Request, _ bool) { afterCalls++ },
+	}
+	verdict, hookName, err := release.NewChain(h).Evaluate(t.Context(), release.Request{})
+	require.NoError(t, err)
+	assert.False(t, verdict.Allow)
+	assert.Equal(t, "deny-first", hookName)
+	assert.Zero(t, afterCalls)
 }

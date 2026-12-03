@@ -6,10 +6,13 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -182,15 +185,26 @@ func TestKeyReleaseHooks_EmptyChainPreservesExistingBehavior(t *testing.T) {
 	assert.Equal(t, true, events[0].EventMetaData["policy_verified"])
 }
 
+// forgedPolicyBytes returns a policy body that differs from the one the KAO's
+// policy binding was computed over, so binding verification must fail.
+func forgedPolicyBytes(t *testing.T) []byte {
+	t.Helper()
+	forged := fauxPolicy()
+	forged.Body.DataAttributes = []Attribute{{URI: "https://example.com/attr/Classification/value/TS"}}
+	data, err := json.Marshal(forged)
+	require.NoError(t, err)
+	return []byte(base64.StdEncoding.EncodeToString(data))
+}
+
 func TestKeyReleaseHooks_OrderingAndFailClosedOnDeny(t *testing.T) {
 	var events []audit.Event
+	var trace []string
 	provider, km := newReleaseHookTestProvider(t, authzV2.Decision_DECISION_PERMIT, func(_ context.Context, event audit.Event) error {
 		events = append(events, event)
 		return nil
-	}, nil)
-
-	var trace []string
-	var afterCalled atomic.Int32
+	}, func() {
+		trace = append(trace, "decrypt")
+	})
 
 	hook1 := &funcReleaseHook{
 		name: "hook-1-allow",
@@ -198,18 +212,18 @@ func TestKeyReleaseHooks_OrderingAndFailClosedOnDeny(t *testing.T) {
 			trace = append(trace, "before:hook-1")
 			return release.Verdict{Allow: true}, nil
 		},
-		after: func(_ context.Context, _ release.Request, _ bool) {
-			afterCalled.Add(1)
+		after: func(_ context.Context, _ release.Request, released bool) {
+			trace = append(trace, fmt.Sprintf("after:hook-1:%t", released))
 		},
 	}
 	hook2 := &funcReleaseHook{
 		name: "hook-2-deny",
 		before: func(_ context.Context, _ release.Request) (release.Verdict, error) {
 			trace = append(trace, "before:hook-2")
-			return release.Verdict{Allow: false, Reason: "DESTINATION_NOT_CERTIFIED"}, nil
+			return release.Verdict{Allow: false, Reason: "DESTINATION_NOT_ALLOWED"}, nil
 		},
-		after: func(_ context.Context, _ release.Request, _ bool) {
-			afterCalled.Add(1)
+		after: func(_ context.Context, _ release.Request, released bool) {
+			trace = append(trace, fmt.Sprintf("after:hook-2:%t", released))
 		},
 	}
 	hook3 := &funcReleaseHook{
@@ -218,8 +232,8 @@ func TestKeyReleaseHooks_OrderingAndFailClosedOnDeny(t *testing.T) {
 			trace = append(trace, "before:hook-3")
 			return release.Verdict{Allow: true}, nil
 		},
-		after: func(_ context.Context, _ release.Request, _ bool) {
-			afterCalled.Add(1)
+		after: func(_ context.Context, _ release.Request, released bool) {
+			trace = append(trace, fmt.Sprintf("after:hook-3:%t", released))
 		},
 	}
 
@@ -235,39 +249,56 @@ func TestKeyReleaseHooks_OrderingAndFailClosedOnDeny(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	// Hook 3 must NOT be called and KeyManager.Decrypt must NOT be called.
-	assert.Equal(t, []string{"before:hook-1", "before:hook-2"}, trace)
-	assert.Equal(t, int32(0), km.decryptCount.Load())
-	assert.Equal(t, int32(0), afterCalled.Load())
+	// The DEK is unwrapped and the binding verified before any hook runs.
+	// Hook 3 never runs. Hook 1, which already allowed, is rolled back with
+	// AfterRelease(false); the denying hook gets no AfterRelease.
+	assert.Equal(t, []string{
+		"decrypt",
+		"before:hook-1",
+		"before:hook-2",
+		"after:hook-1:false",
+	}, trace)
+	assert.Equal(t, int32(1), km.decryptCount.Load())
 
 	kaoRes := results["123"]["123"]
 	require.Error(t, kaoRes.Error)
 	assert.Equal(t, connectv2.CodePermissionDenied, connectv2.CodeOf(kaoRes.Error))
-	assert.Contains(t, kaoRes.Error.Error(), "DESTINATION_NOT_CERTIFIED")
+	assert.NotContains(t, kaoRes.Error.Error(), "DESTINATION_NOT_ALLOWED")
+	assert.NotContains(t, kaoRes.Error.Error(), "hook-2-deny")
 	assert.Empty(t, kaoRes.Encapped)
+	assert.Nil(t, kaoRes.DEK)
 
 	require.Len(t, events, 1)
 	assert.Equal(t, audit.ActionResultFailure, events[0].Action.Result)
-	assert.Equal(t, "DESTINATION_NOT_CERTIFIED", events[0].EventMetaData["failure_reason"])
-	assert.Equal(t, false, events[0].EventMetaData["policy_verified"])
+	assert.Equal(t, rewrapReasonReleaseHookDenied, events[0].EventMetaData["failure_reason"])
+	assert.Equal(t, "hook-2-deny", events[0].EventMetaData["release_hook"])
+	assert.Equal(t, "DESTINATION_NOT_ALLOWED", events[0].EventMetaData["release_hook_reason"])
+	assert.Equal(t, true, events[0].EventMetaData["policy_verified"])
 	assert.Equal(t, false, events[0].EventMetaData["suspected_tamper"])
 }
 
 func TestKeyReleaseHooks_FailClosedOnError(t *testing.T) {
 	tests := []struct {
-		name            string
-		verdictReason   string
-		wantAuditReason string
+		name           string
+		verdict        release.Verdict
+		err            error
+		panicValue     any
+		wantHookReason any
 	}{
 		{
-			name:            "explicit hook error reason AUDIT_UNAVAILABLE",
-			verdictReason:   "AUDIT_UNAVAILABLE",
-			wantAuditReason: "AUDIT_UNAVAILABLE",
+			name:           "error with reason, even with Allow true",
+			verdict:        release.Verdict{Allow: true, Reason: "AUDIT_UNAVAILABLE"},
+			err:            errors.New("audit pipeline unavailable at 10.0.0.7"),
+			wantHookReason: "AUDIT_UNAVAILABLE",
 		},
 		{
-			name:            "default centralized failure reason when empty",
-			verdictReason:   "",
-			wantAuditReason: rewrapReasonReleaseHookError,
+			name:    "error without reason",
+			verdict: release.Verdict{Allow: false},
+			err:     errors.New("audit pipeline unavailable at 10.0.0.7"),
+		},
+		{
+			name:       "panic is treated as error",
+			panicValue: "boom at 10.0.0.7",
 		},
 	}
 
@@ -279,12 +310,24 @@ func TestKeyReleaseHooks_FailClosedOnError(t *testing.T) {
 				return nil
 			}, nil)
 
-			provider.SetKeyReleaseHooks(&funcReleaseHook{
-				name: "audit-gate",
-				before: func(_ context.Context, _ release.Request) (release.Verdict, error) {
-					return release.Verdict{Allow: false, Reason: tt.verdictReason}, errors.New("audit pipeline unavailable")
+			var rolledBack []bool
+			provider.SetKeyReleaseHooks(
+				&funcReleaseHook{
+					name: "pending-release-recorder",
+					after: func(_ context.Context, _ release.Request, released bool) {
+						rolledBack = append(rolledBack, released)
+					},
 				},
-			})
+				&funcReleaseHook{
+					name: "audit-gate",
+					before: func(_ context.Context, _ release.Request) (release.Verdict, error) {
+						if tt.panicValue != nil {
+							panic(tt.panicValue)
+						}
+						return tt.verdict, tt.err
+					},
+				},
+			)
 
 			requests := makeDecodedTDF3RewrapRequests(t)
 			_, results, err := provider.tdf3Rewrap(
@@ -295,18 +338,53 @@ func TestKeyReleaseHooks_FailClosedOnError(t *testing.T) {
 				&AdditionalRewrapContext{},
 			)
 			require.NoError(t, err)
-			assert.Equal(t, int32(0), km.decryptCount.Load())
+			assert.Equal(t, int32(1), km.decryptCount.Load())
+			assert.Equal(t, []bool{false}, rolledBack, "earlier allowing hook must be rolled back")
 
 			kaoRes := results["123"]["123"]
 			require.Error(t, kaoRes.Error)
 			assert.Equal(t, connectv2.CodeInternal, connectv2.CodeOf(kaoRes.Error))
-			assert.Contains(t, kaoRes.Error.Error(), tt.wantAuditReason)
+			assert.NotContains(t, kaoRes.Error.Error(), "AUDIT_UNAVAILABLE")
+			assert.NotContains(t, kaoRes.Error.Error(), "10.0.0.7")
+			assert.NotContains(t, kaoRes.Error.Error(), "audit-gate")
+			assert.Empty(t, kaoRes.Encapped)
+			assert.Nil(t, kaoRes.DEK)
 
 			require.Len(t, events, 1)
 			assert.Equal(t, audit.ActionResultError, events[0].Action.Result)
-			assert.Equal(t, tt.wantAuditReason, events[0].EventMetaData["failure_reason"])
+			assert.Equal(t, rewrapReasonReleaseHookError, events[0].EventMetaData["failure_reason"])
+			assert.Equal(t, "audit-gate", events[0].EventMetaData["release_hook"])
+			assert.Equal(t, tt.wantHookReason, events[0].EventMetaData["release_hook_reason"])
+			assert.Equal(t, true, events[0].EventMetaData["policy_verified"])
 		})
 	}
+}
+
+func TestKeyReleaseHooks_ReasonIsLengthCappedInAudit(t *testing.T) {
+	var events []audit.Event
+	provider, _ := newReleaseHookTestProvider(t, authzV2.Decision_DECISION_PERMIT, func(_ context.Context, event audit.Event) error {
+		events = append(events, event)
+		return nil
+	}, nil)
+
+	longReason := strings.Repeat("x", 4*maxReleaseHookReasonLen)
+	provider.SetKeyReleaseHooks(&funcReleaseHook{
+		name: "verbose",
+		before: func(_ context.Context, _ release.Request) (release.Verdict, error) {
+			return release.Verdict{Allow: false, Reason: "  " + longReason + "  "}, nil
+		},
+	})
+
+	_, _, err := provider.tdf3Rewrap(
+		t.Context(),
+		makeDecodedTDF3RewrapRequests(t),
+		rsaPublic,
+		&entityInfo{Token: "test-token"},
+		&AdditionalRewrapContext{},
+	)
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	assert.Equal(t, longReason[:maxReleaseHookReasonLen], events[0].EventMetaData["release_hook_reason"])
 }
 
 func TestKeyReleaseHooks_AllAllowCallsDecryptAndAfterReleaseInOrder(t *testing.T) {
@@ -362,9 +440,9 @@ func TestKeyReleaseHooks_AllAllowCallsDecryptAndAfterReleaseInOrder(t *testing.T
 
 	assert.Equal(t, int32(1), km.decryptCount.Load())
 	assert.Equal(t, []string{
+		"decrypt",
 		"before:hook-1",
 		"before:hook-2",
-		"decrypt",
 		"after:hook-1",
 		"after:hook-2",
 	}, trace)
@@ -387,31 +465,28 @@ func TestKeyReleaseHooks_AllAllowCallsDecryptAndAfterReleaseInOrder(t *testing.T
 	require.Len(t, events, 1)
 	assert.Equal(t, audit.ActionResultSuccess, events[0].Action.Result)
 	assert.Equal(t, true, events[0].EventMetaData["policy_verified"])
+	assert.NotContains(t, events[0].EventMetaData, "release_hook")
 }
 
-func TestKeyReleaseHooks_UnwrapFailureCallsAfterReleaseFalse(t *testing.T) {
+func TestKeyReleaseHooks_NotCalledOnUnwrapFailure(t *testing.T) {
 	var events []audit.Event
-	var afterStates []bool
+	var hookCalls atomic.Int32
 
 	provider, km := newReleaseHookTestProvider(t, authzV2.Decision_DECISION_PERMIT, func(_ context.Context, event audit.Event) error {
 		events = append(events, event)
 		return nil
 	}, nil)
 
-	provider.SetKeyReleaseHooks(
-		&funcReleaseHook{
-			name: "h1",
-			after: func(_ context.Context, _ release.Request, released bool) {
-				afterStates = append(afterStates, released)
-			},
+	provider.SetKeyReleaseHooks(&funcReleaseHook{
+		name: "h1",
+		before: func(_ context.Context, _ release.Request) (release.Verdict, error) {
+			hookCalls.Add(1)
+			return release.Verdict{Allow: true}, nil
 		},
-		&funcReleaseHook{
-			name: "h2",
-			after: func(_ context.Context, _ release.Request, released bool) {
-				afterStates = append(afterStates, released)
-			},
+		after: func(_ context.Context, _ release.Request, _ bool) {
+			hookCalls.Add(1)
 		},
-	)
+	})
 
 	requests := makeDecodedTDF3RewrapRequests(t)
 	requests[0].GetKeyAccessObjects()[0].GetKeyAccessObject().WrappedKey = []byte("corrupted-wrapped-key")
@@ -425,7 +500,7 @@ func TestKeyReleaseHooks_UnwrapFailureCallsAfterReleaseFalse(t *testing.T) {
 	)
 	require.NoError(t, err)
 	assert.Equal(t, int32(1), km.decryptCount.Load())
-	assert.Equal(t, []bool{false, false}, afterStates)
+	assert.Equal(t, int32(0), hookCalls.Load())
 
 	kaoRes := results["123"]["123"]
 	require.Error(t, kaoRes.Error)
@@ -433,6 +508,62 @@ func TestKeyReleaseHooks_UnwrapFailureCallsAfterReleaseFalse(t *testing.T) {
 	assert.Equal(t, audit.ActionResultFailure, events[0].Action.Result)
 	assert.Equal(t, rewrapReasonDEKDecryptFailed, events[0].EventMetaData["failure_reason"])
 	assert.Equal(t, true, events[0].EventMetaData["suspected_tamper"])
+}
+
+// TestKeyReleaseHooks_BindingVerifiedBeforePDPAndHooks checks that enabling
+// hooks does not move binding verification behind the PDP: a forged policy
+// body is reported as a tamper (400, policy_binding_mismatch) whatever the PDP
+// would decide, and hooks never see it.
+func TestKeyReleaseHooks_BindingVerifiedBeforePDPAndHooks(t *testing.T) {
+	for _, decision := range []authzV2.Decision{authzV2.Decision_DECISION_PERMIT, authzV2.Decision_DECISION_DENY} {
+		for _, withHooks := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/hooks=%t", decision, withHooks), func(t *testing.T) {
+				var events []audit.Event
+				provider, km := newReleaseHookTestProvider(t, decision, func(_ context.Context, event audit.Event) error {
+					events = append(events, event)
+					return nil
+				}, nil)
+
+				var hookCalls atomic.Int32
+				if withHooks {
+					provider.SetKeyReleaseHooks(&funcReleaseHook{
+						name: "must-not-see-forged-policy",
+						before: func(_ context.Context, _ release.Request) (release.Verdict, error) {
+							hookCalls.Add(1)
+							return release.Verdict{Allow: true}, nil
+						},
+						after: func(_ context.Context, _ release.Request, _ bool) {
+							hookCalls.Add(1)
+						},
+					})
+				}
+
+				requests := makeDecodedTDF3RewrapRequests(t)
+				requests[0].Policy.Body = string(forgedPolicyBytes(t))
+
+				_, results, err := provider.tdf3Rewrap(
+					t.Context(),
+					requests,
+					rsaPublic,
+					&entityInfo{Token: "test-token"},
+					&AdditionalRewrapContext{},
+				)
+				require.NoError(t, err)
+				assert.Equal(t, int32(1), km.decryptCount.Load())
+				assert.Equal(t, int32(0), hookCalls.Load())
+
+				kaoRes := results["123"]["123"]
+				require.Error(t, kaoRes.Error)
+				assert.Equal(t, connectv2.CodeInvalidArgument, connectv2.CodeOf(kaoRes.Error))
+
+				require.Len(t, events, 1)
+				assert.Equal(t, audit.ActionResultFailure, events[0].Action.Result)
+				assert.Equal(t, rewrapReasonPolicyBindingMismatch, events[0].EventMetaData["failure_reason"])
+				assert.Equal(t, true, events[0].EventMetaData["suspected_tamper"])
+				assert.Equal(t, false, events[0].EventMetaData["policy_verified"])
+			})
+		}
+	}
 }
 
 func TestKeyReleaseHooks_NotCalledOnPDPDeny(t *testing.T) {
@@ -461,7 +592,7 @@ func TestKeyReleaseHooks_NotCalledOnPDPDeny(t *testing.T) {
 	)
 	require.NoError(t, err)
 	assert.Equal(t, int32(0), beforeCalls.Load())
-	assert.Equal(t, int32(0), km.decryptCount.Load())
+	assert.Equal(t, int32(1), km.decryptCount.Load())
 
 	kaoRes := results["123"]["123"]
 	require.Error(t, kaoRes.Error)
@@ -470,6 +601,44 @@ func TestKeyReleaseHooks_NotCalledOnPDPDeny(t *testing.T) {
 	require.Len(t, events, 1)
 	assert.Equal(t, audit.ActionResultFailure, events[0].Action.Result)
 	assert.Equal(t, rewrapReasonPolicyDenied, events[0].EventMetaData["failure_reason"])
+	assert.Equal(t, true, events[0].EventMetaData["policy_verified"])
+	assert.Equal(t, false, events[0].EventMetaData["suspected_tamper"])
+}
+
+func TestKeyReleaseHooks_SyntheticPermitForAttributelessPolicy(t *testing.T) {
+	// The PDP stub would deny; attribute-less policies never reach it.
+	provider, _ := newReleaseHookTestProvider(t, authzV2.Decision_DECISION_DENY, func(context.Context, audit.Event) error { return nil }, nil)
+
+	var captured release.Request
+	provider.SetKeyReleaseHooks(&funcReleaseHook{
+		name: "capture",
+		before: func(_ context.Context, r release.Request) (release.Verdict, error) {
+			captured = r
+			return release.Verdict{Allow: true}, nil
+		},
+	})
+
+	requests := makeRewrapRequests(t, emptyPolicyBytes(), false)
+	kao := requests[0].GetKeyAccessObjects()[0].GetKeyAccessObject()
+	wrappedKey, err := base64.StdEncoding.DecodeString(string(kao.GetWrappedKey()))
+	require.NoError(t, err)
+	kao.WrappedKey = wrappedKey
+	kao.Kid = "test-kid"
+	// Recompute the binding over the empty policy so verification succeeds.
+	kao.PolicyBinding = bindingFor(t, emptyPolicyBytes())
+
+	_, results, err := provider.tdf3Rewrap(
+		t.Context(),
+		requests,
+		rsaPublic,
+		&entityInfo{Token: "test-token"},
+		&AdditionalRewrapContext{},
+	)
+	require.NoError(t, err)
+	require.NoError(t, results["123"]["123"].Error)
+	require.NotNil(t, captured.Decision)
+	assert.Equal(t, authzV2.Decision_DECISION_PERMIT, captured.Decision.GetDecision())
+	assert.Empty(t, captured.Decision.GetEphemeralResourceId())
 }
 
 func TestKeyReleaseHooks_PerKAOIsolationPreservesSiblingKAO(t *testing.T) {
@@ -513,8 +682,8 @@ func TestKeyReleaseHooks_PerKAOIsolationPreservesSiblingKAO(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	// Decrypt and AfterRelease ran only for kao-allowed, never for kao-revoked.
-	assert.Equal(t, int32(1), km.decryptCount.Load())
+	// Both KAOs are unwrapped and verified; only kao-allowed is released.
+	assert.Equal(t, int32(2), km.decryptCount.Load())
 	assert.Equal(t, []string{"kao-allowed"}, afterKAOIDs)
 
 	allowedRes := results["123"]["kao-allowed"]
@@ -524,7 +693,7 @@ func TestKeyReleaseHooks_PerKAOIsolationPreservesSiblingKAO(t *testing.T) {
 	revokedRes := results["123"]["kao-revoked"]
 	require.Error(t, revokedRes.Error)
 	assert.Equal(t, connectv2.CodePermissionDenied, connectv2.CodeOf(revokedRes.Error))
-	assert.Contains(t, revokedRes.Error.Error(), "REVOKED")
+	assert.NotContains(t, revokedRes.Error.Error(), "REVOKED")
 	assert.Empty(t, revokedRes.Encapped)
 
 	require.Len(t, events, 2)
@@ -536,12 +705,25 @@ func TestKeyReleaseHooks_PerKAOIsolationPreservesSiblingKAO(t *testing.T) {
 	}
 	assert.Equal(t, audit.ActionResultSuccess, eventsByKAO["kao-allowed"].Action.Result)
 	assert.Equal(t, audit.ActionResultFailure, eventsByKAO["kao-revoked"].Action.Result)
-	assert.Equal(t, "REVOKED", eventsByKAO["kao-revoked"].EventMetaData["failure_reason"])
+	assert.Equal(t, rewrapReasonReleaseHookDenied, eventsByKAO["kao-revoked"].EventMetaData["failure_reason"])
+	assert.Equal(t, "REVOKED", eventsByKAO["kao-revoked"].EventMetaData["release_hook_reason"])
+}
+
+// bindingFor computes the policy binding for policyBytes under the test DEK.
+func bindingFor(t *testing.T, policyBytes []byte) *kaspb.PolicyBinding {
+	t.Helper()
+	bindingBytes, err := generateHMACDigest(t.Context(), policyBytes, []byte(plainKey), *logger.CreateTestLogger())
+	require.NoError(t, err)
+	return &kaspb.PolicyBinding{
+		Algorithm: "HS256",
+		Hash:      base64.StdEncoding.EncodeToString([]byte(hex.EncodeToString(bindingBytes))),
+	}
 }
 
 // destinationBindingHook is an example KeyReleaseHook that verifies the
-// requested ClientPublicKey SHA-256 fingerprint matches a certified destination
-// claim ("dest_pub_sha256") in the caller's verified JWT access token.
+// requested ClientPublicKey SHA-256 fingerprint matches an allowlisted
+// destination key claim ("dest_pub_sha256") in the caller's verified JWT
+// access token.
 type destinationBindingHook struct {
 	afterReleased []bool
 }
@@ -550,21 +732,21 @@ func (*destinationBindingHook) Name() string { return "destination-binding" }
 
 func (*destinationBindingHook) BeforeRelease(_ context.Context, r release.Request) (release.Verdict, error) {
 	if r.Token == nil {
-		return release.Verdict{Allow: false, Reason: "DESTINATION_NOT_CERTIFIED"}, nil
+		return release.Verdict{Allow: false, Reason: "DESTINATION_NOT_ALLOWED"}, nil
 	}
 	claimVal, ok := r.Token.Get("dest_pub_sha256")
 	if !ok {
-		return release.Verdict{Allow: false, Reason: "DESTINATION_NOT_CERTIFIED"}, nil
+		return release.Verdict{Allow: false, Reason: "DESTINATION_NOT_ALLOWED"}, nil
 	}
 	expectedFP, ok := claimVal.(string)
 	if !ok || expectedFP == "" {
-		return release.Verdict{Allow: false, Reason: "DESTINATION_NOT_CERTIFIED"}, nil
+		return release.Verdict{Allow: false, Reason: "DESTINATION_NOT_ALLOWED"}, nil
 	}
 
 	sum := sha256.Sum256([]byte(r.ClientPublicKey))
 	actualFP := hex.EncodeToString(sum[:])
 	if actualFP != expectedFP {
-		return release.Verdict{Allow: false, Reason: "DESTINATION_NOT_CERTIFIED"}, nil
+		return release.Verdict{Allow: false, Reason: "DESTINATION_NOT_ALLOWED"}, nil
 	}
 	return release.Verdict{Allow: true}, nil
 }
@@ -593,12 +775,12 @@ func TestKeyReleaseHooks_DestinationBindingViaRewrap(t *testing.T) {
 			wantAuditRes:   audit.ActionResultSuccess,
 		},
 		{
-			name:           "mismatched client public key fingerprint fails closed before decrypt",
+			name:           "mismatched client public key fingerprint fails closed before release",
 			claimFP:        "0000000000000000000000000000000000000000000000000000000000000000",
 			wantPermit:     false,
-			wantDecryptCnt: 0,
+			wantDecryptCnt: 1,
 			wantAuditRes:   audit.ActionResultFailure,
-			wantReason:     "DESTINATION_NOT_CERTIFIED",
+			wantReason:     "DESTINATION_NOT_ALLOWED",
 		},
 	}
 
@@ -643,14 +825,16 @@ func TestKeyReleaseHooks_DestinationBindingViaRewrap(t *testing.T) {
 				assert.Equal(t, []bool{true}, destHook.afterReleased)
 			} else {
 				assert.Equal(t, kFailedStatus, kaoResp.GetStatus())
-				assert.Contains(t, kaoResp.GetError(), "DESTINATION_NOT_CERTIFIED")
+				assert.Contains(t, kaoResp.GetError(), "forbidden")
+				assert.NotContains(t, kaoResp.GetError(), "DESTINATION_NOT_ALLOWED")
 				assert.Empty(t, destHook.afterReleased)
 			}
 
 			require.Len(t, events, 1)
 			assert.Equal(t, tt.wantAuditRes, events[0].Action.Result)
 			if tt.wantReason != "" {
-				assert.Equal(t, tt.wantReason, events[0].EventMetaData["failure_reason"])
+				assert.Equal(t, rewrapReasonReleaseHookDenied, events[0].EventMetaData["failure_reason"])
+				assert.Equal(t, tt.wantReason, events[0].EventMetaData["release_hook_reason"])
 			}
 		})
 	}

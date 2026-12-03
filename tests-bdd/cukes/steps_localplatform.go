@@ -602,23 +602,11 @@ func createPlatformConfiguration(options *LocalDevOptions, scenarioOptions *Loca
 
 	renderedBytes := strBuffer.Bytes()
 	if ersConfig != nil {
-		var configMap map[interface{}]interface{}
-		if err := yaml.Unmarshal(renderedBytes, &configMap); err != nil {
-			return tempFileName, fmt.Errorf("failed to parse rendered platform config: %w", err)
-		}
-		services, ok := configMap["services"].(map[interface{}]interface{})
-		if !ok {
-			return tempFileName, errors.New("services section not found in platform config")
-		}
-		ersSection, err := buildEntityResolutionConfig(ersConfig, options.Hostname, scenarioOptions.LDAPPort)
+		patched, err := applyERSConfig(renderedBytes, ersConfig, options.Hostname, scenarioOptions.LDAPPort)
 		if err != nil {
-			return tempFileName, fmt.Errorf("failed to build ERS config: %w", err)
+			return tempFileName, err
 		}
-		services["entityresolution"] = ersSection
-		renderedBytes, err = yaml.Marshal(configMap)
-		if err != nil {
-			return tempFileName, fmt.Errorf("failed to marshal patched platform config: %w", err)
-		}
+		renderedBytes = patched
 	}
 
 	err := os.WriteFile(tempFileName, renderedBytes, os.FileMode(0o755)) //nolint:mnd // mkdir dir
@@ -627,6 +615,39 @@ func createPlatformConfiguration(options *LocalDevOptions, scenarioOptions *Loca
 	}
 
 	return tempFileName, nil
+}
+
+// applyERSConfig patches the rendered platform config's entityresolution section.
+// A non-empty Mode replaces the section; otherwise the template's section is kept
+// and only chain_transformers are added.
+func applyERSConfig(rendered []byte, ersConfig *ERSInlineConfig, hostname string, ldapPort int) ([]byte, error) {
+	var configMap map[interface{}]interface{}
+	if err := yaml.Unmarshal(rendered, &configMap); err != nil {
+		return nil, fmt.Errorf("failed to parse rendered platform config: %w", err)
+	}
+	services, ok := configMap["services"].(map[interface{}]interface{})
+	if !ok {
+		return nil, errors.New("services section not found in platform config")
+	}
+	switch {
+	case ersConfig.Mode != "":
+		ersSection, err := buildEntityResolutionConfig(ersConfig, hostname, ldapPort)
+		if err != nil {
+			return nil, fmt.Errorf("failed to build ERS config: %w", err)
+		}
+		services["entityresolution"] = ersSection
+	case len(ersConfig.ChainTransformers) > 0:
+		ersSection, found := services["entityresolution"].(map[interface{}]interface{})
+		if !found {
+			return nil, errors.New("entityresolution section not found in platform config")
+		}
+		ersSection["chain_transformers"] = ersConfig.ChainTransformers
+	}
+	patched, err := yaml.Marshal(configMap)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal patched platform config: %w", err)
+	}
+	return patched, nil
 }
 
 func RegisterLocalPlatformStepDefinitions(ctx *godog.ScenarioContext, x *PlatformTestSuiteContext) {

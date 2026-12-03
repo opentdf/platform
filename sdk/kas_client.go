@@ -117,6 +117,9 @@ func (k *KASClient) makeRewrapRequest(ctx context.Context, requests []*kas.Unsig
 	return response.Msg, nil
 }
 
+// makeResolvedRewrapRequest sends the rewrap request to the locations the
+// KASResolver returns for kasURL, in order. It moves to the next candidate only
+// on transport or availability failures; any other KAS response is final.
 func (k *KASClient) makeResolvedRewrapRequest(
 	ctx context.Context,
 	kasURL string,
@@ -138,8 +141,7 @@ func (k *KASClient) makeResolvedRewrapRequest(
 	var candidateErrs []error
 	for _, loc := range locations {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			candidateErrs = append(candidateErrs, ctxErr)
-			break
+			return nil, fmt.Errorf("rewrap for %s stopped: %w", kasURL, ctxErr)
 		}
 		parsedURL, parseErr := kasBaseURL(loc.BaseURL, true)
 		if parseErr != nil {
@@ -147,22 +149,57 @@ func (k *KASClient) makeResolvedRewrapRequest(
 			continue
 		}
 
-		rewrapReq, reqErr := k.newConnectRewrapRequest(rewrapRequest)
-		if reqErr != nil {
-			return nil, fmt.Errorf("error creating rewrap request: %w", reqErr)
-		}
-
-		serviceClient := kasconnect.NewAccessServiceClient(k.httpClient, parsedURL, k.connectOptions...)
-		response, rpcErr := serviceClient.Rewrap(ctx, rewrapReq)
+		response, rpcErr := k.rewrapAt(ctx, parsedURL, loc.AttemptTimeout, rewrapRequest)
 		if rpcErr == nil {
-			upgradeRewrapResponseV1(response.Msg, requests)
-			return response.Msg, nil
+			upgradeRewrapResponseV1(response, requests)
+			return response, nil
 		}
-
+		if !isKASFailoverError(ctx, rpcErr) {
+			return upgradeRewrapErrorV1(fmt.Errorf("candidate %s: %w", parsedURL, rpcErr), requests)
+		}
 		candidateErrs = append(candidateErrs, fmt.Errorf("candidate %s: %w", parsedURL, rpcErr))
 	}
 
-	return nil, fmt.Errorf("all resolved KAS locations failed for %s: %w", kasURL, errors.Join(candidateErrs...))
+	return upgradeRewrapErrorV1(fmt.Errorf("all resolved KAS locations failed for %s: %w", kasURL, errors.Join(candidateErrs...)), requests)
+}
+
+// rewrapAt sends one rewrap attempt to baseURL, bounded by timeout when it is
+// positive.
+func (k *KASClient) rewrapAt(ctx context.Context, baseURL string, timeout time.Duration, rewrapRequest *kas.RewrapRequest) (*kas.RewrapResponse, error) {
+	rewrapReq, err := k.newConnectRewrapRequest(rewrapRequest)
+	if err != nil {
+		return nil, fmt.Errorf("error creating rewrap request: %w", err)
+	}
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	serviceClient := kasconnect.NewAccessServiceClient(k.httpClient, baseURL, k.connectOptions...)
+	response, err := serviceClient.Rewrap(ctx, rewrapReq)
+	if err != nil {
+		return nil, err
+	}
+	return response.Msg, nil
+}
+
+// isKASFailoverError reports whether a failed attempt against one resolved KAS
+// location may be retried against the next one. Only transport and
+// availability failures qualify: connection errors and HTTP 502/503/504
+// (Unavailable), an expired per-attempt timeout while the caller's context is
+// still live (DeadlineExceeded), and an endpoint that does not serve the KAS
+// API at all, such as an HTTP 404 from a misrouted prefix (Unimplemented).
+// Every other code is a decision by a KAS and must not be retried elsewhere.
+func isKASFailoverError(ctx context.Context, err error) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	switch connect.CodeOf(err) { //nolint:exhaustive // every other code is final
+	case connect.CodeUnavailable, connect.CodeDeadlineExceeded, connect.CodeUnimplemented:
+		return true
+	default:
+		return false
+	}
 }
 
 func (k *KASClient) newConnectRewrapRequest(rewrapReq *kas.RewrapRequest) (*connect.Request[kas.RewrapRequest], error) {
@@ -241,12 +278,72 @@ func (k *KASClient) unwrap(ctx context.Context, requests ...*kas.UnsignedRewrapR
 	if err != nil {
 		return nil, fmt.Errorf("ocrypto.PublicKeyInPermFormat failed: %w", err)
 	}
+	if k.kasResolver == nil {
+		return k.unwrapBatch(ctx, requests, pubKey)
+	}
+
+	// A resolver may route by KID, so each Resolve call must cover a single
+	// KID. Split mixed-KID batches and merge the per-policy results.
+	groups := groupRewrapRequestsByKID(requests)
+	if len(groups) == 1 {
+		return k.unwrapBatch(ctx, groups[0], pubKey)
+	}
+	merged := make(map[string][]kaoResult)
+	for _, group := range groups {
+		results, err := k.unwrapBatch(ctx, group, pubKey)
+		if err != nil {
+			return nil, err
+		}
+		for policyID, res := range results {
+			merged[policyID] = append(merged[policyID], res...)
+		}
+	}
+	return merged, nil
+}
+
+func (k *KASClient) unwrapBatch(ctx context.Context, requests []*kas.UnsignedRewrapRequest_WithPolicyRequest, pubKey string) (map[string][]kaoResult, error) {
 	response, err := k.makeRewrapRequest(ctx, requests, pubKey)
 	if err != nil {
 		return nil, fmt.Errorf("error making rewrap request to kas: %w", err)
 	}
 
 	return k.handleKeyResponse(response)
+}
+
+// groupRewrapRequestsByKID splits requests so that every KAO in a group has the
+// same KID. Groups are ordered by first appearance of each KID, and each
+// request keeps its policy and the relative order of its KAOs. A batch with a
+// single KID is returned unchanged as one group.
+func groupRewrapRequestsByKID(requests []*kas.UnsignedRewrapRequest_WithPolicyRequest) [][]*kas.UnsignedRewrapRequest_WithPolicyRequest {
+	var kids []string
+	byKID := make(map[string][]*kas.UnsignedRewrapRequest_WithPolicyRequest)
+	for _, req := range requests {
+		perKID := make(map[string]*kas.UnsignedRewrapRequest_WithPolicyRequest)
+		for _, kao := range req.GetKeyAccessObjects() {
+			kid := kao.GetKeyAccessObject().GetKid()
+			sub, ok := perKID[kid]
+			if !ok {
+				if _, seen := byKID[kid]; !seen {
+					kids = append(kids, kid)
+				}
+				sub = &kas.UnsignedRewrapRequest_WithPolicyRequest{
+					Policy:    req.GetPolicy(),
+					Algorithm: req.GetAlgorithm(),
+				}
+				perKID[kid] = sub
+				byKID[kid] = append(byKID[kid], sub)
+			}
+			sub.KeyAccessObjects = append(sub.KeyAccessObjects, kao)
+		}
+	}
+	if len(kids) <= 1 {
+		return [][]*kas.UnsignedRewrapRequest_WithPolicyRequest{requests}
+	}
+	groups := make([][]*kas.UnsignedRewrapRequest_WithPolicyRequest, 0, len(kids))
+	for _, kid := range kids {
+		groups = append(groups, byKID[kid])
+	}
+	return groups
 }
 
 // handleKeyResponse unwraps a rewrap response with the handler matching the

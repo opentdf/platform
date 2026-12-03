@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/lestrrat-go/jwx/v2/jwt"
@@ -51,6 +52,8 @@ type prefixTestKAS struct {
 	privatePEM string
 	publicPEM  string
 	kid        string
+	// rewrapErr, when set, is returned from every Rewrap call.
+	rewrapErr error
 
 	mu    sync.Mutex
 	paths []string
@@ -79,6 +82,9 @@ func (k *prefixTestKAS) PublicKey(_ context.Context, _ *connect.Request[kaspb.Pu
 }
 
 func (k *prefixTestKAS) Rewrap(_ context.Context, in *connect.Request[kaspb.RewrapRequest]) (*connect.Response[kaspb.RewrapResponse], error) {
+	if k.rewrapErr != nil {
+		return nil, k.rewrapErr
+	}
 	tok, err := jwt.ParseInsecure([]byte(in.Msg.GetSignedRequestToken()))
 	if err != nil {
 		return nil, fmt.Errorf("parse jwt: %w", err)
@@ -861,4 +867,256 @@ func TestPathPrefix_AllowlistIsPathAware(t *testing.T) {
 		assert.Equal(t, plaintext, got)
 		assert.Contains(t, tenantA.recordedPaths(), "/tenantA"+kasconnect.AccessServiceRewrapProcedure)
 	})
+}
+
+func TestKASResolver_NoFailoverOnFinalKASError(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		code connect.Code
+	}{
+		{"permission denied", connect.CodePermissionDenied},
+		{"invalid argument", connect.CodeInvalidArgument},
+		{"unauthenticated", connect.CodeUnauthenticated},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			denyingKAS := newPrefixTestKAS(t, "deny-kid")
+			denyingKAS.rewrapErr = connect.NewError(tc.code, errors.New("kas decision"))
+			denyingSrv := mountPrefixKASServer(t, denyingKAS, testPathPrefix)
+
+			backupKAS := newPrefixTestKAS(t, "deny-kid")
+			backupKAS.privatePEM, backupKAS.publicPEM = denyingKAS.privatePEM, denyingKAS.publicPEM
+			backupSrv := mountPrefixKASServer(t, backupKAS, testPathPrefix)
+
+			const logicalKASURI = "https://logical-kas.example/gateway/kas"
+			client := newTestSDKForResolver(t, denyingSrv.URL)
+			tdfBytes := encryptTestTDF(t, client, KASInfo{
+				URL:       logicalKASURI,
+				PublicKey: denyingKAS.publicPEM,
+				KID:       denyingKAS.kid,
+				Algorithm: "rsa:2048",
+			}, []byte("must-not-fail-over"))
+
+			resolver := &stubKASResolver{
+				resolve: func(_ context.Context, _ KASIdentity) ([]KASLocation, error) {
+					return []KASLocation{
+						{BaseURL: denyingSrv.URL + testPathPrefix},
+						{BaseURL: backupSrv.URL + testPathPrefix},
+					}, nil
+				},
+			}
+			reader, err := client.LoadTDF(
+				bytes.NewReader(tdfBytes),
+				WithKasAllowlist([]string{logicalKASURI}),
+				WithKASResolver(resolver),
+			)
+			require.NoError(t, err)
+			err = reader.Init(t.Context())
+			require.Error(t, err)
+			assert.Contains(t, denyingKAS.recordedPaths(), testPathPrefix+kasconnect.AccessServiceRewrapProcedure)
+			assert.Empty(t, backupKAS.recordedPaths(), "a final KAS answer must not be retried on another candidate")
+		})
+	}
+}
+
+func TestKASResolver_FailoverOnMisroutedPrefixAndAttemptTimeout(t *testing.T) {
+	liveKAS := newPrefixTestKAS(t, "timeout-kid")
+	liveSrv := mountPrefixKASServer(t, liveKAS, testPathPrefix)
+
+	// A blackholed candidate: accepts the request and never answers.
+	release := make(chan struct{})
+	var hangHits atomic.Int32
+	hangSrv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		hangHits.Add(1)
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	t.Cleanup(hangSrv.Close)
+	t.Cleanup(func() { close(release) })
+
+	// A candidate that does not serve the KAS API (HTTP 404, e.g. a misrouted prefix).
+	var notFoundHits atomic.Int32
+	notFoundSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		notFoundHits.Add(1)
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(notFoundSrv.Close)
+
+	const logicalKASURI = "https://logical-kas.example/gateway/kas"
+	client := newTestSDKForResolver(t, liveSrv.URL)
+	plaintext := []byte("attempt-timeout-failover")
+	tdfBytes := encryptTestTDF(t, client, KASInfo{
+		URL:       logicalKASURI,
+		PublicKey: liveKAS.publicPEM,
+		KID:       liveKAS.kid,
+		Algorithm: "rsa:2048",
+	}, plaintext)
+
+	resolver := &stubKASResolver{
+		resolve: func(_ context.Context, _ KASIdentity) ([]KASLocation, error) {
+			return []KASLocation{
+				{BaseURL: notFoundSrv.URL + "/wrong-prefix"},
+				{BaseURL: hangSrv.URL + testPathPrefix, AttemptTimeout: 200 * time.Millisecond},
+				{BaseURL: liveSrv.URL + testPathPrefix},
+			}, nil
+		},
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	reader, err := client.LoadTDF(
+		bytes.NewReader(tdfBytes),
+		WithKasAllowlist([]string{logicalKASURI}),
+		WithKASResolver(resolver),
+	)
+	require.NoError(t, err)
+	require.NoError(t, reader.Init(ctx))
+	got, err := io.ReadAll(reader)
+	require.NoError(t, err)
+	assert.Equal(t, plaintext, got)
+	assert.Equal(t, int32(1), notFoundHits.Load())
+	assert.Equal(t, int32(1), hangHits.Load())
+	assert.Contains(t, liveKAS.recordedPaths(), testPathPrefix+kasconnect.AccessServiceRewrapProcedure)
+}
+
+func TestGroupRewrapRequestsByKID(t *testing.T) {
+	t.Parallel()
+
+	kao := func(id, kid string) *kaspb.UnsignedRewrapRequest_WithKeyAccessObject {
+		return &kaspb.UnsignedRewrapRequest_WithKeyAccessObject{
+			KeyAccessObjectId: id,
+			KeyAccessObject:   &kaspb.KeyAccess{KasUrl: "https://kas.example", Kid: kid},
+		}
+	}
+	policy1 := &kaspb.UnsignedRewrapRequest_WithPolicy{Id: "policy-1"}
+	policy2 := &kaspb.UnsignedRewrapRequest_WithPolicy{Id: "policy-2"}
+
+	t.Run("single KID is unchanged", func(t *testing.T) {
+		t.Parallel()
+		reqs := []*kaspb.UnsignedRewrapRequest_WithPolicyRequest{
+			{Policy: policy1, KeyAccessObjects: []*kaspb.UnsignedRewrapRequest_WithKeyAccessObject{kao("kao-0", "k1")}},
+			{Policy: policy2, KeyAccessObjects: []*kaspb.UnsignedRewrapRequest_WithKeyAccessObject{kao("kao-0", "k1")}},
+		}
+		groups := groupRewrapRequestsByKID(reqs)
+		require.Len(t, groups, 1)
+		assert.Equal(t, reqs, groups[0])
+	})
+
+	t.Run("mixed KIDs split per KID", func(t *testing.T) {
+		t.Parallel()
+		reqs := []*kaspb.UnsignedRewrapRequest_WithPolicyRequest{
+			{Policy: policy1, KeyAccessObjects: []*kaspb.UnsignedRewrapRequest_WithKeyAccessObject{kao("kao-0", "k1"), kao("kao-1", "k2")}},
+			{Policy: policy2, KeyAccessObjects: []*kaspb.UnsignedRewrapRequest_WithKeyAccessObject{kao("kao-0", "k2")}},
+		}
+		groups := groupRewrapRequestsByKID(reqs)
+		require.Len(t, groups, 2)
+
+		require.Len(t, groups[0], 1)
+		assert.Equal(t, "policy-1", groups[0][0].GetPolicy().GetId())
+		require.Len(t, groups[0][0].GetKeyAccessObjects(), 1)
+		assert.Equal(t, "k1", groups[0][0].GetKeyAccessObjects()[0].GetKeyAccessObject().GetKid())
+
+		require.Len(t, groups[1], 2)
+		assert.Equal(t, "policy-1", groups[1][0].GetPolicy().GetId())
+		assert.Equal(t, "kao-1", groups[1][0].GetKeyAccessObjects()[0].GetKeyAccessObjectId())
+		assert.Equal(t, "policy-2", groups[1][1].GetPolicy().GetId())
+		for _, req := range groups[1] {
+			for _, k := range req.GetKeyAccessObjects() {
+				assert.Equal(t, "k2", k.GetKeyAccessObject().GetKid())
+			}
+		}
+	})
+}
+
+func TestKASResolver_BulkMixedKIDs(t *testing.T) {
+	kasA := newPrefixTestKAS(t, "kid-a")
+	srvA := mountPrefixKASServer(t, kasA, testPathPrefix)
+	kasB := newPrefixTestKAS(t, "kid-b")
+	srvB := mountPrefixKASServer(t, kasB, testPathPrefix)
+
+	const logicalKASURI = "https://logical-kas.example/gateway/kas"
+	client := newTestSDKForResolver(t, srvA.URL)
+	plainA := []byte("payload-for-kid-a")
+	plainB := []byte("payload-for-kid-b")
+	tdfA := encryptTestTDF(t, client, KASInfo{URL: logicalKASURI, PublicKey: kasA.publicPEM, KID: kasA.kid, Algorithm: "rsa:2048"}, plainA)
+	tdfB := encryptTestTDF(t, client, KASInfo{URL: logicalKASURI, PublicKey: kasB.publicPEM, KID: kasB.kid, Algorithm: "rsa:2048"}, plainB)
+
+	resolver := &stubKASResolver{
+		resolve: func(_ context.Context, id KASIdentity) ([]KASLocation, error) {
+			switch id.KID {
+			case kasA.kid:
+				return []KASLocation{{BaseURL: srvA.URL + testPathPrefix}}, nil
+			case kasB.kid:
+				return []KASLocation{{BaseURL: srvB.URL + testPathPrefix}}, nil
+			default:
+				return nil, fmt.Errorf("unexpected kid %q", id.KID)
+			}
+		},
+	}
+
+	var outA, outB bytes.Buffer
+	itemA := &BulkTDF{Reader: bytes.NewReader(tdfA), Writer: &outA}
+	itemB := &BulkTDF{Reader: bytes.NewReader(tdfB), Writer: &outB}
+	err := client.BulkDecrypt(
+		t.Context(),
+		WithTDFType(Standard),
+		WithTDFs(itemA, itemB),
+		WithBulkKasAllowlist([]string{logicalKASURI}),
+		WithTDF3DecryptOptions(
+			WithKasAllowlist([]string{logicalKASURI}),
+			WithKASResolver(resolver),
+		),
+	)
+	require.NoError(t, err)
+	assert.Equal(t, plainA, outA.Bytes())
+	assert.Equal(t, plainB, outB.Bytes())
+
+	assert.ElementsMatch(t, []KASIdentity{
+		{URI: logicalKASURI, KID: kasA.kid},
+		{URI: logicalKASURI, KID: kasB.kid},
+	}, resolver.recordedCalls())
+	assert.Contains(t, kasA.recordedPaths(), testPathPrefix+kasconnect.AccessServiceRewrapProcedure)
+	assert.Contains(t, kasB.recordedPaths(), testPathPrefix+kasconnect.AccessServiceRewrapProcedure)
+}
+
+func TestKASResolver_BulkAllCandidatesFailIsPerTDF(t *testing.T) {
+	deadSrv := httptest.NewServer(http.NewServeMux())
+	deadURL := deadSrv.URL
+	deadSrv.Close()
+
+	liveKAS := newPrefixTestKAS(t, "bulk-fail-kid")
+	liveSrv := mountPrefixKASServer(t, liveKAS, testPathPrefix)
+
+	const logicalKASURI = "https://logical-kas.example/gateway/kas"
+	client := newTestSDKForResolver(t, liveSrv.URL)
+	tdfBytes := encryptTestTDF(t, client, KASInfo{
+		URL:       logicalKASURI,
+		PublicKey: liveKAS.publicPEM,
+		KID:       liveKAS.kid,
+		Algorithm: "rsa:2048",
+	}, []byte("bulk-all-fail"))
+
+	resolver := &stubKASResolver{
+		resolve: func(_ context.Context, _ KASIdentity) ([]KASLocation, error) {
+			return []KASLocation{{BaseURL: deadURL + testPathPrefix}}, nil
+		},
+	}
+
+	var out bytes.Buffer
+	item := &BulkTDF{Reader: bytes.NewReader(tdfBytes), Writer: &out}
+	prepared, err := client.PrepareBulkDecrypt(
+		t.Context(),
+		WithTDFType(Standard),
+		WithTDFs(item),
+		WithBulkKasAllowlist([]string{logicalKASURI}),
+		WithTDF3DecryptOptions(
+			WithKasAllowlist([]string{logicalKASURI}),
+			WithKASResolver(resolver),
+		),
+	)
+	require.NoError(t, err, "a failing KAS group must fail only its TDFs, as without a resolver")
+	require.Error(t, prepared.BulkDecrypt(t.Context()))
+	require.Error(t, item.Error)
+	assert.Contains(t, item.Error.Error(), "all resolved KAS locations failed")
 }

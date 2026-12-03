@@ -626,7 +626,9 @@ func WithTDFFulfillableObligationFQNs(fqns []string) TDFReaderOption {
 // identity from a TDF manifest to an ordered list of candidate network
 // locations. The KAS allowlist is evaluated, path-aware, against the logical
 // KAS URI before the resolver is invoked. Resolved locations are dialed with
-// their path prefix. Passing nil preserves default direct-dial behavior.
+// their path prefix and are not allowlist-checked: the resolver is trusted
+// code that decides where the caller's credentials are sent (see
+// KASResolver). Passing nil preserves default direct-dial behavior.
 func WithKASResolver(r KASResolver) TDFReaderOption {
 	return func(c *TDFReaderConfig) error {
 		c.kasResolver = r

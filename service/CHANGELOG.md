@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.7](https://github.com/opentdf/platform/compare/service/v0.11.6...service/v0.11.7) (2026-12-04)
+
+
+### Features
+
+* **authz:** wrap streaming/bidi handlers in Connect authN/authz interceptors [backport to release/service/v0.11] ([#4407](https://github.com/opentdf/platform/issues/4407)) ([7eb0ad3](https://github.com/opentdf/platform/commit/7eb0ad3d5f834d172f81bef524b6fa8c221a1a24))
+
 ## [0.11.6](https://github.com/opentdf/platform/compare/service/v0.11.5...service/v0.11.6) (2025-11-19)
 
 

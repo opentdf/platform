@@ -337,6 +337,14 @@ message CreateAttributeValueRequest {
   repeated AttributeValueSubjectMappingRequest subject_mappings = 12 [(buf.validate.field).repeated.max_items = 250];
 
   // Optional
+  // 0-based index at which to insert the new value in a HIERARCHY attribute definition's
+  // value order, where 0 is the highest rank. When unset, the value is appended at the end
+  // (lowest rank). The index counts every value of the definition, including deactivated
+  // values, in the same order returned by GetAttribute. It must be between 0 and the current
+  // number of values (inclusive). Setting it on a non-HIERARCHY definition is rejected.
+  optional int32 position = 13 [(buf.validate.field).int32.gte = 0];
+
+  // Optional
   // Common metadata
   common.MetadataMutable metadata = 100;
 }

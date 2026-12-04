@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/creasty/defaults"
+	"github.com/opentdf/platform/service/internal/subjectmappingbuiltin"
 	"github.com/opentdf/platform/service/logger"
 	"github.com/opentdf/platform/service/pkg/serviceregistry"
 	"github.com/stretchr/testify/assert"
@@ -111,28 +112,29 @@ func Test_ValidateConfig_SubjectConditionCase(t *testing.T) {
 	t.Run("default is exact", func(t *testing.T) {
 		cfg := newConfigWithDefaults(t)
 		assert.Equal(t, SubjectConditionCaseExact, cfg.SubjectConditionCase)
-		assert.False(t, cfg.SubjectConditionCaseFold())
+		assert.Equal(t, subjectmappingbuiltin.CaseExact, cfg.SubjectConditionCaseMode())
 		require.NoError(t, cfg.Validate())
 	})
 
 	for _, tc := range []struct {
 		name     string
 		value    string
-		wantFold bool
+		wantMode subjectmappingbuiltin.CaseMode
 	}{
-		{name: "empty defaults to exact", value: "", wantFold: false},
-		{name: "explicit exact", value: "exact", wantFold: false},
-		{name: "explicit fold", value: "fold", wantFold: true},
+		{name: "empty defaults to exact", value: "", wantMode: subjectmappingbuiltin.CaseExact},
+		{name: "explicit exact", value: "exact", wantMode: subjectmappingbuiltin.CaseExact},
+		{name: "fold is ASCII-only", value: "fold", wantMode: subjectmappingbuiltin.CaseFoldASCII},
+		{name: "unicode_fold", value: "unicode_fold", wantMode: subjectmappingbuiltin.CaseFoldUnicode},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := newConfigWithDefaults(t)
 			cfg.SubjectConditionCase = tc.value
 			require.NoError(t, cfg.Validate())
-			assert.Equal(t, tc.wantFold, cfg.SubjectConditionCaseFold())
+			assert.Equal(t, tc.wantMode, cfg.SubjectConditionCaseMode())
 		})
 	}
 
-	for _, bad := range []string{"FOLD", "Exact", "insensitive", "fold ", " exact", "true"} {
+	for _, bad := range []string{"FOLD", "Exact", "insensitive", "fold ", " exact", "true", "Unicode_Fold", "ascii_fold"} {
 		t.Run("reject invalid value "+bad, func(t *testing.T) {
 			cfg := newConfigWithDefaults(t)
 			cfg.SubjectConditionCase = bad

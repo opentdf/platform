@@ -2118,6 +2118,18 @@ components:
           description: |-
             Optional
              Subject mappings to associate with the newly created attribute value.
+        position:
+          type: integer
+          title: position
+          format: int32
+          description: |-
+            Optional
+             0-based index at which to insert the new value in a HIERARCHY attribute definition's
+             value order, where 0 is the highest rank. When unset, the value is appended at the end
+             (lowest rank). The index counts every value of the definition, including deactivated
+             values, in the same order returned by GetAttribute. It must be between 0 and the current
+             number of values (inclusive). Setting it on a non-HIERARCHY definition is rejected.
+          nullable: true
         metadata:
           title: metadata
           description: |-

@@ -66,7 +66,7 @@ type PolicyDecisionPoint struct {
 	allowDirectEntitlements            bool
 	allowDynamicValueMappings          bool
 	namespacedPolicy                   bool
-	subjectConditionCaseFold           bool
+	subjectConditionCaseMode           subjectmappingbuiltin.CaseMode
 }
 
 var (
@@ -82,7 +82,7 @@ var (
 type pdpOptions struct {
 	dynamicValueMappings      []*policy.DynamicValueMapping
 	allowDynamicValueMappings bool
-	subjectConditionCaseFold  bool
+	subjectConditionCaseMode  subjectmappingbuiltin.CaseMode
 }
 
 // PDPOption configures optional PolicyDecisionPoint behavior.
@@ -97,12 +97,14 @@ func WithDynamicValueMappings(mappings []*policy.DynamicValueMapping, allow bool
 	}
 }
 
-// WithSubjectConditionCaseFold enables Unicode simple case folding (strings.EqualFold)
-// on both sides of string claim comparisons for IN, IN_CONTAINS, and NOT_IN subject
-// conditions. When false (the default), exact byte-for-byte comparison is preserved.
-func WithSubjectConditionCaseFold(fold bool) PDPOption {
+// WithSubjectConditionCaseMode sets how string claim values are compared for IN,
+// IN_CONTAINS, and NOT_IN subject conditions and dynamic value resolvers. The default,
+// subjectmappingbuiltin.CaseExact, keeps exact byte-for-byte comparison. Folding modes widen
+// IN and IN_CONTAINS matching; see subjectmappingbuiltin.CaseFoldUnicode for the
+// cross-script risk of Unicode folding.
+func WithSubjectConditionCaseMode(mode subjectmappingbuiltin.CaseMode) PDPOption {
 	return func(o *pdpOptions) {
-		o.subjectConditionCaseFold = fold
+		o.subjectConditionCaseMode = mode
 	}
 }
 
@@ -247,7 +249,7 @@ func NewPolicyDecisionPoint(
 		allowDirectEntitlements:            allowDirectEntitlements,
 		allowDynamicValueMappings:          allowDynamicValueMappings,
 		namespacedPolicy:                   namespacedPolicy,
-		subjectConditionCaseFold:           options.subjectConditionCaseFold,
+		subjectConditionCaseMode:           options.subjectConditionCaseMode,
 	}
 	return pdp, nil
 }
@@ -707,10 +709,10 @@ func (p *PolicyDecisionPoint) GetEntitlementsRegisteredResource(
 }
 
 func (p *PolicyDecisionPoint) subjectMappingEvalOptions() []subjectmappingbuiltin.EvalOption {
-	if !p.subjectConditionCaseFold {
+	if p.subjectConditionCaseMode == subjectmappingbuiltin.CaseExact {
 		return nil
 	}
-	return []subjectmappingbuiltin.EvalOption{subjectmappingbuiltin.WithCaseFold(true)}
+	return []subjectmappingbuiltin.EvalOption{subjectmappingbuiltin.WithCaseMode(p.subjectConditionCaseMode)}
 }
 
 // isDeactivatedValueFQN reports whether the value FQN, or the definition owning it, is deactivated.

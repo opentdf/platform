@@ -29,9 +29,6 @@ type AttributesService struct { //nolint:revive // AttributesService is a valid 
 	trace.Tracer
 }
 
-// CreateAttributeValueOption configures optional behavior on CreateAttributeValueWithOptions.
-type CreateAttributeValueOption = policydb.CreateAttributeValueOption
-
 func OnConfigUpdate(as *AttributesService) serviceregistry.OnConfigUpdateHook {
 	return func(_ context.Context, cfg config.ServiceConfig) error {
 		sharedCfg, err := policyconfig.GetSharedPolicyConfig(cfg)
@@ -278,30 +275,7 @@ func (s *AttributesService) DeactivateAttribute(ctx context.Context,
 /// Attribute Values
 ///
 
-// WithHierarchyPosition specifies an explicit 0-based insertion index for a HIERARCHY
-// attribute value (0 = highest rank, len(existing) = tail append).
-func WithHierarchyPosition(pos int) CreateAttributeValueOption {
-	return policydb.WithHierarchyPosition(pos)
-}
-
 func (s *AttributesService) CreateAttributeValue(ctx context.Context, req *attributes.CreateAttributeValueRequest) (*attributes.CreateAttributeValueResponse, error) {
-	return s.CreateAttributeValueWithOptions(ctx, req)
-}
-
-// CreateAttributeValueWithOptions creates an attribute value within a single transaction,
-// accepting optional Go-level options such as WithHierarchyPosition for explicit HIERARCHY
-// rank placement.
-//
-// Wire-API sequencing note: `service/go.mod` imports the independently versioned
-// `github.com/opentdf/platform/protocol/go` module (v0.44.0). Once `optional int32 position = 13`
-// is added to `CreateAttributeValueRequest` in `attributes.proto`, regenerated via
-// `make proto-generate`, released in `protocol/go`, and bumped in `service/go.mod`,
-// CreateAttributeValue can forward `req.Position` directly to WithHierarchyPosition here.
-func (s *AttributesService) CreateAttributeValueWithOptions(
-	ctx context.Context,
-	req *attributes.CreateAttributeValueRequest,
-	opts ...CreateAttributeValueOption,
-) (*attributes.CreateAttributeValueResponse, error) {
 	rsp := &attributes.CreateAttributeValueResponse{}
 
 	auditParams := audit.PolicyEventParams{
@@ -318,7 +292,7 @@ func (s *AttributesService) CreateAttributeValueWithOptions(
 	}
 
 	err := s.dbClient.RunInTx(ctx, func(txClient *policydb.PolicyDBClient) error {
-		item, err := txClient.CreateAttributeValue(ctx, req.GetAttributeId(), req, opts...)
+		item, err := txClient.CreateAttributeValue(ctx, req.GetAttributeId(), req)
 		if err != nil {
 			return err
 		}

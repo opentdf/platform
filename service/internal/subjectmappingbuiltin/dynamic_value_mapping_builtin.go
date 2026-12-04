@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 
 	"github.com/opentdf/platform/lib/flattening"
 	"github.com/opentdf/platform/lib/identifier"
@@ -133,15 +132,11 @@ func evaluateValueResolver(resolver *policy.DynamicValueResolver, entity flatten
 	var match func(entityValue string) bool
 	switch operator {
 	case policy.SubjectMappingOperatorEnum_SUBJECT_MAPPING_OPERATOR_ENUM_IN:
-		if cfg.caseFold {
-			match = func(entityValue string) bool { return strings.EqualFold(entityValue, segment) }
-		} else {
-			match = func(entityValue string) bool { return entityValue == segment }
-		}
+		match = func(entityValue string) bool { return equalCase(entityValue, segment, cfg.caseMode) }
 	case policy.SubjectMappingOperatorEnum_SUBJECT_MAPPING_OPERATOR_ENUM_IN_CONTAINS:
 		// Substring match: this over-matches by design (e.g. "admin" matches "superadmin",
 		// "admin-readonly"). Prefer IN (exact) unless substring matching is genuinely intended.
-		match = func(entityValue string) bool { return matchConditionContains(entityValue, segment, cfg.caseFold) }
+		match = func(entityValue string) bool { return matchConditionContains(entityValue, segment, cfg.caseMode) }
 	case policy.SubjectMappingOperatorEnum_SUBJECT_MAPPING_OPERATOR_ENUM_NOT_IN:
 		return false, ErrDynamicResolverOperatorNotIn
 	case policy.SubjectMappingOperatorEnum_SUBJECT_MAPPING_OPERATOR_ENUM_UNSPECIFIED:

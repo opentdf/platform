@@ -204,7 +204,7 @@ Each token is routed by its `iss` claim to the one verifier configured for that 
 | `authorization.allowed_roles` | Roles, from `auth.policy.groups_claim` or the configured role provider, that this issuer's tokens may carry into authorization. Other roles are dropped. `["*"]` trusts every role. | `[]` (no roles) |
 | `authorization.trust_subject` | Use this issuer's username and client ID claims as Casbin subjects. | `false` |
 
-An added issuer gets no roles or subjects unless you grant them: its tokens only receive the default `role:unknown`. Without this scoping, any trusted issuer could mint `opentdf-admin`, or a username that matches a policy written for `auth.issuer` users. The primary `auth.issuer` keeps full trust. Servers embedding the platform can register additional verifiers with `server.WithAccessTokenVerifiers`; they get the same default unless the verifier implements `auth.AuthorizationScoper`.
+An added issuer gets no roles or subjects unless you grant them: its tokens only receive the default `role:unknown`. Without this scoping, any trusted issuer could mint `opentdf-admin`, or a username that matches a policy written for `auth.issuer` users. The primary `auth.issuer` keeps full trust unless you also list it in `auth.issuers`, in which case that entry's `authorization` controls its scope (set `allowed_roles: ["*"]` and `trust_subject: true` to preserve full trust). Servers embedding the platform can register additional verifiers with `server.WithAccessTokenVerifiers`; they get the same default unless the verifier implements `auth.AuthorizationScoper`.
 
 ```yaml
 server:

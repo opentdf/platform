@@ -255,5 +255,52 @@ func TestMultiIssuer_RemoteJWKSWithoutPinnedKeyFailsStartup(t *testing.T) {
 	require.ErrorIs(t, err, pkgauth.ErrThumbprintMismatch)
 }
 
+func TestMultiIssuer_ProgrammaticOverlapChecksDiscoveredLegacyIssuer(t *testing.T) {
+	key := newTestECSigningKey(t, "k1")
+	discoveredIssuer := "https://discovered-primary.example/realms/main"
+
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/.well-known/openid-configuration":
+			_, _ = w.Write([]byte(`{"issuer":"` + discoveredIssuer + `","jwks_uri":"` + srv.URL + `/jwks"}`))
+		case "/jwks":
+			_, _ = w.Write([]byte(marshalPublicJWKS(t, key.pub)))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	overlapping := &stubProgrammaticVerifier{
+		acceptsFn: func(iss string) bool { return iss == discoveredIssuer },
+	}
+	_, _, err := newTokenVerifier(t.Context(), AuthNConfig{
+		Issuer:       srv.URL,
+		Audience:     "a",
+		CacheRefresh: "15m",
+	}, []pkgauth.Verifier{overlapping}, logger.CreateTestLogger())
+	require.ErrorIs(t, err, pkgauth.ErrAmbiguousIssuer)
+}
+
+func TestMultiIssuer_InvalidProgrammaticAuthorizationScopeFailsStartup(t *testing.T) {
+	fixture := newTokenVerifierFixture(t)
+	badScoped := &scopedStubVerifier{
+		stubProgrammaticVerifier: stubProgrammaticVerifier{
+			acceptsFn: func(iss string) bool { return iss == "https://bad-scope.example" },
+		},
+		scope: pkgauth.IssuerAuthorization{AllowedRoles: []string{"*", "opentdf-admin"}},
+	}
+
+	_, _, err := newTokenVerifier(t.Context(), AuthNConfig{
+		Issuer:       fixture.server.URL,
+		Audience:     "a",
+		CacheRefresh: "15m",
+	}, []pkgauth.Verifier{badScoped}, logger.CreateTestLogger())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "programmatic access token verifier")
+}
+
 // Ensure the stub satisfies the optional scoping interface.
 var _ pkgauth.AuthorizationScoper = (*scopedStubVerifier)(nil)

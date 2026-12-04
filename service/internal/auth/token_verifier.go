@@ -258,12 +258,19 @@ func newTokenVerifier(
 		}
 	}
 
-	if err := checkProgrammaticOverlap(programmatic, configuredIssuers, resolvedIssuers, map[string]struct{}{legacyIssuer: {}}); err != nil {
+	if err := checkProgrammaticOverlap(programmatic, configuredIssuers, resolvedIssuers, map[string]struct{}{
+		legacyIssuer: {},
+		cfg.Issuer:   {},
+	}); err != nil {
 		return nil, nil, err
 	}
-	for _, v := range programmatic {
+	for i, v := range programmatic {
+		scope, err := programmaticScope(v)
+		if err != nil {
+			return nil, nil, fmt.Errorf("programmatic access token verifier at index %d: %w", i, err)
+		}
 		verifiers = append(verifiers, v)
-		scopes = append(scopes, programmaticScope(v))
+		scopes = append(scopes, scope)
 	}
 	if len(verifiers) == 0 {
 		return nil, nil, errNilTokenVerifier
@@ -303,16 +310,13 @@ func checkProgrammaticOverlap(programmatic []pkgauth.Verifier, issuerSets ...map
 
 // programmaticScope returns the authorization scope a programmatic verifier
 // declares, or the zero scope (no roles, no subjects) when it declares none.
-func programmaticScope(v pkgauth.Verifier) pkgauth.IssuerAuthorization {
+// Invalid scopes fail startup instead of silently dropping privileges.
+func programmaticScope(v pkgauth.Verifier) (pkgauth.IssuerAuthorization, error) {
 	scoper, ok := v.(pkgauth.AuthorizationScoper)
 	if !ok {
-		return pkgauth.IssuerAuthorization{}
+		return pkgauth.IssuerAuthorization{}, nil
 	}
-	scope, err := pkgauth.NormalizeIssuerAuthorization(scoper.AuthorizationScope())
-	if err != nil {
-		return pkgauth.IssuerAuthorization{}
-	}
-	return scope
+	return pkgauth.NormalizeIssuerAuthorization(scoper.AuthorizationScope())
 }
 
 type legacyIssuerResult struct {

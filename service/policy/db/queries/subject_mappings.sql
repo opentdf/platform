@@ -207,10 +207,11 @@ OFFSET @offset_;
 -- for entitlement resolution. Each row carries the value FQN it maps to so the
 -- caller can group mappings by FQN. Namespace-level mappings (no attribute value)
 -- are excluded by the inner join on attribute_values. The requested FQNs are
--- resolved to their subject mappings first (filtered_subject_mappings) so action
--- aggregation only scans the matching mappings rather than the whole table.
+-- resolved once so both action aggregation and the final projection reuse the
+-- same matching mappings and values.
 WITH filtered_subject_mappings AS (
-    SELECT sm.id
+    SELECT sm.id, sm.attribute_value_id, sm.metadata, sm.created_at, sm.updated_at,
+           sm.namespace_id, sm.subject_condition_set_id, av.value, av.active, fqns.fqn
     FROM subject_mappings sm
     JOIN attribute_values av ON sm.attribute_value_id = av.id
     JOIN attribute_fqns fqns ON av.id = fqns.value_id
@@ -243,7 +244,7 @@ WITH filtered_subject_mappings AS (
 )
 SELECT
     sm.id,
-    fqns.fqn AS value_fqn,
+    sm.fqn AS value_fqn,
     sa.standard_actions::jsonb AS standard_actions,
     sa.custom_actions::jsonb AS custom_actions,
     JSON_STRIP_NULLS(JSON_BUILD_OBJECT('labels', sm.metadata -> 'labels', 'created_at', sm.created_at, 'updated_at', sm.updated_at)) AS metadata,
@@ -261,22 +262,18 @@ SELECT
         END
     ) AS subject_condition_set,
     JSON_BUILD_OBJECT(
-        'id', av.id,
-        'value', av.value,
-        'active', av.active,
-        'fqn', fqns.fqn
+        'id', sm.attribute_value_id,
+        'value', sm.value,
+        'active', sm.active,
+        'fqn', sm.fqn
     ) AS attribute_value
-FROM subject_mappings sm
-JOIN filtered_subject_mappings fsm ON fsm.id = sm.id
-JOIN attribute_values av ON sm.attribute_value_id = av.id
-JOIN attribute_fqns fqns ON av.id = fqns.value_id
+FROM filtered_subject_mappings sm
 LEFT JOIN subject_actions sa ON sm.id = sa.subject_mapping_id
 LEFT JOIN subject_condition_set scs ON scs.id = sm.subject_condition_set_id
 LEFT JOIN attribute_namespaces scs_ns ON scs_ns.id = scs.namespace_id
 LEFT JOIN attribute_fqns scs_ns_fqns ON scs_ns_fqns.namespace_id = scs_ns.id AND scs_ns_fqns.attribute_id IS NULL AND scs_ns_fqns.value_id IS NULL
 LEFT JOIN attribute_namespaces sm_ns ON sm_ns.id = sm.namespace_id
-LEFT JOIN attribute_fqns sm_ns_fqns ON sm_ns_fqns.namespace_id = sm_ns.id AND sm_ns_fqns.attribute_id IS NULL AND sm_ns_fqns.value_id IS NULL
-WHERE fqns.fqn = ANY(@value_fqns::TEXT[]);
+LEFT JOIN attribute_fqns sm_ns_fqns ON sm_ns_fqns.namespace_id = sm_ns.id AND sm_ns_fqns.attribute_id IS NULL AND sm_ns_fqns.value_id IS NULL;
 
 -- name: getSubjectMapping :one
 SELECT

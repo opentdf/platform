@@ -12,6 +12,13 @@ This repo is a Go workspace (`go.work`) containing multiple Go modules, built us
 - `tests-bdd/`: BDD/integration-style tests (Godog) and feature files (`tests-bdd/features/`).
 - `docs/` and `adr/`: documentation and architecture decisions.
 
+## User-facing Documentation
+
+Load the [writing-opentdf-docs skill](.agents/skills/writing-opentdf-docs/SKILL.md)
+when writing or reviewing guides in `docs/` or READMEs. It covers trust-boundary
+structure, paired Mermaid diagrams, white-label component naming, and
+MDX/Docusaurus import portability.
+
 ## Build, Test, and Development Commands
 
 Prefer `make` targets at repo root:

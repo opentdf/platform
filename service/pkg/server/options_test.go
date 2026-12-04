@@ -13,6 +13,7 @@ import (
 	"github.com/opentdf/platform/service/logger/audit"
 	"github.com/opentdf/platform/service/pkg/authz"
 	"github.com/opentdf/platform/service/pkg/config"
+	pkgers "github.com/opentdf/platform/service/pkg/entityresolution"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -473,4 +474,34 @@ func TestWithLoggerContextAttrs(t *testing.T) {
 		require.Len(t, cfg.ContextAttrs, 2)
 		require.Len(t, fileConfig.ContextAttrs, 1, "startup overrides must not mutate the input")
 	})
+}
+
+func TestWithEntityResolutionProviders(t *testing.T) {
+	factory := pkgers.NamedProviderFactory{
+		Name: "custom-ers",
+		Factory: func(pkgers.ProviderParams) (pkgers.Provider, pkgers.HTTPHandlerRegistrar, error) {
+			return nil, nil, nil
+		},
+	}
+
+	var cfg StartConfig
+	cfg = WithEntityResolutionProviders(factory)(cfg)
+	cfg = WithEntityResolutionProviders(factory)(cfg)
+
+	require.Len(t, cfg.ersProviders, 2)
+	assert.Equal(t, "custom-ers", cfg.ersProviders[0].Name)
+	assert.Nil(t, cfg.ersChainTransformers)
+}
+
+func TestWithEntityChainTransformers(t *testing.T) {
+	tf, err := pkgers.NewDelegationTransformer(pkgers.DelegationConfig{})
+	require.NoError(t, err)
+
+	var cfg StartConfig
+	cfg = WithEntityChainTransformers(tf)(cfg)
+	cfg = WithEntityChainTransformers(tf)(cfg)
+
+	require.Len(t, cfg.ersChainTransformers, 2)
+	assert.Equal(t, pkgers.DelegationTransformerName, cfg.ersChainTransformers[0].Name())
+	assert.Nil(t, cfg.ersProviders)
 }

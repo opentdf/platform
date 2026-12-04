@@ -161,21 +161,31 @@ func (c *Chain) BeforeRelease(ctx context.Context, r Request) (Verdict, error) {
 
 // AfterRelease notifies every hook in order after a release attempt that the
 // chain allowed. released reports whether the key was handed to the client.
+// Panics in a hook's AfterRelease are recovered so remaining hooks are still
+// notified.
 func (c *Chain) AfterRelease(ctx context.Context, r Request, released bool) {
 	if c == nil || len(c.hooks) == 0 {
 		return
 	}
 	for _, h := range c.hooks {
-		h.AfterRelease(ctx, r, released)
+		callAfterRelease(ctx, h, r, released)
 	}
 }
 
 // rollback notifies hooks[0:stopped], which all allowed, that the key was not
-// released.
+// released. Panics in one hook's AfterRelease are recovered so earlier hooks
+// are still rolled back.
 func (c *Chain) rollback(ctx context.Context, r Request, stopped int) {
 	for i := stopped - 1; i >= 0; i-- {
-		c.hooks[i].AfterRelease(ctx, r, false)
+		callAfterRelease(ctx, c.hooks[i], r, false)
 	}
+}
+
+func callAfterRelease(ctx context.Context, h Hook, r Request, released bool) {
+	defer func() {
+		_ = recover()
+	}()
+	h.AfterRelease(ctx, r, released)
 }
 
 // callBeforeRelease converts a panic in a hook into an error so the chain

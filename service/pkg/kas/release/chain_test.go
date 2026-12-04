@@ -327,3 +327,44 @@ func TestChain_FirstHookDenyHasNothingToRollBack(t *testing.T) {
 	assert.Equal(t, "deny-first", hookName)
 	assert.Zero(t, afterCalls)
 }
+
+func TestChain_AfterReleaseAndRollbackRecoverPanics(t *testing.T) {
+	t.Run("rollback continues after panicking hook", func(t *testing.T) {
+		var rolledBack []string
+		h1 := &stubHook{
+			name:   "h1",
+			before: func(_ context.Context, _ release.Request) (release.Verdict, error) { return release.Verdict{Allow: true}, nil },
+			after:  func(_ context.Context, _ release.Request, released bool) { assert.False(t, released); rolledBack = append(rolledBack, "h1") },
+		}
+		h2 := &stubHook{
+			name:   "h2",
+			before: func(_ context.Context, _ release.Request) (release.Verdict, error) { return release.Verdict{Allow: true}, nil },
+			after:  func(_ context.Context, _ release.Request, _ bool) { panic("rollback boom") },
+		}
+		stopper := &stubHook{
+			name:   "stopper",
+			before: func(_ context.Context, _ release.Request) (release.Verdict, error) { return release.Verdict{Allow: false}, nil },
+		}
+		verdict, hookName, err := release.NewChain(h1, h2, stopper).Evaluate(t.Context(), release.Request{})
+		require.NoError(t, err)
+		assert.False(t, verdict.Allow)
+		assert.Equal(t, "stopper", hookName)
+		assert.Equal(t, []string{"h1"}, rolledBack)
+	})
+
+	t.Run("AfterRelease notifies remaining hooks after panic", func(t *testing.T) {
+		var notified []string
+		h1 := &stubHook{
+			name:  "h1",
+			after: func(_ context.Context, _ release.Request, _ bool) { panic("after boom") },
+		}
+		h2 := &stubHook{
+			name:  "h2",
+			after: func(_ context.Context, _ release.Request, released bool) { assert.True(t, released); notified = append(notified, "h2") },
+		}
+		require.NotPanics(t, func() {
+			release.NewChain(h1, h2).AfterRelease(t.Context(), release.Request{}, true)
+		})
+		assert.Equal(t, []string{"h2"}, notified)
+	})
+}

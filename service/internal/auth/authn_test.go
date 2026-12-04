@@ -319,6 +319,423 @@ func (s *AuthSuite) Test_ConnectUnaryServerInterceptor_ClientIDPropagated() {
 
 	// Assert that the client ID was properly extracted and set in the context
 	s.Equal("test-client-id", fakeServer.clientID)
+<<<<<<< HEAD
+=======
+	s.Equal("test-client-id", fakeServer.authzClientID)
+}
+
+func (s *AuthSuite) Test_MuxHandler_RoleProviderErrorReturnsInternalServerError() {
+	tok := jwt.New()
+	s.Require().NoError(tok.Set(jwt.ExpirationKey, time.Now().Add(time.Hour)))
+	s.Require().NoError(tok.Set("iss", s.server.URL))
+	s.Require().NoError(tok.Set("aud", "test"))
+	s.Require().NoError(tok.Set("cid", "client-123"))
+	signedTok, err := jwt.Sign(tok, jwt.WithKey(jwa.RS256, s.key))
+	s.Require().NoError(err)
+
+	policyCfg := internalauthz.PolicyConfig{ClientIDClaim: "cid"}
+	s.Require().NoError(defaults.Set(&policyCfg))
+	auth, err := NewAuthenticator(s.T().Context(), Config{
+		AuthNConfig: AuthNConfig{
+			Issuer:   s.server.URL,
+			Audience: "test",
+			Policy:   policyCfg,
+		},
+		RoleProvider: staticProvider{err: errors.New("role provider unavailable")},
+	}, logger.CreateTestLogger(), func(_ string, _ any) error { return nil })
+	s.Require().NoError(err)
+
+	called := false
+	handler := auth.MuxHandler(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		called = true
+	}))
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/policy.attributes.List", nil)
+	req.Header.Set("Authorization", "Bearer "+string(signedTok))
+
+	handler.ServeHTTP(rec, req)
+
+	s.Equal(http.StatusInternalServerError, rec.Code)
+	s.False(called)
+}
+
+func (s *AuthSuite) Test_MuxHandler_UsesAuthorizer() {
+	tok := jwt.New()
+	s.Require().NoError(tok.Set(jwt.ExpirationKey, time.Now().Add(time.Hour)))
+	s.Require().NoError(tok.Set("iss", s.server.URL))
+	s.Require().NoError(tok.Set("aud", "test"))
+	s.Require().NoError(tok.Set("cid", "client-123"))
+	signedTok, err := jwt.Sign(tok, jwt.WithKey(jwa.RS256, s.key))
+	s.Require().NoError(err)
+
+	policyCfg := internalauthz.PolicyConfig{ClientIDClaim: "cid"}
+	s.Require().NoError(defaults.Set(&policyCfg))
+	auth, err := NewAuthenticator(s.T().Context(), Config{
+		AuthNConfig: AuthNConfig{
+			Issuer:   s.server.URL,
+			Audience: "test",
+			Policy:   policyCfg,
+		},
+	}, logger.CreateTestLogger(), func(_ string, _ any) error { return nil })
+	s.Require().NoError(err)
+
+	authorizer := &recordingAuthorizer{}
+	auth.authorizer = authorizer
+
+	called := false
+	handler := auth.MuxHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		called = true
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodDelete, "/attributes/example/value", nil)
+	req.Header.Set("Authorization", "Bearer "+string(signedTok))
+
+	handler.ServeHTTP(rec, req)
+
+	s.Equal(http.StatusNoContent, rec.Code)
+	s.True(called)
+	s.Require().NotNil(authorizer.req)
+	s.Equal("/attributes/example/value", authorizer.req.RPC)
+	s.Equal(ActionDelete, authorizer.req.Action)
+	s.NotNil(authorizer.req.Token)
+}
+
+func (s *AuthSuite) Test_MuxHandler_NilAuthorizerReturnsInternalServerError() {
+	tok := jwt.New()
+	s.Require().NoError(tok.Set(jwt.ExpirationKey, time.Now().Add(time.Hour)))
+	s.Require().NoError(tok.Set("iss", s.server.URL))
+	s.Require().NoError(tok.Set("aud", "test"))
+	s.Require().NoError(tok.Set("cid", "client-123"))
+	signedTok, err := jwt.Sign(tok, jwt.WithKey(jwa.RS256, s.key))
+	s.Require().NoError(err)
+
+	policyCfg := internalauthz.PolicyConfig{ClientIDClaim: "cid"}
+	s.Require().NoError(defaults.Set(&policyCfg))
+	auth, err := NewAuthenticator(s.T().Context(), Config{
+		AuthNConfig: AuthNConfig{
+			Issuer:   s.server.URL,
+			Audience: "test",
+			Policy:   policyCfg,
+		},
+	}, logger.CreateTestLogger(), func(_ string, _ any) error { return nil })
+	s.Require().NoError(err)
+	auth.authorizer = nil
+
+	called := false
+	handler := auth.MuxHandler(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		called = true
+	}))
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/attributes/example/value", nil)
+	req.Header.Set("Authorization", "Bearer "+string(signedTok))
+
+	handler.ServeHTTP(rec, req)
+
+	s.Equal(http.StatusInternalServerError, rec.Code)
+	s.False(called)
+}
+
+func (s *AuthSuite) Test_MuxHandler_NilAuthorizerDecisionReturnsInternalServerError() {
+	tok := jwt.New()
+	s.Require().NoError(tok.Set(jwt.ExpirationKey, time.Now().Add(time.Hour)))
+	s.Require().NoError(tok.Set("iss", s.server.URL))
+	s.Require().NoError(tok.Set("aud", "test"))
+	s.Require().NoError(tok.Set("cid", "client-123"))
+	signedTok, err := jwt.Sign(tok, jwt.WithKey(jwa.RS256, s.key))
+	s.Require().NoError(err)
+
+	policyCfg := internalauthz.PolicyConfig{ClientIDClaim: "cid"}
+	s.Require().NoError(defaults.Set(&policyCfg))
+	auth, err := NewAuthenticator(s.T().Context(), Config{
+		AuthNConfig: AuthNConfig{
+			Issuer:   s.server.URL,
+			Audience: "test",
+			Policy:   policyCfg,
+		},
+	}, logger.CreateTestLogger(), func(_ string, _ any) error { return nil })
+	s.Require().NoError(err)
+	auth.authorizer = &recordingAuthorizer{returnNilDecision: true}
+
+	called := false
+	handler := auth.MuxHandler(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		called = true
+	}))
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/attributes/example/value", nil)
+	req.Header.Set("Authorization", "Bearer "+string(signedTok))
+
+	handler.ServeHTTP(rec, req)
+
+	s.Equal(http.StatusInternalServerError, rec.Code)
+	s.False(called)
+}
+
+func (s *AuthSuite) Test_MuxHandler_V2WithoutResourceContextFailsClosedForDimensionPolicy() {
+	tok := jwt.New()
+	s.Require().NoError(tok.Set(jwt.ExpirationKey, time.Now().Add(time.Hour)))
+	s.Require().NoError(tok.Set("iss", s.server.URL))
+	s.Require().NoError(tok.Set("aud", "test"))
+	s.Require().NoError(tok.Set("cid", "client-123"))
+	s.Require().NoError(tok.Set("realm_access", map[string]any{
+		"roles": []string{"standard"},
+	}))
+	signedTok, err := jwt.Sign(tok, jwt.WithKey(jwa.RS256, s.key))
+	s.Require().NoError(err)
+
+	policyCfg := internalauthz.PolicyConfig{
+		Version:       "v2",
+		ClientIDClaim: "cid",
+		GroupsClaim:   "realm_access.roles",
+		Csv:           `p, role:standard, /attributes/example/value, namespace=finance, allow`,
+	}
+	s.Require().NoError(defaults.Set(&policyCfg))
+	auth, err := NewAuthenticator(s.T().Context(), Config{
+		AuthNConfig: AuthNConfig{
+			Issuer:   s.server.URL,
+			Audience: "test",
+			Policy:   policyCfg,
+		},
+	}, logger.CreateTestLogger(), func(_ string, _ any) error { return nil })
+	s.Require().NoError(err)
+
+	called := false
+	handler := auth.MuxHandler(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		called = true
+	}))
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/attributes/example/value", nil)
+	req.Header.Set("Authorization", "Bearer "+string(signedTok))
+
+	handler.ServeHTTP(rec, req)
+
+	s.Equal(http.StatusForbidden, rec.Code)
+	s.False(called)
+}
+
+func (s *AuthSuite) Test_ConnectAuthNInterceptor_RoleProviderErrorReturnsInternal() {
+	tok := jwt.New()
+	s.Require().NoError(tok.Set(jwt.ExpirationKey, time.Now().Add(time.Hour)))
+	s.Require().NoError(tok.Set("iss", s.server.URL))
+	s.Require().NoError(tok.Set("aud", "test"))
+	s.Require().NoError(tok.Set("azp", "client-123"))
+	signedTok, err := jwt.Sign(tok, jwt.WithKey(jwa.RS256, s.key))
+	s.Require().NoError(err)
+
+	policyCfg := new(internalauthz.PolicyConfig)
+	s.Require().NoError(defaults.Set(policyCfg))
+	auth, err := NewAuthenticator(s.T().Context(), Config{
+		AuthNConfig: AuthNConfig{
+			Issuer:   s.server.URL,
+			Audience: "test",
+			Policy:   *policyCfg,
+		},
+		RoleProvider: staticProvider{err: errors.New("role provider unavailable")},
+	}, logger.CreateTestLogger(), func(_ string, _ any) error { return nil })
+	s.Require().NoError(err)
+
+	interceptor := auth.ConnectAuthNInterceptor()
+	called := false
+	next := func(_ context.Context, _ connect.AnyRequest) (connect.AnyResponse, error) {
+		called = true
+		return connect.NewResponse(&kas.RewrapResponse{}), nil
+	}
+	req := &authnTestRequest{
+		Request:   connect.NewRequest(&kas.RewrapRequest{}),
+		procedure: "/kas.AccessService/Rewrap",
+	}
+	req.Header().Set("Authorization", "Bearer "+string(signedTok))
+	_, err = interceptor.WrapUnary(next)(s.T().Context(), req)
+	s.Require().Error(err)
+	s.Equal(connect.CodeInternal, connect.CodeOf(err))
+	s.False(called)
+}
+
+type authnTestRequest struct {
+	*connect.Request[kas.RewrapRequest]
+	procedure  string
+	httpMethod string
+}
+
+func (r *authnTestRequest) Spec() connect.Spec {
+	return connect.Spec{Procedure: r.procedure}
+}
+
+func (r *authnTestRequest) Peer() connect.Peer {
+	return connect.Peer{}
+}
+
+func (r *authnTestRequest) Any() any {
+	return r.Msg
+}
+
+func (r *authnTestRequest) HTTPMethod() string {
+	if r.httpMethod == "" {
+		return http.MethodPost
+	}
+	return r.httpMethod
+}
+
+// fakeStreamingHandlerConn is a minimal connect.StreamingHandlerConn used to
+// drive the streaming auth interceptors without a live stream.
+type fakeStreamingHandlerConn struct {
+	spec        connect.Spec
+	reqHeader   http.Header
+	respHeader  http.Header
+	respTrailer http.Header
+}
+
+func newFakeStreamingHandlerConn(procedure string) *fakeStreamingHandlerConn {
+	return &fakeStreamingHandlerConn{
+		spec:        connect.Spec{Procedure: procedure, StreamType: connect.StreamTypeBidi},
+		reqHeader:   http.Header{},
+		respHeader:  http.Header{},
+		respTrailer: http.Header{},
+	}
+}
+
+func (c *fakeStreamingHandlerConn) Spec() connect.Spec           { return c.spec }
+func (c *fakeStreamingHandlerConn) Peer() connect.Peer           { return connect.Peer{} }
+func (c *fakeStreamingHandlerConn) Receive(any) error            { return nil }
+func (c *fakeStreamingHandlerConn) RequestHeader() http.Header   { return c.reqHeader }
+func (c *fakeStreamingHandlerConn) Send(any) error               { return nil }
+func (c *fakeStreamingHandlerConn) ResponseHeader() http.Header  { return c.respHeader }
+func (c *fakeStreamingHandlerConn) ResponseTrailer() http.Header { return c.respTrailer }
+
+func (s *AuthSuite) Test_ConnectAuthNInterceptor_Streaming_MissingAuthHeaderExpectError() {
+	interceptor := s.auth.ConnectAuthNInterceptor()
+	called := false
+	next := func(context.Context, connect.StreamingHandlerConn) error {
+		called = true
+		return nil
+	}
+	conn := newFakeStreamingHandlerConn("/kas.AccessService/Rewrap")
+
+	err := interceptor.WrapStreamingHandler(next)(s.T().Context(), conn)
+
+	s.Require().Error(err)
+	s.Equal(connect.CodeUnauthenticated, connect.CodeOf(err))
+	s.False(called, "handler must not run when stream authentication fails")
+}
+
+func (s *AuthSuite) Test_ConnectAuthNInterceptor_Streaming_ValidTokenEnrichesContext() {
+	tok := jwt.New()
+	s.Require().NoError(tok.Set(jwt.ExpirationKey, time.Now().Add(time.Hour)))
+	s.Require().NoError(tok.Set("iss", s.server.URL))
+	s.Require().NoError(tok.Set("aud", "test"))
+	s.Require().NoError(tok.Set("azp", "client-stream"))
+	s.Require().NoError(tok.Set("realm_access", map[string][]string{"roles": {"opentdf-standard"}}))
+
+	// Stub checkToken to bypass DPoP validation and enrich the context the way the
+	// real implementation does, so the handler can read the authenticated token.
+	s.auth._testCheckTokenFunc = func(ctx context.Context, _ []string, _ receiverInfo, _ []string) (jwt.Token, context.Context, error) {
+		return tok, ctxAuth.ContextWithAuthNInfo(ctx, nil, tok, "raw-token"), nil
+	}
+	s.T().Cleanup(func() { s.auth._testCheckTokenFunc = nil })
+
+	interceptor := s.auth.ConnectAuthNInterceptor()
+	var handlerToken jwt.Token
+	next := func(ctx context.Context, _ connect.StreamingHandlerConn) error {
+		handlerToken = ctxAuth.GetAccessTokenFromContext(ctx, s.auth.logger)
+		return nil
+	}
+	conn := newFakeStreamingHandlerConn("/kas.AccessService/Rewrap")
+	conn.RequestHeader().Set("Authorization", "DPoP token")
+
+	err := interceptor.WrapStreamingHandler(next)(s.T().Context(), conn)
+
+	s.Require().NoError(err)
+	s.Require().NotNil(handlerToken, "authenticated token should reach the handler context")
+	s.Equal("client-stream", handlerToken.PrivateClaims()["azp"])
+}
+
+func (s *AuthSuite) Test_ConnectAuthNInterceptor_Streaming_SetsNonceHeaderWhenRequired() {
+	auth := s.newAuthDPoP(true)
+
+	tok := jwt.New()
+	s.Require().NoError(tok.Set(jwt.ExpirationKey, time.Now().Add(time.Hour)))
+	s.Require().NoError(tok.Set("iss", s.server.URL))
+	s.Require().NoError(tok.Set("aud", "test"))
+
+	// Bypass DPoP proof validation; on success the interceptor still issues a
+	// fresh nonce on the stream response for the client's next request.
+	auth._testCheckTokenFunc = func(ctx context.Context, _ []string, _ receiverInfo, _ []string) (jwt.Token, context.Context, error) {
+		return tok, ctxAuth.ContextWithAuthNInfo(ctx, nil, tok, "raw-token"), nil
+	}
+
+	interceptor := auth.ConnectAuthNInterceptor()
+	called := false
+	next := func(context.Context, connect.StreamingHandlerConn) error {
+		called = true
+		return nil
+	}
+	conn := newFakeStreamingHandlerConn(dpopChallengeRoute)
+	conn.RequestHeader().Set("Authorization", "DPoP token")
+	conn.RequestHeader().Set("DPoP", "proof")
+
+	err := interceptor.WrapStreamingHandler(next)(s.T().Context(), conn)
+
+	s.Require().NoError(err)
+	s.True(called, "handler should run once the stream is authenticated")
+	s.NotEmpty(conn.ResponseHeader().Get("DPoP-Nonce"), "a fresh nonce should be set on the stream response when RequireNonce is enabled")
+}
+
+func (s *AuthSuite) Test_ConnectAuthNInterceptor_Streaming_PublicRouteBypassesAuth() {
+	interceptor := s.auth.ConnectAuthNInterceptor()
+	var publicRoute, publicRouteSet bool
+	next := func(ctx context.Context, _ connect.StreamingHandlerConn) error {
+		publicRoute, publicRouteSet = ctxAuth.PublicRouteFromContext(ctx)
+		return nil
+	}
+	// No Authorization header set: a public route must still succeed.
+	conn := newFakeStreamingHandlerConn("/public")
+
+	err := interceptor.WrapStreamingHandler(next)(s.T().Context(), conn)
+
+	s.Require().NoError(err, "public routes should bypass stream authentication")
+	s.True(publicRouteSet)
+	s.True(publicRoute)
+}
+
+func (s *AuthSuite) Test_ConnectAuthNInterceptor_SetsPublicRouteContextForChainedMiddleware() {
+	var (
+		middlewarePublicRoute    bool
+		middlewarePublicRouteSet bool
+	)
+	publicRouteInspector := connect.UnaryInterceptorFunc(func(next connect.UnaryFunc) connect.UnaryFunc {
+		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
+			middlewarePublicRoute, middlewarePublicRouteSet = ctxAuth.PublicRouteFromContext(ctx)
+			return next(ctx, req)
+		}
+	})
+
+	interceptor := connect.WithInterceptors(
+		s.auth.ConnectAuthNInterceptor(),
+		publicRouteInspector,
+		s.auth.ConnectAuthZInterceptor(),
+	)
+
+	fakeServer := &FakeAccessServiceServer{}
+	mux := http.NewServeMux()
+	path, handler := kasconnect.NewAccessServiceHandler(fakeServer, interceptor)
+	mux.Handle(path, handler)
+
+	server := memhttp.New(mux)
+	defer server.Close()
+
+	conn, _ := grpc.NewClient("passthrough://bufconn", grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
+		return server.Listener.DialContext(ctx, "tcp", "http://localhost:8080")
+	}), grpc.WithTransportCredentials(insecure.NewCredentials()))
+
+	client := kas.NewAccessServiceClient(conn)
+	_, err := client.PublicKey(s.T().Context(), &kas.PublicKeyRequest{})
+	s.Require().NoError(err)
+
+	s.True(middlewarePublicRouteSet)
+	s.True(middlewarePublicRoute)
+	s.True(fakeServer.publicRouteSet)
+	s.True(fakeServer.publicRoute)
+>>>>>>> f515dda (feat(authz): wrap streaming/bidi handlers in Connect authN/authz interceptors (#3867))
 }
 
 func (s *AuthSuite) Test_CheckToken_When_JWT_Expired_Expect_Error() {
@@ -356,7 +773,7 @@ func (s *AuthSuite) Test_UnaryServerInterceptor_When_Authorization_Header_Missin
 	// Create a request
 	req := connect.NewRequest[string](nil)
 
-	_, err := interceptor(func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
+	_, err := interceptor.WrapUnary(func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
 		return next(ctx, req)
 	})(context.Background(), req)
 
@@ -367,6 +784,82 @@ func (s *AuthSuite) Test_UnaryServerInterceptor_When_Authorization_Header_Missin
 	s.Require().ErrorAs(err, &connectErr)
 }
 
+<<<<<<< HEAD
+=======
+func (s *AuthSuite) Test_ConnectAuthNInterceptor_RequiresHeaderWithExistingContextToken() {
+	interceptor := s.auth.ConnectAuthNInterceptor()
+
+	next := func(_ context.Context, _ connect.AnyRequest) (connect.AnyResponse, error) {
+		return connect.NewResponse[string](nil), nil
+	}
+
+	req := connect.NewRequest[string](nil)
+	ctx := ctxAuth.ContextWithAuthNInfo(s.T().Context(), nil, jwt.New(), "raw-token")
+
+	_, err := interceptor.WrapUnary(next)(ctx, req)
+
+	s.Require().Error(err)
+
+	connectErr := connect.NewError(connect.CodeUnauthenticated, errors.New("missing authorization header"))
+	s.Require().ErrorAs(err, &connectErr)
+}
+
+func (s *AuthSuite) Test_MuxHandler_DPoPProofError_IssuesInvalidProofChallenge() {
+	auth := s.newAuthDPoP(false)
+	rec := s.muxAuthErrorRecorder(auth, &DPoPProofError{err: errors.New("incorrect `htu` claim in DPoP JWT")})
+
+	s.Equal(http.StatusUnauthorized, rec.Code)
+	s.Equal(`DPoP error="invalid_dpop_proof"`, rec.Header().Get("WWW-Authenticate"))
+	// Without RequireNonce there is nothing to retry against, so no nonce is issued.
+	s.Empty(rec.Header().Get("DPoP-Nonce"))
+}
+
+func (s *AuthSuite) Test_MuxHandler_DPoPProofError_IncludesNonceWhenRequired() {
+	auth := s.newAuthDPoP(true)
+	rec := s.muxAuthErrorRecorder(auth, &DPoPProofError{err: errors.New("DPoP proof replay detected")})
+
+	s.Equal(http.StatusUnauthorized, rec.Code)
+	s.Equal(`DPoP error="invalid_dpop_proof"`, rec.Header().Get("WWW-Authenticate"))
+	s.NotEmpty(rec.Header().Get("DPoP-Nonce"), "a fresh nonce aids the client's retry")
+}
+
+func (s *AuthSuite) Test_MuxHandler_DPoPNonceError_IssuesUseNonceChallenge() {
+	auth := s.newAuthDPoP(true)
+	rec := s.muxAuthErrorRecorder(auth, &DPoPNonceError{Message: "nonce required for retry"})
+
+	s.Equal(http.StatusUnauthorized, rec.Code)
+	s.Equal(`DPoP error="use_dpop_nonce"`, rec.Header().Get("WWW-Authenticate"))
+	s.NotEmpty(rec.Header().Get("DPoP-Nonce"))
+}
+
+func (s *AuthSuite) Test_ConnectAuthNInterceptor_DPoPProofError_IssuesInvalidProofChallenge() {
+	auth := s.newAuthDPoP(false)
+	connectErr := s.connectAuthError(auth, &DPoPProofError{err: errors.New("incorrect `htu` claim in DPoP JWT")})
+
+	s.Equal(connect.CodeUnauthenticated, connectErr.Code())
+	s.Equal(`DPoP error="invalid_dpop_proof"`, connectErr.Meta().Get("WWW-Authenticate"))
+	s.Empty(connectErr.Meta().Get("DPoP-Nonce"))
+}
+
+func (s *AuthSuite) Test_ConnectAuthNInterceptor_DPoPProofError_IncludesNonceWhenRequired() {
+	auth := s.newAuthDPoP(true)
+	connectErr := s.connectAuthError(auth, &DPoPProofError{err: errors.New("DPoP proof replay detected")})
+
+	s.Equal(connect.CodeUnauthenticated, connectErr.Code())
+	s.Equal(`DPoP error="invalid_dpop_proof"`, connectErr.Meta().Get("WWW-Authenticate"))
+	s.NotEmpty(connectErr.Meta().Get("DPoP-Nonce"), "a fresh nonce aids the client's retry")
+}
+
+func (s *AuthSuite) Test_ConnectAuthNInterceptor_DPoPNonceError_IssuesUseNonceChallenge() {
+	auth := s.newAuthDPoP(true)
+	connectErr := s.connectAuthError(auth, &DPoPNonceError{Message: "nonce required for retry"})
+
+	s.Equal(connect.CodeUnauthenticated, connectErr.Code())
+	s.Equal(`DPoP error="use_dpop_nonce"`, connectErr.Meta().Get("WWW-Authenticate"))
+	s.NotEmpty(connectErr.Meta().Get("DPoP-Nonce"))
+}
+
+>>>>>>> f515dda (feat(authz): wrap streaming/bidi handlers in Connect authN/authz interceptors (#3867))
 func (s *AuthSuite) Test_CheckToken_When_Authorization_Header_Invalid_Expect_Error() {
 	_, _, err := s.auth.checkToken(context.Background(), []string{"BPOP "}, receiverInfo{}, nil)
 	s.Require().Error(err)
@@ -538,7 +1031,243 @@ func (s *AuthSuite) TestInvalid_DPoP_Cases() {
 	}
 }
 
+<<<<<<< HEAD
 func (s *AuthSuite) TestDPoPEndToEnd_GRPC() {
+=======
+// Test_CheckToken_AcceptsDPoP_GET covers the ConnectRPC "Get requests" /
+// idempotent-RPC scenario (used by the Java connect-go client's Hasan
+// extension): the DPoP proof carries htm:"GET" and the server side must accept
+// it when the actual request method is GET.
+func (s *AuthSuite) Test_CheckToken_AcceptsDPoP_GET() {
+	dpopRaw, err := rsa.GenerateKey(rand.Reader, 2048)
+	s.Require().NoError(err)
+	dpopKey, err := jwk.FromRaw(dpopRaw)
+	s.Require().NoError(err)
+	s.Require().NoError(dpopKey.Set(jwk.AlgorithmKey, jwa.RS256))
+	dpopPublic, err := dpopKey.PublicKey()
+	s.Require().NoError(err)
+
+	tok := jwt.New()
+	s.Require().NoError(tok.Set(jwt.ExpirationKey, time.Now().Add(time.Hour)))
+	s.Require().NoError(tok.Set("iss", s.server.URL))
+	s.Require().NoError(tok.Set("aud", "test"))
+	s.Require().NoError(tok.Set("cid", "client-get"))
+	thumbprint, err := dpopKey.Thumbprint(crypto.SHA256)
+	s.Require().NoError(err)
+	cnf := map[string]string{"jkt": base64.URLEncoding.WithPadding(base64.NoPadding).EncodeToString(thumbprint)}
+	s.Require().NoError(tok.Set("cnf", cnf))
+	signedTok, err := jwt.Sign(tok, jwt.WithKey(jwa.RS256, s.key))
+	s.Require().NoError(err)
+
+	dpopToken := makeDPoPToken(s.T(), dpopTestCase{
+		key:              dpopPublic,
+		actualSigningKey: dpopKey,
+		accessToken:      signedTok,
+		alg:              jwa.RS256,
+		typ:              "dpop+jwt",
+		htm:              http.MethodGet,
+		htu:              "https://localhost:8080/kas.AccessService/PublicKey",
+		iat:              time.Now(),
+	})
+
+	_, _, err = s.auth.checkToken(
+		context.Background(),
+		[]string{"DPoP " + string(signedTok)},
+		receiverInfo{
+			u: []string{
+				"http://localhost:8080/kas.AccessService/PublicKey",
+				"https://localhost:8080/kas.AccessService/PublicKey",
+			},
+			m: []string{http.MethodGet},
+		},
+		[]string{dpopToken},
+	)
+	s.Require().NoError(err)
+}
+
+// Test_CheckToken_RejectsReplayedDPoP verifies that reusing the same DPoP proof
+// (identical `jti`) within the acceptance window is rejected per RFC 9449 §11.1,
+// even though the first presentation succeeds.
+func (s *AuthSuite) Test_CheckToken_RejectsReplayedDPoP() {
+	dpopRaw, err := rsa.GenerateKey(rand.Reader, 2048)
+	s.Require().NoError(err)
+	dpopKey, err := jwk.FromRaw(dpopRaw)
+	s.Require().NoError(err)
+	s.Require().NoError(dpopKey.Set(jwk.AlgorithmKey, jwa.RS256))
+	dpopPublic, err := dpopKey.PublicKey()
+	s.Require().NoError(err)
+
+	tok := jwt.New()
+	s.Require().NoError(tok.Set(jwt.ExpirationKey, time.Now().Add(time.Hour)))
+	s.Require().NoError(tok.Set("iss", s.server.URL))
+	s.Require().NoError(tok.Set("aud", "test"))
+	s.Require().NoError(tok.Set("cid", "client-replay"))
+	thumbprint, err := dpopKey.Thumbprint(crypto.SHA256)
+	s.Require().NoError(err)
+	cnf := map[string]string{"jkt": base64.URLEncoding.WithPadding(base64.NoPadding).EncodeToString(thumbprint)}
+	s.Require().NoError(tok.Set("cnf", cnf))
+	signedTok, err := jwt.Sign(tok, jwt.WithKey(jwa.RS256, s.key))
+	s.Require().NoError(err)
+
+	dpopToken := makeDPoPToken(s.T(), dpopTestCase{
+		key:              dpopPublic,
+		actualSigningKey: dpopKey,
+		accessToken:      signedTok,
+		alg:              jwa.RS256,
+		typ:              "dpop+jwt",
+		htm:              http.MethodPost,
+		htu:              "/a/path",
+		iat:              time.Now(),
+	})
+
+	ri := receiverInfo{u: []string{"/a/path"}, m: []string{http.MethodPost}}
+
+	_, _, err = s.auth.checkToken(context.Background(), []string{"DPoP " + string(signedTok)}, ri, []string{dpopToken})
+	s.Require().NoError(err, "first presentation of the proof should succeed")
+
+	_, _, err = s.auth.checkToken(context.Background(), []string{"DPoP " + string(signedTok)}, ri, []string{dpopToken})
+	s.Require().Error(err, "replaying the same proof should be rejected")
+	s.Contains(err.Error(), "replay")
+}
+
+// Test_ConnectAuthNInterceptor_PropagatesHTTPMethod verifies that the Connect
+// interceptor forwards the actual HTTP method (from req.HTTPMethod()) into
+// receiverInfo.m, instead of hardcoding POST. This is what makes DPoP
+// validation succeed for idempotent RPCs invoked via HTTP GET (ConnectRPC's
+// "Get requests" feature used by the Java client's Hasan extension).
+func (s *AuthSuite) Test_ConnectAuthNInterceptor_PropagatesHTTPMethod() {
+	tok := jwt.New()
+	s.Require().NoError(tok.Set(jwt.ExpirationKey, time.Now().Add(time.Hour)))
+	s.Require().NoError(tok.Set("iss", s.server.URL))
+	s.Require().NoError(tok.Set("aud", "test"))
+	s.Require().NoError(tok.Set("azp", "client-get"))
+	s.Require().NoError(tok.Set("realm_access", map[string][]string{"roles": {"opentdf-standard"}}))
+	signedTok, err := jwt.Sign(tok, jwt.WithKey(jwa.RS256, s.key))
+	s.Require().NoError(err)
+
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		s.Run(method, func() {
+			var capturedMethods []string
+			s.auth._testCheckTokenFunc = func(ctx context.Context, _ []string, ri receiverInfo, _ []string) (jwt.Token, context.Context, error) {
+				capturedMethods = ri.m
+				return tok, ctx, nil
+			}
+			s.T().Cleanup(func() { s.auth._testCheckTokenFunc = nil })
+
+			interceptor := s.auth.ConnectAuthNInterceptor()
+			called := false
+			next := func(_ context.Context, _ connect.AnyRequest) (connect.AnyResponse, error) {
+				called = true
+				return connect.NewResponse(&kas.RewrapResponse{}), nil
+			}
+			req := &authnTestRequest{
+				Request:    connect.NewRequest(&kas.RewrapRequest{}),
+				procedure:  "/kas.AccessService/Rewrap",
+				httpMethod: method,
+			}
+			req.Header().Set("Authorization", "DPoP "+string(signedTok))
+
+			_, err := interceptor.WrapUnary(next)(s.T().Context(), req)
+			s.Require().NoError(err)
+			s.True(called)
+			s.Equal([]string{method}, capturedMethods)
+		})
+	}
+}
+
+// Test_ConnectAuthNInterceptor_NormalizesHostForHTU verifies that the Connect
+// interceptor builds its acceptable htu values from a normalized Host (lowercased,
+// default ports stripped) via originFromHost, so the exact-string htu comparison
+// matches what the SDK signs. A mixed-case host with an explicit :443 is the
+// regression case: without normalization the server would reject a valid proof.
+func (s *AuthSuite) Test_ConnectAuthNInterceptor_NormalizesHostForHTU() {
+	tok := jwt.New()
+
+	var capturedU []string
+	s.auth._testCheckTokenFunc = func(ctx context.Context, _ []string, ri receiverInfo, _ []string) (jwt.Token, context.Context, error) {
+		capturedU = ri.u
+		return tok, ctx, nil
+	}
+	s.T().Cleanup(func() { s.auth._testCheckTokenFunc = nil })
+
+	interceptor := s.auth.ConnectAuthNInterceptor()
+	called := false
+	next := func(_ context.Context, _ connect.AnyRequest) (connect.AnyResponse, error) {
+		called = true
+		return connect.NewResponse(&kas.RewrapResponse{}), nil
+	}
+	req := &authnTestRequest{
+		Request:    connect.NewRequest(&kas.RewrapRequest{}),
+		procedure:  "/kas.AccessService/Rewrap",
+		httpMethod: http.MethodPost,
+	}
+	req.Header().Set("Authorization", "DPoP test")
+	req.Header().Set("Host", "EXAMPLE.com:443")
+
+	_, err := interceptor.WrapUnary(next)(s.T().Context(), req)
+	s.Require().NoError(err)
+	s.True(called)
+	// Host lowercased; :443 stripped for https (default) but kept for http (non-default).
+	s.Equal([]string{
+		"http://example.com:443/kas.AccessService/Rewrap",
+		"https://example.com/kas.AccessService/Rewrap",
+	}, capturedU)
+}
+
+func TestMatchHTU(t *testing.T) {
+	full := []string{
+		"http://localhost:8080/svc/Method",
+		"https://localhost:8080/svc/Method",
+	}
+	pathOnly := []string{"/svc/Method"}
+
+	tests := []struct {
+		name       string
+		received   string
+		acceptable []string
+		strict     bool
+		want       bool
+	}{
+		// Loose mode: path-only htu accepted when path matches
+		{"loose/path-only match", "/svc/Method", full, false, true},
+		{"loose/path-only match against path-only acceptable", "/svc/Method", pathOnly, false, true},
+		{"loose/path-only mismatch", "/svc/Other", full, false, false},
+		{"loose/path-only percent normalization", "/svc/%4dethod", full, false, true},
+		{"loose/path-only reserved encoding preserved", "/svc%2FMethod", full, false, false},
+		// Loose mode: full URL accepted when it matches exactly
+		{"loose/full http match", "http://localhost:8080/svc/Method", full, false, true},
+		{"loose/full https match", "https://localhost:8080/svc/Method", full, false, true},
+		{"loose/full syntax normalization", "HTTP://LOCALHOST:8080/svc/%4dethod", full, false, true},
+		{"loose/full wrong path", "http://localhost:8080/svc/Other", full, false, false},
+		{"loose/full wrong host", "http://other:8080/svc/Method", full, false, false},
+		// Strict mode: path-only htu always rejected
+		{"strict/path-only rejected", "/svc/Method", full, true, false},
+		{"strict/path-only rejected against path-only acceptable", "/svc/Method", pathOnly, true, false},
+		// Strict mode: full URL accepted when it matches exactly
+		{"strict/full http match", "http://localhost:8080/svc/Method", full, true, true},
+		{"strict/full https match", "https://localhost:8080/svc/Method", full, true, true},
+		{"strict/empty path normalized", "https://localhost:8080", []string{"https://localhost:8080/"}, true, true},
+		{"strict/default port normalized", "HTTPS://LOCALHOST:443/svc/Method", []string{"https://localhost/svc/Method"}, true, true},
+		{"strict/percent hex normalized", "https://localhost:8080/svc%2fMethod", []string{"https://localhost:8080/svc%2FMethod"}, true, true},
+		{"strict/unreserved percent decoded", "https://localhost:8080/svc/%4dethod", full, true, true},
+		{"strict/dot segments removed", "https://localhost:8080/a/../svc/Method", full, true, true},
+		{"strict/reserved encoding differs", "https://localhost:8080/svc%2FMethod", full, true, false},
+		{"strict/full wrong path", "http://localhost:8080/svc/Other", full, true, false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := matchHTU(tt.received, tt.acceptable, tt.strict)
+			if got != tt.want {
+				t.Errorf("matchHTU(%q, %v, strict=%v) = %v, want %v",
+					tt.received, tt.acceptable, tt.strict, got, tt.want)
+			}
+		})
+	}
+}
+
+func (s *AuthSuite) TestDPoPEndToEnd_Connect() {
+>>>>>>> f515dda (feat(authz): wrap streaming/bidi handlers in Connect authN/authz interceptors (#3867))
 	dpopKeyRaw, err := rsa.GenerateKey(rand.Reader, 2048)
 	s.Require().NoError(err)
 	dpopKey, err := jwk.FromRaw(dpopKeyRaw)
@@ -878,6 +1607,51 @@ func (s *AuthSuite) Test_LookupGatewayPaths() {
 	}
 }
 
+<<<<<<< HEAD
+=======
+// dpopChallengeRoute is a non-public route used by the DPoP challenge handler tests.
+// checkToken is stubbed in those tests, so the exact procedure value is irrelevant.
+const dpopChallengeRoute = "/dpop.test/Challenge"
+
+// muxAuthErrorRecorder drives MuxHandler with checkToken stubbed to return retErr and
+// returns the recorded response. The request carries DPoP Authorization + proof headers.
+func (s *AuthSuite) muxAuthErrorRecorder(auth *Authentication, retErr error) *httptest.ResponseRecorder {
+	auth._testCheckTokenFunc = func(context.Context, []string, receiverInfo, []string) (jwt.Token, context.Context, error) {
+		return nil, nil, retErr
+	}
+	handler := auth.MuxHandler(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, dpopChallengeRoute, nil)
+	req.Header.Set("Authorization", "DPoP token")
+	req.Header.Set("DPoP", "proof")
+	handler.ServeHTTP(rec, req)
+	return rec
+}
+
+// connectAuthError drives ConnectAuthNInterceptor with checkToken stubbed to return retErr
+// and returns the resulting *connect.Error.
+func (s *AuthSuite) connectAuthError(auth *Authentication, retErr error) *connect.Error {
+	auth._testCheckTokenFunc = func(context.Context, []string, receiverInfo, []string) (jwt.Token, context.Context, error) {
+		return nil, nil, retErr
+	}
+	interceptor := auth.ConnectAuthNInterceptor()
+	next := func(context.Context, connect.AnyRequest) (connect.AnyResponse, error) {
+		return connect.NewResponse(&kas.RewrapResponse{}), nil
+	}
+	req := &authnTestRequest{
+		Request:   connect.NewRequest(&kas.RewrapRequest{}),
+		procedure: dpopChallengeRoute,
+	}
+	req.Header().Set("Authorization", "DPoP token")
+	req.Header().Set("DPoP", "proof")
+	_, err := interceptor.WrapUnary(next)(s.T().Context(), req)
+	s.Require().Error(err)
+	var connectErr *connect.Error
+	s.Require().ErrorAs(err, &connectErr)
+	return connectErr
+}
+
+>>>>>>> f515dda (feat(authz): wrap streaming/bidi handlers in Connect authN/authz interceptors (#3867))
 func Test_GetClientIDFromToken(t *testing.T) {
 	tests := []struct {
 		name             string

@@ -95,6 +95,8 @@ func renderStyledTable(w io.Writer, headers []string, row func(any) []string, it
 		rows = append(rows, row(item))
 	}
 
+	headers, rows = fitStreamColumnsToWidth(headers, rows, TermWidth())
+
 	t := table.New().
 		Border(lipgloss.RoundedBorder()).
 		BorderStyle(styleTable).
@@ -106,6 +108,90 @@ func renderStyledTable(w io.Writer, headers []string, row func(any) []string, it
 
 	_, err := io.WriteString(w, t.String()+"\n")
 	return err
+}
+
+// fitStreamColumnsToWidth drops trailing columns and appends "..." when a
+// multi-column styled table would exceed maxWidth.
+func fitStreamColumnsToWidth(headers []string, rows [][]string, maxWidth int) ([]string, [][]string) {
+	colCount := len(headers)
+	for _, r := range rows {
+		colCount = max(colCount, len(r))
+	}
+	if colCount <= 1 {
+		return headers, rows
+	}
+	if maxWidth <= 0 {
+		maxWidth = defaultWidth
+	}
+
+	const cellPadding = 2 // styledTableCell uses Padding(0, 1)
+
+	natural := make([]int, colCount)
+	for i := range colCount {
+		w := 1
+		if i < len(headers) {
+			w = max(w, lipgloss.Width(headers[i]))
+		}
+		for _, r := range rows {
+			if i < len(r) {
+				w = max(w, lipgloss.Width(r[i]))
+			}
+		}
+		natural[i] = w
+	}
+
+	totalAll := 1 // left border
+	for _, w := range natural {
+		totalAll += w + cellPadding + 1
+	}
+	if totalAll <= maxWidth {
+		return headers, rows
+	}
+
+	// Reserve left border + padded ellipsis column + right border.
+	usedWidth := 1 + lipgloss.Width(ellipsisText) + cellPadding + 1
+	keptCount := 0
+	for i, w := range natural {
+		needed := w + cellPadding + 1
+		if usedWidth+needed <= maxWidth {
+			keptCount++
+			usedWidth += needed
+			continue
+		}
+		if i == 0 {
+			keptCount = 1
+		}
+		break
+	}
+
+	if len(headers) > 0 {
+		trimmed := make([]string, 0, keptCount+1)
+		for i := range keptCount {
+			if i < len(headers) {
+				trimmed = append(trimmed, headers[i])
+			} else {
+				trimmed = append(trimmed, "")
+			}
+		}
+		trimmed = append(trimmed, ellipsisText)
+		headers = trimmed
+	}
+
+	trimmedRows := make([][]string, len(rows))
+	for ri, r := range rows {
+		trimmed := make([]string, 0, keptCount+1)
+		for ci := range keptCount {
+			if ci < len(r) {
+				trimmed = append(trimmed, r[ci])
+			} else {
+				trimmed = append(trimmed, "")
+			}
+		}
+		trimmed = append(trimmed, ellipsisText)
+		trimmedRows[ri] = trimmed
+	}
+
+	return headers, trimmedRows
 }
 
 // styledTableCell styles table cells to match NewTable: adaptive foreground with

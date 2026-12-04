@@ -107,6 +107,7 @@ Today, the implementation uses validated token context in a few distinct places:
 - [Configuration](./Configuring.md#server-configuration)
 - [Entity Resolution configuration](./Configuring.md#entity-resolution)
 - [Casbin endpoint authorization](./Configuring.md#casbin-endpoint-authorization)
+- [Platform API authorization for PEPs](./Authorization.md)
 - [Running the Platform Locally](./Consuming.md#running-the-platform-locally)
 - [Go SDK README](../sdk/README.md)
 - [`otdfctl auth login`](../otdfctl/docs/man/auth/login.md)

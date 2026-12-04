@@ -330,8 +330,10 @@ func WithTrustKeyManagerCtxFactories(factories ...trust.NamedKeyManagerCtxFactor
 	}
 }
 
-// WithKeyReleaseHooks appends opt-in fail-closed hooks executed by KAS after
-// PDP Permit and before key unwrap or derivation. Nil hooks are ignored.
+// WithKeyReleaseHooks appends opt-in fail-closed hooks executed by KAS per KAO
+// after policy binding verification and PDP Permit, and before the DEK is
+// released (encapsulated) to the client. These hooks run before any hooks
+// selected by name via services.kas.release_hooks. Nil hooks are ignored.
 func WithKeyReleaseHooks(hooks ...release.Hook) StartOptions {
 	return func(c StartConfig) StartConfig {
 		for _, hook := range hooks {

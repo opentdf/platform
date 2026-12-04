@@ -166,3 +166,25 @@ func TestCreateRewrapAuditEventSupportsLegacyIsSuccess(t *testing.T) {
 		})
 	}
 }
+
+func TestCreateRewrapAuditEventReleaseHookMetadata(t *testing.T) {
+	event, err := createRewrapAuditEvent(createTestContext(t), ActionResultFailure, RewrapAuditEventParams{
+		PolicyID:          "policy-1",
+		FailureReason:     "release_hook_denied",
+		PolicyVerified:    true,
+		ReleaseHook:       "revocation-check",
+		ReleaseHookReason: "REVOKED",
+	})
+	require.NoError(t, err)
+	require.Equal(t, "release_hook_denied", event.EventMetaData["failure_reason"])
+	require.Equal(t, "revocation-check", event.EventMetaData["release_hook"])
+	require.Equal(t, "REVOKED", event.EventMetaData["release_hook_reason"])
+
+	event, err = createRewrapAuditEvent(createTestContext(t), ActionResultSuccess, RewrapAuditEventParams{
+		PolicyID:       "policy-1",
+		PolicyVerified: true,
+	})
+	require.NoError(t, err)
+	require.NotContains(t, event.EventMetaData, "release_hook")
+	require.NotContains(t, event.EventMetaData, "release_hook_reason")
+}

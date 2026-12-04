@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -43,7 +42,11 @@ type KASClient struct {
 	// Set this to enable legacy, non-batch rewrap requests
 	supportSingleRewrapEndpoint bool
 	fulfillableObligations      []string
-	kasResolver                 KASResolver
+	// kasResolver, when set, maps each logical KAS URI to candidate endpoints.
+	kasResolver KASResolver
+	// preserveKASPath keeps the path prefix of KAO KAS URLs when dialing them
+	// directly. Resolved locations always keep their path prefix.
+	preserveKASPath bool
 }
 
 type kaoResult struct {
@@ -93,7 +96,7 @@ func (k *KASClient) makeRewrapRequest(ctx context.Context, requests []*kas.Unsig
 		return k.makeResolvedRewrapRequest(ctx, kasURL, firstKAO.GetKid(), rewrapRequest, requests)
 	}
 
-	parsedURL, err := parseBaseURL(kasURL)
+	parsedURL, err := kasBaseURL(kasURL, k.preserveKASPath)
 	if err != nil {
 		return nil, fmt.Errorf("cannot parse kas url(%s): %w", kasURL, err)
 	}
@@ -114,6 +117,9 @@ func (k *KASClient) makeRewrapRequest(ctx context.Context, requests []*kas.Unsig
 	return response.Msg, nil
 }
 
+// makeResolvedRewrapRequest sends the rewrap request to the locations the
+// KASResolver returns for kasURL, in order. It moves to the next candidate only
+// on transport or availability failures; any other KAS response is final.
 func (k *KASClient) makeResolvedRewrapRequest(
 	ctx context.Context,
 	kasURL string,
@@ -135,31 +141,65 @@ func (k *KASClient) makeResolvedRewrapRequest(
 	var candidateErrs []error
 	for _, loc := range locations {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			candidateErrs = append(candidateErrs, ctxErr)
-			break
+			return nil, fmt.Errorf("rewrap for %s stopped: %w", kasURL, ctxErr)
 		}
-		parsedURL, parseErr := parseBaseURL(loc.BaseURL)
+		parsedURL, parseErr := kasBaseURL(loc.BaseURL, true)
 		if parseErr != nil {
 			candidateErrs = append(candidateErrs, fmt.Errorf("cannot parse resolved kas url(%s): %w", loc.BaseURL, parseErr))
 			continue
 		}
 
-		rewrapReq, reqErr := k.newConnectRewrapRequest(rewrapRequest)
-		if reqErr != nil {
-			return nil, fmt.Errorf("error creating rewrap request: %w", reqErr)
-		}
-
-		serviceClient := kasconnect.NewAccessServiceClient(k.httpClient, parsedURL, k.connectOptions...)
-		response, rpcErr := serviceClient.Rewrap(ctx, rewrapReq)
+		response, rpcErr := k.rewrapAt(ctx, parsedURL, loc.AttemptTimeout, rewrapRequest)
 		if rpcErr == nil {
-			upgradeRewrapResponseV1(response.Msg, requests)
-			return response.Msg, nil
+			upgradeRewrapResponseV1(response, requests)
+			return response, nil
 		}
-
+		if !isKASFailoverError(ctx, rpcErr) {
+			return upgradeRewrapErrorV1(fmt.Errorf("candidate %s: %w", parsedURL, rpcErr), requests)
+		}
 		candidateErrs = append(candidateErrs, fmt.Errorf("candidate %s: %w", parsedURL, rpcErr))
 	}
 
-	return nil, fmt.Errorf("all resolved KAS locations failed for %s: %w", kasURL, errors.Join(candidateErrs...))
+	return upgradeRewrapErrorV1(fmt.Errorf("all resolved KAS locations failed for %s: %w", kasURL, errors.Join(candidateErrs...)), requests)
+}
+
+// rewrapAt sends one rewrap attempt to baseURL, bounded by timeout when it is
+// positive.
+func (k *KASClient) rewrapAt(ctx context.Context, baseURL string, timeout time.Duration, rewrapRequest *kas.RewrapRequest) (*kas.RewrapResponse, error) {
+	rewrapReq, err := k.newConnectRewrapRequest(rewrapRequest)
+	if err != nil {
+		return nil, fmt.Errorf("error creating rewrap request: %w", err)
+	}
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	serviceClient := kasconnect.NewAccessServiceClient(k.httpClient, baseURL, k.connectOptions...)
+	response, err := serviceClient.Rewrap(ctx, rewrapReq)
+	if err != nil {
+		return nil, err
+	}
+	return response.Msg, nil
+}
+
+// isKASFailoverError reports whether a failed attempt against one resolved KAS
+// location may be retried against the next one. Only transport and
+// availability failures qualify: connection errors and HTTP 502/503/504
+// (Unavailable), an expired per-attempt timeout while the caller's context is
+// still live (DeadlineExceeded), and an endpoint that does not serve the KAS
+// API at all, such as an HTTP 404 from a misrouted prefix (Unimplemented).
+// Every other code is a decision by a KAS and must not be retried elsewhere.
+func isKASFailoverError(ctx context.Context, err error) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	switch connect.CodeOf(err) { //nolint:exhaustive // every other code is final
+	case connect.CodeUnavailable, connect.CodeDeadlineExceeded, connect.CodeUnimplemented:
+		return true
+	default:
+		return false
+	}
 }
 
 func (k *KASClient) newConnectRewrapRequest(rewrapReq *kas.RewrapRequest) (*connect.Request[kas.RewrapRequest], error) {
@@ -238,12 +278,72 @@ func (k *KASClient) unwrap(ctx context.Context, requests ...*kas.UnsignedRewrapR
 	if err != nil {
 		return nil, fmt.Errorf("ocrypto.PublicKeyInPermFormat failed: %w", err)
 	}
+	if k.kasResolver == nil {
+		return k.unwrapBatch(ctx, requests, pubKey)
+	}
+
+	// A resolver may route by KID, so each Resolve call must cover a single
+	// KID. Split mixed-KID batches and merge the per-policy results.
+	groups := groupRewrapRequestsByKID(requests)
+	if len(groups) == 1 {
+		return k.unwrapBatch(ctx, groups[0], pubKey)
+	}
+	merged := make(map[string][]kaoResult)
+	for _, group := range groups {
+		results, err := k.unwrapBatch(ctx, group, pubKey)
+		if err != nil {
+			return nil, err
+		}
+		for policyID, res := range results {
+			merged[policyID] = append(merged[policyID], res...)
+		}
+	}
+	return merged, nil
+}
+
+func (k *KASClient) unwrapBatch(ctx context.Context, requests []*kas.UnsignedRewrapRequest_WithPolicyRequest, pubKey string) (map[string][]kaoResult, error) {
 	response, err := k.makeRewrapRequest(ctx, requests, pubKey)
 	if err != nil {
 		return nil, fmt.Errorf("error making rewrap request to kas: %w", err)
 	}
 
 	return k.handleKeyResponse(response)
+}
+
+// groupRewrapRequestsByKID splits requests so that every KAO in a group has the
+// same KID. Groups are ordered by first appearance of each KID, and each
+// request keeps its policy and the relative order of its KAOs. A batch with a
+// single KID is returned unchanged as one group.
+func groupRewrapRequestsByKID(requests []*kas.UnsignedRewrapRequest_WithPolicyRequest) [][]*kas.UnsignedRewrapRequest_WithPolicyRequest {
+	var kids []string
+	byKID := make(map[string][]*kas.UnsignedRewrapRequest_WithPolicyRequest)
+	for _, req := range requests {
+		perKID := make(map[string]*kas.UnsignedRewrapRequest_WithPolicyRequest)
+		for _, kao := range req.GetKeyAccessObjects() {
+			kid := kao.GetKeyAccessObject().GetKid()
+			sub, ok := perKID[kid]
+			if !ok {
+				if _, seen := byKID[kid]; !seen {
+					kids = append(kids, kid)
+				}
+				sub = &kas.UnsignedRewrapRequest_WithPolicyRequest{
+					Policy:    req.GetPolicy(),
+					Algorithm: req.GetAlgorithm(),
+				}
+				perKID[kid] = sub
+				byKID[kid] = append(byKID[kid], sub)
+			}
+			sub.KeyAccessObjects = append(sub.KeyAccessObjects, kao)
+		}
+	}
+	if len(kids) <= 1 {
+		return [][]*kas.UnsignedRewrapRequest_WithPolicyRequest{requests}
+	}
+	groups := make([][]*kas.UnsignedRewrapRequest_WithPolicyRequest, 0, len(kids))
+	for _, kid := range kids {
+		groups = append(groups, byKID[kid])
+	}
+	return groups
 }
 
 // handleKeyResponse unwraps a rewrap response with the handler matching the
@@ -375,7 +475,16 @@ func (k *KASClient) processResponse(response *kas.RewrapResponse, decryptor ocry
 	return policyResults, nil
 }
 
+// parseBaseURL returns the scheme://host[:port] of a KAS URL, discarding any
+// path. This is the default way a KAS is dialed.
 func parseBaseURL(rawURL string) (string, error) {
+	return kasBaseURL(rawURL, false)
+}
+
+// kasBaseURL returns the base URL used to dial the KAS at rawURL. When
+// preservePath is false only scheme://host[:port] is kept. When it is true the
+// normalized path prefix (see kasPathPrefix) is appended.
+func kasBaseURL(rawURL string, preservePath bool) (string, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return "", err
@@ -384,26 +493,56 @@ func parseBaseURL(rawURL string) (string, error) {
 		return "", fmt.Errorf("invalid kas url %q: missing scheme or host", rawURL)
 	}
 
-	host := u.Hostname()
-	port := u.Port()
-
-	// Add port only if it's present; preserve brackets for bare IPv6 literals.
-	addr := host
-	if port != "" {
-		addr = net.JoinHostPort(host, port)
-	} else if strings.Contains(host, ":") {
-		addr = "[" + host + "]"
+	// u.Host keeps IPv6 brackets, the port and the zone ID; String re-escapes
+	// the zone ID and drops any userinfo.
+	base := (&url.URL{Scheme: u.Scheme, Host: u.Host}).String()
+	if !preservePath {
+		return base, nil
 	}
 
-	// Preserve non-empty path prefixes while stripping trailing slashes and a
-	// trailing "/kas" segment (the legacy REST KAS suffix) so ConnectRPC RPC
-	// paths join cleanly onto the base URL.
+	prefix, err := kasPathPrefix(u)
+	if err != nil {
+		return "", fmt.Errorf("invalid kas url %q: %w", rawURL, err)
+	}
+	return base + prefix, nil
+}
+
+// kasPathPrefix returns the escaped path of a KAS URL with trailing slashes and
+// a trailing "/kas" segment (the legacy KAS suffix) removed, so ConnectRPC
+// procedure paths join cleanly onto it. It returns "" for a root URL.
+//
+// Paths an intermediary could reinterpret are rejected: "." and ".." segments,
+// empty segments, backslashes, and percent-encoded "/", "\" or ".".
+func kasPathPrefix(u *url.URL) (string, error) {
 	path := strings.TrimRight(u.EscapedPath(), "/")
-	if strings.HasSuffix(path, "/kas") {
-		path = strings.TrimRight(strings.TrimSuffix(path, "/kas"), "/")
+	if path == "" {
+		return "", nil
 	}
-
-	return u.Scheme + "://" + addr + path, nil
+	if strings.Contains(path, `\`) {
+		return "", errors.New("kas url path must not contain backslashes")
+	}
+	lower := strings.ToLower(path)
+	for _, encoded := range []string{"%2f", "%5c", "%2e"} {
+		if strings.Contains(lower, encoded) {
+			return "", fmt.Errorf("kas url path must not contain encoded %q", encoded)
+		}
+	}
+	segments := strings.Split(path, "/")
+	if segments[0] != "" {
+		return "", errors.New("kas url path must be absolute")
+	}
+	for _, seg := range segments[1:] {
+		switch seg {
+		case "":
+			return "", errors.New("kas url path must not contain empty segments")
+		case ".", "..":
+			return "", errors.New("kas url path must not contain dot segments")
+		}
+	}
+	if segments[len(segments)-1] == "kas" {
+		path = strings.TrimSuffix(path, "/kas")
+	}
+	return path, nil
 }
 
 func (k *KASClient) getRewrapRequest(reqs []*kas.UnsignedRewrapRequest_WithPolicyRequest, pubKey string) (*kas.RewrapRequest, error) {
@@ -543,7 +682,7 @@ func (s SDK) getPublicKey(ctx context.Context, kasurl, algorithm, kidToFind stri
 			return cachedValue, nil
 		}
 	}
-	parsedURL, err := parseBaseURL(kasurl)
+	parsedURL, err := kasBaseURL(kasurl, s.kasPathPrefixPreservation)
 	if err != nil {
 		return nil, fmt.Errorf("cannot parse kas url(%s): %w", kasurl, err)
 	}

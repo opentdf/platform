@@ -173,13 +173,15 @@ func (s SDK) prepareDecryptors(ctx context.Context, bulkReq *BulkDecryptRequest)
 func (s SDK) performRewraps(ctx context.Context, bulkReq *BulkDecryptRequest, kasRewrapRequests map[string][]*kas.UnsignedRewrapRequest_WithPolicyRequest, fulfillableObligations []string, kasResolver KASResolver) (map[string][]kaoResult, error) {
 	kasClient := newKASClient(s.conn.Client, s.conn.Options, s.tokenSource, s.kasSessionKey, fulfillableObligations)
 	kasClient.kasResolver = kasResolver
+	kasClient.preserveKASPath = s.kasPathPrefixPreservation
+	pathAwareAllowlist := s.kasPathPrefixPreservation || kasResolver != nil
 	allRewrapResp := make(map[string][]kaoResult)
 	var err error
 
 	for kasurl, rewrapRequests := range kasRewrapRequests {
 		if bulkReq.ignoreAllowList {
 			s.Logger().Warn("kasAllowlist is ignored, kas url is allowed", slog.String("kas_url", kasurl))
-		} else if !bulkReq.kasAllowlist.IsAllowed(kasurl) {
+		} else if !bulkReq.kasAllowlist.allows(kasurl, pathAwareAllowlist) {
 			// if kas url is not allowed, the result for each kao in each rewrap request is set to error
 			for _, req := range rewrapRequests {
 				id := req.GetPolicy().GetId()

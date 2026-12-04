@@ -64,12 +64,20 @@ type DelegationConfig struct {
 	ActorClaimsFrom string `mapstructure:"actor_claims_from" json:"actor_claims_from"`
 
 	// RequireMayAct enforces RFC 8693 `may_act` authorization for each acting party
-	// in the delegation chain.
+	// in the delegation chain. The token's top-level may_act must authorize the
+	// least recent (most deeply nested) actor. For chains deeper than one, each
+	// further hop must be authorized by a nested may_act; see validateMayActChain.
 	RequireMayAct bool `mapstructure:"require_may_act" json:"require_may_act"`
 }
 
 // DelegationTransformer is an opt-in ChainTransformer that expands RFC 8693 `act`
 // delegation claims into actor Entity entries appended to the token's EntityChain.
+//
+// Actors are appended outermost first as Entity_Claims entities with ephemeral
+// IDs "<chain-id>-act-<depth>". Depth 1 is the outermost act claim, which is the
+// current actor; higher depths are earlier actors. Each actor's claims carry an
+// added "delegation_depth" claim. Like the built-in ERS providers, the
+// transformer parses the token without verifying its signature.
 type DelegationTransformer struct {
 	maxDepth        int
 	actorCategory   entity.Entity_Category
@@ -120,7 +128,15 @@ func NewDelegationTransformer(cfg DelegationConfig) (*DelegationTransformer, err
 func NewDelegationTransformerFromConfig(rawCfg map[string]any) (ChainTransformer, error) {
 	var cfg DelegationConfig
 	if len(rawCfg) > 0 {
-		if err := mapstructure.Decode(rawCfg, &cfg); err != nil {
+		// Weakly typed so values from env vars or flags (for example max_depth: "2") decode.
+		decoder, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
+			Result:           &cfg,
+			WeaklyTypedInput: true,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrDelegationInvalidConfig, err)
+		}
+		if err := decoder.Decode(rawCfg); err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrDelegationInvalidConfig, err)
 		}
 	}
@@ -250,11 +266,26 @@ func extractActorChain(rawAct any, claimKey string, maxDepth int) ([]actorEntry,
 	return actors, nil
 }
 
+// validateMayActChain checks may_act authorization for every actor in the chain.
+//
+// actors is ordered outermost first, as extracted from the token. Per RFC 8693
+// section 4.1 the outermost act claim is the current actor and the most deeply
+// nested act claim is the least recent one. Authorization therefore runs from
+// the deepest actor outwards:
+//
+//   - the token's top-level may_act must authorize the deepest (first) actor;
+//   - each later actor must be authorized by a may_act nested in the previous
+//     authorizing may_act object or, failing that, by the may_act claim inside
+//     the previous actor's act object.
+//
+// RFC 8693 defines only the top-level may_act claim. The nested forms used for
+// multi-hop chains are an OpenTDF convention.
 func validateMayActChain(topLevelMayAct any, actors []actorEntry) error {
 	currentMayAct := topLevelMayAct
-	for idx, actor := range actors {
-		if currentMayAct == nil && idx > 0 {
-			currentMayAct = actors[idx-1].claims[mayActClaimName]
+	for pos := len(actors) - 1; pos >= 0; pos-- {
+		actor := actors[pos]
+		if currentMayAct == nil && pos < len(actors)-1 {
+			currentMayAct = actors[pos+1].claims[mayActClaimName]
 		}
 		mayActMap, ok := currentMayAct.(map[string]any)
 		if !ok || mayActMap == nil {

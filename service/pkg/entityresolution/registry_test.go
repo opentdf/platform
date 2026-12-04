@@ -81,7 +81,7 @@ func (c *customStrategyBackend) ResolveEntity(_ context.Context, _ types.Mapping
 	return &types.RawResult{
 		Data: map[string]interface{}{
 			"resolved_id": c.prefix + sub,
-			"compartment": "SI-G",
+			"compartment": "restricted",
 		},
 		Metadata: map[string]interface{}{
 			"provider_type": c.backendTyp,
@@ -114,6 +114,7 @@ func TestRegisterAndLookupCustomProvider(t *testing.T) {
 	require.ErrorIs(t, pkgers.RegisterProvider(name, nil), pkgers.ErrNilFactory)
 
 	expected := &stubERSProvider{}
+	t.Cleanup(func() { pkgers.UnregisterProviderForTest(name) })
 	err := pkgers.RegisterProvider(name, func(params pkgers.ProviderParams) (pkgers.Provider, pkgers.HTTPHandlerRegistrar, error) {
 		require.Equal(t, "value", params.Config["key"])
 		return expected, func(_ context.Context, _ *http.ServeMux) error { return nil }, nil
@@ -159,13 +160,14 @@ func TestBuiltinStrategyBackendsArePreRegistered(t *testing.T) {
 }
 
 func TestCustomStrategyBackendWorksInMultiStrategyService(t *testing.T) {
-	backendType := "admitit-test-" + t.Name()
+	backendType := "custom-backend-" + t.Name()
 
 	require.ErrorIs(t, pkgers.RegisterStrategyBackend("", func(context.Context, string, map[string]any) (types.Provider, error) {
 		return nil, errors.New("unexpected strategy backend factory call")
 	}), pkgers.ErrEmptyName)
 	require.ErrorIs(t, pkgers.RegisterStrategyBackend(backendType, nil), pkgers.ErrNilFactory)
 
+	t.Cleanup(func() { pkgers.UnregisterStrategyBackendForTest(backendType) })
 	err := pkgers.RegisterStrategyBackend(backendType, func(_ context.Context, name string, conn map[string]any) (types.Provider, error) {
 		prefix, _ := conn["prefix"].(string)
 		return &customStrategyBackend{
@@ -183,7 +185,7 @@ func TestCustomStrategyBackendWorksInMultiStrategyService(t *testing.T) {
 
 	svc, err := multistrategy.NewService(t.Context(), types.MultiStrategyConfig{
 		Providers: map[string]types.ProviderConfig{
-			"admitit_primary": {
+			"custom_backend_primary": {
 				Type: backendType,
 				Connection: map[string]interface{}{
 					"prefix": "person:",
@@ -192,8 +194,8 @@ func TestCustomStrategyBackendWorksInMultiStrategyService(t *testing.T) {
 		},
 		MappingStrategies: []types.MappingStrategy{
 			{
-				Name:       "admitit_strategy",
-				Provider:   "admitit_primary",
+				Name:       "custom_backend_strategy",
+				Provider:   "custom_backend_primary",
 				EntityType: types.EntityTypeSubject,
 				Conditions: types.StrategyConditions{
 					JWTClaims: []types.JWTClaimCondition{
@@ -216,7 +218,7 @@ func TestCustomStrategyBackendWorksInMultiStrategyService(t *testing.T) {
 	res, err := svc.ResolveEntity(t.Context(), "ent-1", types.JWTClaims{"sub": "sarah.chen"})
 	require.NoError(t, err)
 	assert.Equal(t, "person:sarah.chen", res.Claims["resolved_subject"])
-	assert.Equal(t, "SI-G", res.Claims["compartment"])
+	assert.Equal(t, "restricted", res.Claims["compartment"])
 }
 
 func TestChainTransformerRegistryAndWrapper(t *testing.T) {
@@ -232,6 +234,7 @@ func TestChainTransformerRegistryAndWrapper(t *testing.T) {
 	}), pkgers.ErrEmptyName)
 	require.ErrorIs(t, pkgers.RegisterChainTransformer(customName, nil), pkgers.ErrNilFactory)
 
+	t.Cleanup(func() { pkgers.UnregisterChainTransformerForTest(customName) })
 	err := pkgers.RegisterChainTransformer(customName, func(cfg map[string]any) (pkgers.ChainTransformer, error) {
 		suffix, _ := cfg["suffix"].(string)
 		return funcChainTransformer{
@@ -290,32 +293,58 @@ func TestChainTransformerRegistryAndWrapper(t *testing.T) {
 	})
 	require.Error(t, err)
 	assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
-	assert.ErrorIs(t, err, sentinelErr)
+	require.ErrorIs(t, err, sentinelErr)
+
+	// A transformer returning (nil, nil) is an internal error, not a silently dropped chain.
+	nilChain := pkgers.WrapWithChainTransformers(base, funcChainTransformer{
+		name: "nil-chain",
+		fn: func(context.Context, string, *entity.EntityChain) (*entity.EntityChain, error) {
+			return nil, nil //nolint:nilnil // exercises the nil-chain guard
+		},
+	})
+	_, err = nilChain.CreateEntityChainsFromTokens(t.Context(), &ersV2.CreateEntityChainsFromTokensRequest{
+		Tokens: []*entity.Token{{EphemeralId: "tok-0", Jwt: "ignored"}},
+	})
+	require.Error(t, err)
+	assert.Equal(t, connect.CodeInternal, connect.CodeOf(err))
+	assert.Contains(t, err.Error(), `"nil-chain"`)
 }
 
 func TestRegistriesConcurrentSafety(t *testing.T) {
 	const workers = 16
 	var wg sync.WaitGroup
 
+	names := func(idx int) (string, string, string) {
+		return fmt.Sprintf("concurrent-provider-%s-%d", t.Name(), idx),
+			fmt.Sprintf("concurrent-backend-%s-%d", t.Name(), idx),
+			fmt.Sprintf("concurrent-transformer-%s-%d", t.Name(), idx)
+	}
+	t.Cleanup(func() {
+		for i := range workers {
+			pName, bName, tName := names(i)
+			pkgers.UnregisterProviderForTest(pName)
+			pkgers.UnregisterStrategyBackendForTest(bName)
+			pkgers.UnregisterChainTransformerForTest(tName)
+		}
+	})
+
 	for i := range workers {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
-			pName := fmt.Sprintf("concurrent-provider-%s-%d", t.Name(), idx)
+			pName, bName, tName := names(idx)
 			_ = pkgers.RegisterProvider(pName, func(pkgers.ProviderParams) (pkgers.Provider, pkgers.HTTPHandlerRegistrar, error) {
 				return &stubERSProvider{}, nil, nil
 			})
 			_, _ = pkgers.LookupProvider(pName)
 			_ = pkgers.RegisteredProviders()
 
-			bName := fmt.Sprintf("concurrent-backend-%s-%d", t.Name(), idx)
 			_ = pkgers.RegisterStrategyBackend(bName, func(context.Context, string, map[string]any) (types.Provider, error) {
 				return &customStrategyBackend{name: bName, backendTyp: bName}, nil
 			})
 			_, _ = pkgers.LookupStrategyBackend(bName)
 			_ = pkgers.RegisteredStrategyBackends()
 
-			tName := fmt.Sprintf("concurrent-transformer-%s-%d", t.Name(), idx)
 			_ = pkgers.RegisterChainTransformer(tName, func(map[string]any) (pkgers.ChainTransformer, error) {
 				return funcChainTransformer{name: tName}, nil
 			})

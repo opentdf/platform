@@ -585,8 +585,9 @@ identity provider does not normalize the case of the claims your subject mapping
 | `unicode_fold` | Unicode simple case folding (Go `strings.EqualFold`) on both sides. |
 
 Both folding modes widen matching: `IN` and `IN_CONTAINS` conditions match more claim values,
-and `NOT_IN` conditions match fewer. Non-string claims (numbers, booleans) never match a
-condition value when folding is on.
+and `NOT_IN` conditions match fewer. For `IN`, `NOT_IN`, and dynamic value resolvers, non-string
+claims (numbers, booleans) never match a condition value when folding is on; `IN_CONTAINS`
+stringifies claim values before substring matching.
 
 `unicode_fold` is not ASCII-only. It folds characters from other scripts onto ASCII letters,
 for example U+017F (LATIN SMALL LETTER LONG S) onto `s` and U+212A (KELVIN SIGN) onto `k`, so a

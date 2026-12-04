@@ -305,106 +305,15 @@ func (a Authentication) MuxHandler(handler http.Handler) http.Handler {
 	})
 }
 
-<<<<<<< HEAD
-// UnaryServerInterceptor is a grpc interceptor that verifies the token in the metadata
-func (a Authentication) ConnectUnaryServerInterceptor() connect.UnaryInterceptorFunc {
-	interceptor := func(next connect.UnaryFunc) connect.UnaryFunc {
-		return connect.UnaryFunc(func(
-			ctx context.Context,
-			req connect.AnyRequest,
-		) (connect.AnyResponse, error) {
-			// if the token is already in the context, skip the interceptor
-			if ctxAuth.GetAccessTokenFromContext(ctx, a.logger) != nil {
-				return next(ctx, req)
-			}
-
-			log := a.logger
-
-			ri := receiverInfo{
-				u: []string{req.Spec().Procedure},
-				m: []string{http.MethodPost},
-			}
-
-			ri.u = append(ri.u, a.lookupGatewayPaths(ctx, req.Spec().Procedure, req.Header())...)
-
-			// Interceptor Logic
-			// Allow health checks and other public routes to pass through
-			if slices.ContainsFunc(a.publicRoutes, a.isPublicRoute(req.Spec().Procedure)) { //nolint:contextcheck // There is no way to pass a context here
-				return next(ctx, req)
-			}
-
-			header := req.Header()["Authorization"]
-			if len(header) < 1 {
-				return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("missing authorization header"))
-			}
-
-			// parse the rpc method
-			p := strings.Split(req.Spec().Procedure, "/")
-			resource := p[1] + "/" + p[2]
-			action := getAction(p[2])
-
-			token, ctxWithJWK, err := a.checkToken(
-				ctx,
-				header,
-				ri,
-				req.Header()["Dpop"],
-			)
-			if err != nil {
-				return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("unauthenticated"))
-			}
-
-			clientID, err := a.getClientIDFromToken(ctxWithJWK, token)
-			if err != nil {
-				log.WarnContext(
-					ctxWithJWK,
-					"could not determine client ID from token",
-					slog.Any("err", err),
-				)
-			} else {
-				log = log.
-					With("client_id", clientID).
-					With("configured_client_id_claim_name", a.oidcConfiguration.Policy.ClientIDClaim)
-				ctxWithJWK = ctxAuth.EnrichIncomingContextMetadataWithAuthn(ctxWithJWK, log, clientID)
-			}
-
-			// Check if the token is allowed to access the resource
-			if allowed, err := a.enforcer.Enforce(token, resource, action); err != nil {
-				if err.Error() == "permission denied" {
-					log.WarnContext(
-						ctxWithJWK,
-						"permission denied",
-						slog.String("azp", token.Subject()),
-						slog.Any("error", err),
-					)
-					return nil, connect.NewError(connect.CodePermissionDenied, errors.New("permission denied"))
-				}
-				return nil, err
-			} else if !allowed {
-				log.WarnContext(ctxWithJWK, "permission denied", slog.String("azp", token.Subject()))
-				return nil, connect.NewError(connect.CodePermissionDenied, errors.New("permission denied"))
-			}
-
-			return next(ctxWithJWK, req)
-		})
-	}
-	return connect.UnaryInterceptorFunc(interceptor)
-}
-
-=======
-// connectInterceptor adapts unary and streaming-handler wrap functions into a
-// connect.Interceptor so the same authN/authz applies to unary and
-// streaming/bidi RPCs. Streaming client calls pass through unchanged because
-// these are server-side interceptors.
-//
-// See the Connect protocol for the stream/handler distinction:
-// https://connectrpc.com/docs/protocol/
+// connectInterceptor adds server-side streaming coverage while keeping outgoing
+// streaming clients unchanged.
 type connectInterceptor struct {
-	unary  func(connect.UnaryFunc) connect.UnaryFunc
+	unary  connect.UnaryInterceptorFunc
 	stream func(connect.StreamingHandlerFunc) connect.StreamingHandlerFunc
 }
 
 func (i connectInterceptor) WrapUnary(next connect.UnaryFunc) connect.UnaryFunc {
-	return i.unary(next)
+	return i.unary.WrapUnary(next)
 }
 
 func (i connectInterceptor) WrapStreamingClient(next connect.StreamingClientFunc) connect.StreamingClientFunc {
@@ -415,48 +324,18 @@ func (i connectInterceptor) WrapStreamingHandler(next connect.StreamingHandlerFu
 	return i.stream(next)
 }
 
-// ConnectAuthNInterceptor authenticates Connect requests and enriches the
-// request context with configured token claims needed by later middleware. It
-// covers unary, streaming, and bidi RPCs; streaming RPCs are authenticated once
-// at stream establishment.
-func (a Authentication) ConnectAuthNInterceptor() connect.Interceptor {
+// ConnectServerInterceptor authenticates and authorizes unary, streaming, and
+// bidirectional RPCs. Streams are checked at establishment, before the handler
+// reads any messages. Authorization uses the RPC procedure and existing Casbin
+// policy; it does not depend on the contents of stream messages.
+func (a Authentication) ConnectServerInterceptor() connect.Interceptor {
 	return connectInterceptor{
-		unary: func(next connect.UnaryFunc) connect.UnaryFunc {
-			return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
-				ctx, cerr := a.authenticateConnect(ctx, req.Spec().Procedure, req.HTTPMethod(), req.Header())
-				if cerr != nil {
-					return nil, cerr
-				}
-
-				// Always send a fresh nonce in successful responses when nonces are enabled.
-				// Wrap next so the DPoP-Nonce header is set on the response, not the outgoing client context.
-				if publicRoute, _ := ctxAuth.PublicRouteFromContext(ctx); !publicRoute && a.dpopNonceManager.requireNonce {
-					originalNext := next
-					next = func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
-						res, err := originalNext(ctx, req)
-						if err != nil {
-							var connectErr *connect.Error
-							if errors.As(err, &connectErr) {
-								connectErr.Meta().Set("DPoP-Nonce", a.dpopNonceManager.getCurrentNonce())
-							}
-							return nil, err
-						}
-						res.Header().Set("DPoP-Nonce", a.dpopNonceManager.getCurrentNonce())
-						return res, nil
-					}
-				}
-				return next(ctx, req)
-			}
-		},
+		unary: a.ConnectUnaryServerInterceptor(),
 		stream: func(next connect.StreamingHandlerFunc) connect.StreamingHandlerFunc {
 			return func(ctx context.Context, conn connect.StreamingHandlerConn) error {
-				// Streaming RPCs are always POST and expose no HTTPMethod on the conn.
-				ctx, cerr := a.authenticateConnect(ctx, conn.Spec().Procedure, http.MethodPost, conn.RequestHeader())
-				if cerr != nil {
-					return cerr
-				}
-				if publicRoute, _ := ctxAuth.PublicRouteFromContext(ctx); !publicRoute && a.dpopNonceManager.requireNonce {
-					conn.ResponseHeader().Set("DPoP-Nonce", a.dpopNonceManager.getCurrentNonce())
+				ctx, err := a.authenticateAndAuthorizeConnect(ctx, conn.Spec().Procedure, conn.RequestHeader())
+				if err != nil {
+					return err
 				}
 				return next(ctx, conn)
 			}
@@ -464,109 +343,25 @@ func (a Authentication) ConnectAuthNInterceptor() connect.Interceptor {
 	}
 }
 
-// ConnectAuthZInterceptor authorizes Connect requests using the token and
-// configured claims already stored in the request context. It covers unary,
-// streaming, and bidi RPCs; streaming RPCs are authorized once at stream
-// establishment.
-//
-// Streaming RPCs have no request message available at establishment, so
-// resource-dimension resolvers cannot run and authorization is procedure-level
-// only. Dimension-scoped v2 policy therefore fails closed for streams unless the
-// policy explicitly allows wildcard dimensions, mirroring the raw-HTTP MuxHandler.
-func (a Authentication) ConnectAuthZInterceptor() connect.Interceptor {
-	return connectInterceptor{
-		unary: func(next connect.UnaryFunc) connect.UnaryFunc {
-			return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
-				if publicRoute, ok := ctxAuth.PublicRouteFromContext(ctx); ok && publicRoute {
-					return next(ctx, req)
-				}
-
-				token := ctxAuth.GetAccessTokenFromContext(ctx, a.logger)
-				if token == nil {
-					return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("missing access token in context"))
-				}
-
-				roleReq, err := roleRequestForConnectProcedure(a.oidcConfiguration.Issuer, req.Spec().Procedure)
-				if err != nil {
-					return nil, connect.NewError(connect.CodeInvalidArgument, err)
-				}
-
-				log := a.logger
-				handlerCtx, cerr := a.finalizeAuthzDecision(ctx, log, token, a.authorize(ctx, log, token, req, roleReq.Action))
-				if cerr != nil {
-					return nil, cerr
-				}
-				return next(handlerCtx, req)
+// ConnectUnaryServerInterceptor authenticates and authorizes unary RPCs. Use
+// ConnectServerInterceptor when registering external handlers so streaming RPCs
+// are protected as well.
+func (a Authentication) ConnectUnaryServerInterceptor() connect.UnaryInterceptorFunc {
+	return func(next connect.UnaryFunc) connect.UnaryFunc {
+		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
+			// Preserve the existing trusted-context behavior for unary IPC callers.
+			if ctxAuth.GetAccessTokenFromContext(ctx, a.logger) != nil {
+				return next(ctx, req)
 			}
-		},
-		stream: func(next connect.StreamingHandlerFunc) connect.StreamingHandlerFunc {
-			return func(ctx context.Context, conn connect.StreamingHandlerConn) error {
-				if publicRoute, ok := ctxAuth.PublicRouteFromContext(ctx); ok && publicRoute {
-					return next(ctx, conn)
-				}
-
-				token := ctxAuth.GetAccessTokenFromContext(ctx, a.logger)
-				if token == nil {
-					return connect.NewError(connect.CodeUnauthenticated, errors.New("missing access token in context"))
-				}
-
-				procedure := conn.Spec().Procedure
-				roleReq, err := roleRequestForConnectProcedure(a.oidcConfiguration.Issuer, procedure)
-				if err != nil {
-					return connect.NewError(connect.CodeInvalidArgument, err)
-				}
-
-				log := a.logger
-				handlerCtx, cerr := a.finalizeAuthzDecision(ctx, log, token, a.authorizeProcedure(ctx, log, token, procedure, roleReq.Action))
-				if cerr != nil {
-					return cerr
-				}
-				return next(handlerCtx, conn)
+			ctx, err := a.authenticateAndAuthorizeConnect(ctx, req.Spec().Procedure, req.Header())
+			if err != nil {
+				return nil, err
 			}
-		},
+			return next(ctx, req)
+		}
 	}
 }
 
-func permissionDeniedDecisionLogAttrs(token jwt.Token, decision *internalauthz.Decision, err error) []any {
-	attrs := []any{slog.String("azp", token.Subject())}
-
-	if decision != nil && decision.Metadata.GroupsClaim != "" {
-		attrs = append(attrs, slog.Group(
-			"casbin_authz",
-			slog.String(casbinAuthzConfiguredGroupsClaimKey, decision.Metadata.GroupsClaim),
-		))
-	}
-
-	if decision != nil {
-		attrs = append(
-			attrs,
-			slog.String("mode", string(decision.Mode)),
-			slog.String("reason", decision.Reason),
-		)
-	}
-
-	if err != nil {
-		attrs = append(attrs, slog.Any("error", err))
-	}
-
-	return attrs
-}
-
-func roleRequestForConnectProcedure(issuer, procedure string) (authz.RoleRequest, error) {
-	parts := strings.Split(procedure, "/")
-	if len(parts) < 3 || parts[1] == "" || parts[2] == "" {
-		return authz.RoleRequest{}, fmt.Errorf("invalid connect procedure %q", procedure)
-	}
-
-	method := parts[2]
-	return authz.RoleRequest{
-		Issuer:   issuer,
-		Resource: path.Join(parts[1], method),
-		Action:   getAction(method),
-	}, nil
-}
-
->>>>>>> f515dda (feat(authz): wrap streaming/bidi handlers in Connect authN/authz interceptors (#3867))
 // IPCMetadataClientInterceptor transfers gRPC outgoing metadata to Connect request headers for IPC calls
 func IPCMetadataClientInterceptor(log *logger.Logger) connect.UnaryInterceptorFunc {
 	return connect.UnaryInterceptorFunc(func(next connect.UnaryFunc) connect.UnaryFunc {
@@ -635,58 +430,34 @@ func (a Authentication) IPCUnaryServerInterceptor() connect.UnaryInterceptorFunc
 	return connect.UnaryInterceptorFunc(interceptor)
 }
 
-<<<<<<< HEAD
-=======
-// authzResult holds the result of an authorization check
-type authzResult struct {
-	decision        *internalauthz.Decision
-	resourceContext *internalauthz.ResolverContext // Cached resolver data for handler reuse
-	err             error
-	errCode         connect.Code
-}
-
-// authenticateConnect performs JWT/DPoP authentication for a Connect request
-// given its procedure and headers, returning a context enriched with the
-// configured token claims needed by later middleware. httpMethod is
-// http.MethodPost for streaming RPCs, which have no other method. On failure it
-// returns a *connect.Error carrying any DPoP nonce/proof challenge metadata.
-//
-// Public routes short-circuit: the returned context records the public-route
-// flag (retrievable via ctxAuth.PublicRouteFromContext) and no token is required.
-func (a Authentication) authenticateConnect(ctx context.Context, procedure, httpMethod string, header http.Header) (context.Context, *connect.Error) {
-	publicRoute := slices.ContainsFunc(a.publicRoutes, a.isPublicRoute(procedure))
-	ctx = ctxAuth.ContextWithPublicRoute(ctx, publicRoute)
-	if publicRoute {
-		return ctx, nil
-	}
-
+// authenticateAndAuthorizeConnect shares the 0.11 JWT/DPoP validation and Casbin
+// procedure authorization between unary and streaming handlers. Streaming RPCs
+// are always POST, matching this release's unary DPoP method handling.
+func (a Authentication) authenticateAndAuthorizeConnect(ctx context.Context, procedure string, header http.Header) (context.Context, error) {
 	log := a.logger
 
-	host := header.Get("Host")
-	// Build the acceptable htu values with the same normalization the SDK
-	// applies when signing its proof (lowercased host, default ports
-	// stripped) so the exact-string htu comparison in matchHTU succeeds.
-	// Both schemes are offered because the interceptor cannot observe the
-	// wire scheme here.
 	ri := receiverInfo{
-		u: []string{
-			originFromHost(host, false) + procedure,
-			originFromHost(host, true) + procedure,
-		},
-		m: []string{httpMethod},
+		u: []string{procedure},
+		m: []string{http.MethodPost},
 	}
-	log.DebugContext(
-		ctx, "dpop receiverInfo set (connect interceptor)",
-		slog.Any("expected_htm", ri.m),
-		slog.Any("expected_htu", ri.u),
-		slog.String("procedure", procedure),
-		slog.String("connect_http_method", httpMethod),
-	)
+
+	ri.u = append(ri.u, a.lookupGatewayPaths(ctx, procedure, header)...)
+
+	// Interceptor Logic
+	// Allow health checks and other public routes to pass through
+	if slices.ContainsFunc(a.publicRoutes, a.isPublicRoute(procedure)) {
+		return ctx, nil
+	}
 
 	authHeader := header["Authorization"]
 	if len(authHeader) < 1 {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("missing authorization header"))
 	}
+
+	// parse the rpc method
+	p := strings.Split(procedure, "/")
+	resource := p[1] + "/" + p[2]
+	action := getAction(p[2])
 
 	token, ctxWithJWK, err := a.checkToken(
 		ctx,
@@ -695,29 +466,10 @@ func (a Authentication) authenticateConnect(ctx context.Context, procedure, http
 		header["Dpop"],
 	)
 	if err != nil {
-		// Check if this is a nonce error requiring a challenge
-		var nonceErr *DPoPNonceError
-		if errors.As(err, &nonceErr) {
-			nonce := a.dpopNonceManager.getCurrentNonce()
-			connectErr := connect.NewError(connect.CodeUnauthenticated, errors.New("unauthenticated"))
-			connectErr.Meta().Set("DPoP-Nonce", nonce)
-			connectErr.Meta().Set("WWW-Authenticate", `DPoP error="use_dpop_nonce"`)
-			return nil, connectErr
-		}
-		// Other DPoP proof failures get an invalid_dpop_proof challenge (RFC 9449 §7.1).
-		var proofErr *DPoPProofError
-		if errors.As(err, &proofErr) {
-			connectErr := connect.NewError(connect.CodeUnauthenticated, errors.New("unauthenticated"))
-			if a.dpopNonceManager.requireNonce {
-				connectErr.Meta().Set("DPoP-Nonce", a.dpopNonceManager.getCurrentNonce())
-			}
-			connectErr.Meta().Set("WWW-Authenticate", `DPoP error="invalid_dpop_proof"`)
-			return nil, connectErr
-		}
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("unauthenticated"))
 	}
 
-	clientID, err := a.subjectExtractor.ClientIDFromToken(ctxWithJWK, token)
+	clientID, err := a.getClientIDFromToken(ctxWithJWK, token)
 	if err != nil {
 		log.WarnContext(
 			ctxWithJWK,
@@ -729,184 +481,28 @@ func (a Authentication) authenticateConnect(ctx context.Context, procedure, http
 			With("client_id", clientID).
 			With("configured_client_id_claim_name", a.oidcConfiguration.Policy.ClientIDClaim)
 		ctxWithJWK = ctxAuth.EnrichIncomingContextMetadataWithAuthn(ctxWithJWK, log, clientID)
-		ctxWithJWK = authz.ContextWithClientID(ctxWithJWK, clientID)
 	}
 
-	roleReq, err := roleRequestForConnectProcedure(a.oidcConfiguration.Issuer, procedure)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, err)
-	}
-	ctxWithJWK, err = a.subjectExtractor.ContextWithClaims(ctxWithJWK, token, roleReq)
-	if err != nil {
-		log.WarnContext(ctxWithJWK, "role provider error", slog.Any("error", err))
-		return nil, connect.NewError(connect.CodeInternal, errors.New("role provider error"))
-	}
-	return ctxWithJWK, nil
-}
-
-// finalizeAuthzDecision inspects an authorization result and returns the context
-// to pass to the handler, or a *connect.Error when the check failed or access is
-// denied. On success it attaches any resolved resource context so the handler can
-// reuse it.
-func (a Authentication) finalizeAuthzDecision(ctx context.Context, log *logger.Logger, token jwt.Token, result authzResult) (context.Context, *connect.Error) {
-	if result.err != nil {
-		return nil, connect.NewError(result.errCode, result.err)
-	}
-
-	decision := result.decision
-	if !decision.Allowed {
-		log.WarnContext(
-			ctx, "permission denied",
-			permissionDeniedDecisionLogAttrs(token, decision, nil)...,
-		)
+	// Check if the token is allowed to access the resource
+	if allowed, err := a.enforcer.Enforce(token, resource, action); err != nil {
+		if err.Error() == "permission denied" {
+			log.WarnContext(
+				ctxWithJWK,
+				"permission denied",
+				slog.String("azp", token.Subject()),
+				slog.Any("error", err),
+			)
+			return nil, connect.NewError(connect.CodePermissionDenied, errors.New("permission denied"))
+		}
+		return nil, err
+	} else if !allowed {
+		log.WarnContext(ctxWithJWK, "permission denied", slog.String("azp", token.Subject()))
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("permission denied"))
 	}
 
-	log.DebugContext(
-		ctx, "authorization granted",
-		slog.String("mode", string(decision.Mode)),
-		slog.String("reason", decision.Reason),
-	)
-
-	if result.resourceContext != nil {
-		ctx = internalauthz.ContextWithResolverContext(ctx, result.resourceContext)
-	}
-	return ctx, nil
+	return ctxWithJWK, nil
 }
 
-// resolveResourceContext attempts to resolve authorization dimensions using a registered resolver.
-// Returns errNoResourceContext if no resolver is registered or if resolvers are not supported.
-func (a *Authentication) resolveResourceContext(
-	ctx context.Context,
-	log *logger.Logger,
-	req connect.AnyRequest,
-) (*internalauthz.ResolverContext, error) {
-	// Skip if resolver registry not available or authorizer doesn't support resource authorization
-	if a.authzResolverRegistry == nil || a.authorizer == nil || !a.authorizer.SupportsResourceAuthorization() {
-		return nil, errNoResourceContext
-	}
-
-	resolver, ok := a.authzResolverRegistry.Get(req.Spec().Procedure)
-	if !ok {
-		return nil, errNoResourceContext
-	}
-
-	resolvedCtx, err := resolver(ctx, req)
-	if err != nil {
-		log.WarnContext(
-			ctx, "authz resolver failed",
-			slog.String("procedure", req.Spec().Procedure),
-			slog.Any("error", err),
-		)
-		return nil, err
-	}
-
-	return &resolvedCtx, nil
-}
-
-// authorize performs the full authorization check for a unary request.
-// It builds the authorization request, resolves resource context if applicable,
-// and returns the authorization decision.
-func (a *Authentication) authorize(
-	ctx context.Context,
-	log *logger.Logger,
-	token jwt.Token,
-	req connect.AnyRequest,
-	action string,
-) authzResult {
-	// Defensive check: authorizer must be initialized
-	if a.authorizer == nil {
-		log.ErrorContext(ctx, "authorizer not initialized")
-		return authzResult{
-			err:     errors.New("authorization system not configured"),
-			errCode: connect.CodeInternal,
-		}
-	}
-
-	// Build authorization request
-	authzReq := &internalauthz.Request{
-		Token:  token,
-		RPC:    req.Spec().Procedure,
-		Action: action,
-	}
-
-	// Try to resolve resource context for fine-grained authorization
-	resourceCtx, resolveErr := a.resolveResourceContext(ctx, log, req)
-	if resolveErr != nil && !errors.Is(resolveErr, errNoResourceContext) {
-		return authzResult{
-			err:     errors.New("authorization context resolution failed"),
-			errCode: connect.CodePermissionDenied,
-		}
-	}
-	// Only set resource context if we actually resolved one (not errNoResourceContext)
-	if resolveErr == nil {
-		authzReq.ResourceContext = resourceCtx
-	}
-
-	result := a.decide(ctx, log, authzReq)
-	if result.err == nil {
-		result.resourceContext = resourceCtx // Pass resolved data to handler for cache reuse
-	}
-	return result
-}
-
-// authorizeProcedure performs procedure-level authorization without resolving
-// resource dimensions. It is used where no request message is available (e.g.
-// streaming RPCs at stream establishment), so dimension-scoped v2 policy fails
-// closed unless the policy explicitly allows wildcard dimensions.
-func (a *Authentication) authorizeProcedure(
-	ctx context.Context,
-	log *logger.Logger,
-	token jwt.Token,
-	procedure, action string,
-) authzResult {
-	// Defensive check: authorizer must be initialized
-	if a.authorizer == nil {
-		log.ErrorContext(ctx, "authorizer not initialized")
-		return authzResult{
-			err:     errors.New("authorization system not configured"),
-			errCode: connect.CodeInternal,
-		}
-	}
-
-	return a.decide(ctx, log, &internalauthz.Request{
-		Token:  token,
-		RPC:    procedure,
-		Action: action,
-	})
-}
-
-// decide runs the authorizer for the given request and normalizes its output
-// (transport errors and nil decisions) into an authzResult.
-func (a *Authentication) decide(ctx context.Context, log *logger.Logger, authzReq *internalauthz.Request) authzResult {
-	decision, authzErr := a.authorizer.Authorize(ctx, authzReq)
-	if authzErr != nil {
-		log.ErrorContext(
-			ctx, "authorization error",
-			slog.Any("error", authzErr),
-			slog.String("procedure", authzReq.RPC),
-		)
-		return authzResult{
-			err:     errors.New("authorization system error"),
-			errCode: connect.CodeInternal,
-		}
-	}
-	if decision == nil {
-		log.ErrorContext(
-			ctx, "authorization error",
-			slog.String("error", "authorizer returned nil decision"),
-			slog.String("procedure", authzReq.RPC),
-		)
-		return authzResult{
-			err:     errors.New("authorization system error"),
-			errCode: connect.CodeInternal,
-		}
-	}
-
-	return authzResult{decision: decision}
-}
-
->>>>>>> f515dda (feat(authz): wrap streaming/bidi handlers in Connect authN/authz interceptors (#3867))
 // getAction returns the action based on the rpc name
 func getAction(method string) string {
 	switch {

@@ -5507,7 +5507,7 @@ string</p></td>
                   <td><p>category of the entity these entitlements belong to; unspecified for registered resources
 and entities whose category was not provided </p></td>
                 </tr>
-
+              
             </tbody>
           </table>
 
@@ -9752,6 +9752,18 @@ Subject mappings to associate with the newly created attribute value. </p></td>
                 </tr>
               
                 <tr>
+                  <td>position</td>
+                  <td><a href="#int32">int32</a></td>
+                  <td>optional</td>
+                  <td><p>Optional
+0-based index at which to insert the new value in a HIERARCHY attribute definition&#39;s
+value order, where 0 is the highest rank. When unset, the value is appended at the end
+(lowest rank). The index counts every value of the definition, including deactivated
+values, in the same order returned by GetAttribute. It must be between 0 and the current
+number of values (inclusive). Setting it on a non-HIERARCHY definition is rejected. </p></td>
+                </tr>
+              
+                <tr>
                   <td>metadata</td>
                   <td><a href="#common.MetadataMutable">common.MetadataMutable</a></td>
                   <td></td>
@@ -10323,7 +10335,7 @@ identity is populated; grants, keys, and metadata are not. </p></td>
                   <td>repeated</td>
                   <td><p>Dynamic mappings for this definition, for evaluation by the PDP. </p></td>
                 </tr>
-
+              
             </tbody>
           </table>
 
@@ -10368,7 +10380,7 @@ identity is populated; grants, keys, and metadata are not. </p></td>
                   <td></td>
                   <td><p>Present for persisted values. Missing policy values have no active state. </p></td>
                 </tr>
-
+              
             </tbody>
           </table>
 

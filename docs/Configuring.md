@@ -543,6 +543,7 @@ Root level key `authorization`
 | `request_limits.decision_request_fulfillable_obligation_fqns_max` | Maximum fulfillable obligation FQNs allowed per Decision Request | `50` | |
 | `request_limits.get_decision_multi_resource_resources_max` | Maximum resources allowed in `GetDecisionMultiResourceRequest` | `1000` | |
 | `request_limits.get_decision_bulk_decision_requests_max` | Maximum decision requests allowed in `GetDecisionBulkRequest` | `200` | |
+| `subject_condition_case` | How string claims are compared with subject-condition values in `IN`, `IN_CONTAINS`, and `NOT_IN` conditions and in dynamic value resolvers: `exact`, `fold`, or `unicode_fold`. See [Subject-condition case folding](#subject-condition-case-folding). | `exact` | |
 
 #### Example: Authorization v1
 
@@ -568,7 +569,36 @@ services:
       decision_request_fulfillable_obligation_fqns_max: 50
       get_decision_multi_resource_resources_max: 1000
       get_decision_bulk_decision_requests_max: 200
+    subject_condition_case: exact
 ```
+
+#### Subject-condition case folding
+
+By default (`exact`), a claim value must match a subject-condition value byte for byte, so a
+claim `ENGINEERING` does not satisfy the condition value `engineering`. Use folding when the
+identity provider does not normalize the case of the claims your subject mappings use.
+
+| Value          | Behavior |
+| -------------- | -------- |
+| `exact`        | Exact, case-sensitive comparison (default). |
+| `fold`         | Folds ASCII letters only (`A-Z` and `a-z`) on both sides. Every other character must match exactly. Recommended when folding is needed. |
+| `unicode_fold` | Unicode simple case folding (Go `strings.EqualFold`) on both sides. |
+
+Both folding modes widen matching: `IN` and `IN_CONTAINS` conditions match more claim values,
+and `NOT_IN` conditions match fewer. For `IN`, `NOT_IN`, and dynamic value resolvers, non-string
+claims (numbers, booleans) never match a condition value when folding is on; `IN_CONTAINS`
+stringifies claim values before substring matching.
+
+`unicode_fold` is not ASCII-only. It folds characters from other scripts onto ASCII letters,
+for example U+017F (LATIN SMALL LETTER LONG S) onto `s` and U+212A (KELVIN SIGN) onto `k`, so a
+claim `ſecret` satisfies the condition value `secret`. Only use it when the compared claims are
+set by the identity provider, never with claims an end user can set (display names,
+self-registered usernames or email addresses).
+
+The setting applies to Authorization v2 only: `GetDecision`, `GetDecisionMultiResource`,
+`GetDecisionBulk`, `GetEntitlements`, and KAS decisions made through v2. Authorization v1 keeps
+exact matching, so v1 and v2 entitlements for the same entity can differ when folding is on.
+The service logs an `Info` message at startup when folding is enabled.
 
 ### Entity Resolution
 

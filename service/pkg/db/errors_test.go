@@ -85,6 +85,18 @@ func TestStatusifyErrorUnsafeUpdateKeyErrors(t *testing.T) {
 			code: connect.CodeInvalidArgument,
 			text: ErrorTextUnsafeUpdateKeyProviderConfigNotAllowed,
 		},
+		{
+			name: "hierarchy position on non-hierarchy attribute",
+			err:  ErrHierarchyPositionNonHierarchy,
+			code: connect.CodeInvalidArgument,
+			text: ErrorTextHierarchyPositionNonHierarchy,
+		},
+		{
+			name: "hierarchy position out of range",
+			err:  ErrHierarchyPositionOutOfRange,
+			code: connect.CodeInvalidArgument,
+			text: ErrorTextHierarchyPositionOutOfRange,
+		},
 	}
 
 	for _, tc := range testCases {

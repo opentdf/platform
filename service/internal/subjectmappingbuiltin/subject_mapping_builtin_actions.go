@@ -21,10 +21,11 @@ func EvaluateSubjectMappingMultipleEntitiesWithActions(
 	attributeMappings map[string]*attributes.GetAttributeValuesByFqnsResponse_AttributeAndValue,
 	entityRepresentations []*entityresolutionV2.EntityRepresentation,
 	l *slog.Logger,
+	opts ...EvalOption,
 ) (EntityIDsToEntitlements, error) {
 	results := make(map[string]AttributeValueFQNsToActions, len(entityRepresentations))
 	for _, er := range entityRepresentations {
-		entitlements, err := EvaluateSubjectMappingsWithActions(attributeMappings, er, l)
+		entitlements, err := EvaluateSubjectMappingsWithActions(attributeMappings, er, l, opts...)
 		if err != nil {
 			return nil, err
 		}
@@ -39,7 +40,9 @@ func EvaluateSubjectMappingsWithActions(
 	resolveableAttributes map[string]*attributes.GetAttributeValuesByFqnsResponse_AttributeAndValue,
 	entityRepresentation *entityresolutionV2.EntityRepresentation,
 	l *slog.Logger,
+	opts ...EvalOption,
 ) (AttributeValueFQNsToActions, error) {
+	cfg := buildEvalConfig(opts)
 	jsonEntities := entityRepresentation.GetAdditionalProps()
 	entitlementsSet := make(map[string][]*policy.Action)
 
@@ -54,7 +57,7 @@ func EvaluateSubjectMappingsWithActions(
 			for _, subjectMapping := range attributeAndValue.GetValue().GetSubjectMappings() {
 				subjectMappingResult := true
 				for _, subjectSet := range subjectMapping.GetSubjectConditionSet().GetSubjectSets() {
-					subjectSetConditionResult, err := EvaluateSubjectSet(subjectSet, flattenedEntity)
+					subjectSetConditionResult, err := evaluateSubjectSet(subjectSet, flattenedEntity, cfg)
 					if err != nil {
 						return nil, err
 					}

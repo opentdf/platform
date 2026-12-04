@@ -11,6 +11,7 @@ import (
 	"github.com/opentdf/platform/protocol/go/policy/attributes"
 	"github.com/opentdf/platform/protocol/go/policy/subjectmapping"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 )
 
@@ -701,6 +702,34 @@ func TestCreateAttributeValue_WithSubjectMappings_Request(t *testing.T) {
 			} else {
 				require.NoError(t, err)
 			}
+		})
+	}
+}
+
+func TestCreateAttributeValue_Position(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		position *int32
+		wantErr  bool
+	}{
+		{name: "unset", position: nil},
+		{name: "zero", position: proto.Int32(0)},
+		{name: "positive", position: proto.Int32(3)},
+		{name: "negative", position: proto.Int32(-1), wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := &attributes.CreateAttributeValueRequest{
+				AttributeId: validUUID,
+				Value:       validValue1,
+				Position:    tc.position,
+			}
+			err := getValidator().Validate(req)
+			if tc.wantErr {
+				require.Error(t, err)
+				require.Contains(t, err.Error(), "int32.gte")
+				return
+			}
+			require.NoError(t, err)
 		})
 	}
 }

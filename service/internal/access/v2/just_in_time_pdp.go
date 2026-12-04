@@ -22,6 +22,7 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"github.com/opentdf/platform/service/internal/access/v2/obligations"
+	"github.com/opentdf/platform/service/internal/subjectmappingbuiltin"
 	"github.com/opentdf/platform/service/logger"
 	"github.com/opentdf/platform/service/logger/audit"
 )
@@ -57,6 +58,7 @@ type JustInTimePDP struct {
 	allowDirectEntitlements       bool
 	allowDynamicValueMappings     bool
 	namespacedPolicy              bool
+	subjectConditionCaseMode      subjectmappingbuiltin.CaseMode
 }
 
 // NewJustInTimePDP loads registered resources and obligations, then uses either
@@ -69,7 +71,15 @@ func NewJustInTimePDP(
 	allowDirectEntitlements bool,
 	allowDynamicValueMappings bool,
 	namespacedPolicy bool,
+	opts ...PDPOption,
 ) (*JustInTimePDP, error) {
+	var options pdpOptions
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&options)
+		}
+	}
+
 	var err error
 
 	if sdk == nil {
@@ -88,6 +98,7 @@ func NewJustInTimePDP(
 		allowDirectEntitlements:   allowDirectEntitlements,
 		allowDynamicValueMappings: allowDynamicValueMappings,
 		namespacedPolicy:          namespacedPolicy,
+		subjectConditionCaseMode:  options.subjectConditionCaseMode,
 	}
 
 	// If no store is provided, have EntitlementPolicyRetriever fetch from policy services
@@ -390,7 +401,8 @@ func (p *JustInTimePDP) buildFullPolicyPDP(ctx context.Context) (*PolicyDecision
 	}
 	pdp, err := NewPolicyDecisionPoint(ctx, p.logger, allAttributes, allSubjectMappings,
 		p.registeredResources, p.allowDirectEntitlements, p.namespacedPolicy,
-		WithDynamicValueMappings(dynamicValueMappings, p.allowDynamicValueMappings))
+		WithDynamicValueMappings(dynamicValueMappings, p.allowDynamicValueMappings),
+		WithSubjectConditionCaseMode(p.subjectConditionCaseMode))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create full-policy decision point: %w", err)
 	}
@@ -430,6 +442,7 @@ func (p *JustInTimePDP) buildInnerPDP(ctx context.Context, valueFQNs []string) (
 		p.allowDirectEntitlements,
 		p.namespacedPolicy,
 		WithDynamicValueMappings(dynamicValueMappings, p.allowDynamicValueMappings),
+		WithSubjectConditionCaseMode(p.subjectConditionCaseMode),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request-scoped policy decision point: %w", err)

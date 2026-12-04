@@ -66,6 +66,7 @@ type PolicyDecisionPoint struct {
 	allowDirectEntitlements            bool
 	allowDynamicValueMappings          bool
 	namespacedPolicy                   bool
+	subjectConditionCaseMode           subjectmappingbuiltin.CaseMode
 }
 
 var (
@@ -81,6 +82,7 @@ var (
 type pdpOptions struct {
 	dynamicValueMappings      []*policy.DynamicValueMapping
 	allowDynamicValueMappings bool
+	subjectConditionCaseMode  subjectmappingbuiltin.CaseMode
 }
 
 // PDPOption configures optional PolicyDecisionPoint behavior.
@@ -92,6 +94,17 @@ func WithDynamicValueMappings(mappings []*policy.DynamicValueMapping, allow bool
 	return func(o *pdpOptions) {
 		o.dynamicValueMappings = mappings
 		o.allowDynamicValueMappings = allow
+	}
+}
+
+// WithSubjectConditionCaseMode sets how string claim values are compared for IN,
+// IN_CONTAINS, and NOT_IN subject conditions and dynamic value resolvers. The default,
+// subjectmappingbuiltin.CaseExact, keeps exact byte-for-byte comparison. Folding modes widen
+// IN and IN_CONTAINS matching; see subjectmappingbuiltin.CaseFoldUnicode for the
+// cross-script risk of Unicode folding.
+func WithSubjectConditionCaseMode(mode subjectmappingbuiltin.CaseMode) PDPOption {
+	return func(o *pdpOptions) {
+		o.subjectConditionCaseMode = mode
 	}
 }
 
@@ -111,7 +124,9 @@ func NewPolicyDecisionPoint(
 ) (*PolicyDecisionPoint, error) {
 	var options pdpOptions
 	for _, opt := range opts {
-		opt(&options)
+		if opt != nil {
+			opt(&options)
+		}
 	}
 	allDynamicValueMappings := options.dynamicValueMappings
 	allowDynamicValueMappings := options.allowDynamicValueMappings
@@ -234,6 +249,7 @@ func NewPolicyDecisionPoint(
 		allowDirectEntitlements:            allowDirectEntitlements,
 		allowDynamicValueMappings:          allowDynamicValueMappings,
 		namespacedPolicy:                   namespacedPolicy,
+		subjectConditionCaseMode:           options.subjectConditionCaseMode,
 	}
 	return pdp, nil
 }
@@ -332,7 +348,8 @@ func (p *PolicyDecisionPoint) GetDecision(
 	l.DebugContext(ctx, "filtered to only entitlements relevant to decisioning", slog.Int("decisionable_attribute_values_count", len(decisionableAttributes)))
 
 	// Resolve them to their entitled FQNs and the actions available on each
-	entitledFQNsToActions, err := subjectmappingbuiltin.EvaluateSubjectMappingsWithActions(decisionableAttributes, entityRepresentation, l.Logger)
+	evalOpts := p.subjectMappingEvalOptions()
+	entitledFQNsToActions, err := subjectmappingbuiltin.EvaluateSubjectMappingsWithActions(decisionableAttributes, entityRepresentation, l.Logger, evalOpts...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("error evaluating subject mappings for entitlement: %w", err)
 	}
@@ -389,6 +406,7 @@ func (p *PolicyDecisionPoint) GetDecision(
 			decisionableAttributes,
 			entityRepresentation,
 			l.Logger,
+			evalOpts...,
 		)
 		if err != nil {
 			return nil, nil, fmt.Errorf("%w: %w", ErrDynamicValueMappingEvaluation, err)
@@ -572,7 +590,7 @@ func (p *PolicyDecisionPoint) GetEntitlements(
 	}
 
 	// Resolve them to their entitled FQNs and the actions available on each
-	entityIDsToFQNsToActions, err := subjectmappingbuiltin.EvaluateSubjectMappingMultipleEntitiesWithActions(entitleableAttributes, entityRepresentations, l.Logger)
+	entityIDsToFQNsToActions, err := subjectmappingbuiltin.EvaluateSubjectMappingMultipleEntitiesWithActions(entitleableAttributes, entityRepresentations, l.Logger, p.subjectMappingEvalOptions()...)
 	if err != nil {
 		return nil, fmt.Errorf("error evaluating subject mappings for entitlement: %w", err)
 	}
@@ -688,6 +706,13 @@ func (p *PolicyDecisionPoint) GetEntitlementsRegisteredResource(
 	)
 
 	return result, nil
+}
+
+func (p *PolicyDecisionPoint) subjectMappingEvalOptions() []subjectmappingbuiltin.EvalOption {
+	if p.subjectConditionCaseMode == subjectmappingbuiltin.CaseExact {
+		return nil
+	}
+	return []subjectmappingbuiltin.EvalOption{subjectmappingbuiltin.WithCaseMode(p.subjectConditionCaseMode)}
 }
 
 // isDeactivatedValueFQN reports whether the value FQN, or the definition owning it, is deactivated.

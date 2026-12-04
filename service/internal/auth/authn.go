@@ -305,88 +305,61 @@ func (a Authentication) MuxHandler(handler http.Handler) http.Handler {
 	})
 }
 
-// UnaryServerInterceptor is a grpc interceptor that verifies the token in the metadata
+// connectInterceptor adds server-side streaming coverage while keeping outgoing
+// streaming clients unchanged.
+type connectInterceptor struct {
+	unary  connect.UnaryInterceptorFunc
+	stream func(connect.StreamingHandlerFunc) connect.StreamingHandlerFunc
+}
+
+func (i connectInterceptor) WrapUnary(next connect.UnaryFunc) connect.UnaryFunc {
+	return i.unary.WrapUnary(next)
+}
+
+func (i connectInterceptor) WrapStreamingClient(next connect.StreamingClientFunc) connect.StreamingClientFunc {
+	return next
+}
+
+func (i connectInterceptor) WrapStreamingHandler(next connect.StreamingHandlerFunc) connect.StreamingHandlerFunc {
+	return i.stream(next)
+}
+
+// ConnectServerInterceptor authenticates and authorizes unary, streaming, and
+// bidirectional RPCs. Streams are checked at establishment, before the handler
+// reads any messages. Authorization uses the RPC procedure and existing Casbin
+// policy; it does not depend on the contents of stream messages.
+func (a Authentication) ConnectServerInterceptor() connect.Interceptor {
+	return connectInterceptor{
+		unary: a.ConnectUnaryServerInterceptor(),
+		stream: func(next connect.StreamingHandlerFunc) connect.StreamingHandlerFunc {
+			return func(ctx context.Context, conn connect.StreamingHandlerConn) error {
+				ctx, err := a.authenticateAndAuthorizeConnect(ctx, conn.Spec().Procedure, conn.RequestHeader())
+				if err != nil {
+					return err
+				}
+				return next(ctx, conn)
+			}
+		},
+	}
+}
+
+// ConnectUnaryServerInterceptor authenticates and authorizes unary RPCs. Use
+// ConnectServerInterceptor when registering external handlers so streaming RPCs
+// are protected as well.
 func (a Authentication) ConnectUnaryServerInterceptor() connect.UnaryInterceptorFunc {
-	interceptor := func(next connect.UnaryFunc) connect.UnaryFunc {
-		return connect.UnaryFunc(func(
-			ctx context.Context,
-			req connect.AnyRequest,
-		) (connect.AnyResponse, error) {
-			// if the token is already in the context, skip the interceptor
+	return func(next connect.UnaryFunc) connect.UnaryFunc {
+		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
+			// Preserve the existing trusted-context behavior for unary IPC callers.
 			if ctxAuth.GetAccessTokenFromContext(ctx, a.logger) != nil {
 				return next(ctx, req)
 			}
-
-			log := a.logger
-
-			ri := receiverInfo{
-				u: []string{req.Spec().Procedure},
-				m: []string{http.MethodPost},
-			}
-
-			ri.u = append(ri.u, a.lookupGatewayPaths(ctx, req.Spec().Procedure, req.Header())...)
-
-			// Interceptor Logic
-			// Allow health checks and other public routes to pass through
-			if slices.ContainsFunc(a.publicRoutes, a.isPublicRoute(req.Spec().Procedure)) { //nolint:contextcheck // There is no way to pass a context here
-				return next(ctx, req)
-			}
-
-			header := req.Header()["Authorization"]
-			if len(header) < 1 {
-				return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("missing authorization header"))
-			}
-
-			// parse the rpc method
-			p := strings.Split(req.Spec().Procedure, "/")
-			resource := p[1] + "/" + p[2]
-			action := getAction(p[2])
-
-			token, ctxWithJWK, err := a.checkToken(
-				ctx,
-				header,
-				ri,
-				req.Header()["Dpop"],
-			)
+			ctx, err := a.authenticateAndAuthorizeConnect(ctx, req.Spec().Procedure, req.Header())
 			if err != nil {
-				return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("unauthenticated"))
-			}
-
-			clientID, err := a.getClientIDFromToken(ctxWithJWK, token)
-			if err != nil {
-				log.WarnContext(
-					ctxWithJWK,
-					"could not determine client ID from token",
-					slog.Any("err", err),
-				)
-			} else {
-				log = log.
-					With("client_id", clientID).
-					With("configured_client_id_claim_name", a.oidcConfiguration.Policy.ClientIDClaim)
-				ctxWithJWK = ctxAuth.EnrichIncomingContextMetadataWithAuthn(ctxWithJWK, log, clientID)
-			}
-
-			// Check if the token is allowed to access the resource
-			if allowed, err := a.enforcer.Enforce(token, resource, action); err != nil {
-				if err.Error() == "permission denied" {
-					log.WarnContext(
-						ctxWithJWK,
-						"permission denied",
-						slog.String("azp", token.Subject()),
-						slog.Any("error", err),
-					)
-					return nil, connect.NewError(connect.CodePermissionDenied, errors.New("permission denied"))
-				}
 				return nil, err
-			} else if !allowed {
-				log.WarnContext(ctxWithJWK, "permission denied", slog.String("azp", token.Subject()))
-				return nil, connect.NewError(connect.CodePermissionDenied, errors.New("permission denied"))
 			}
-
-			return next(ctxWithJWK, req)
-		})
+			return next(ctx, req)
+		}
 	}
-	return connect.UnaryInterceptorFunc(interceptor)
 }
 
 // IPCMetadataClientInterceptor transfers gRPC outgoing metadata to Connect request headers for IPC calls
@@ -455,6 +428,79 @@ func (a Authentication) IPCUnaryServerInterceptor() connect.UnaryInterceptorFunc
 		})
 	}
 	return connect.UnaryInterceptorFunc(interceptor)
+}
+
+// authenticateAndAuthorizeConnect shares the 0.11 JWT/DPoP validation and Casbin
+// procedure authorization between unary and streaming handlers. Streaming RPCs
+// are always POST, matching this release's unary DPoP method handling.
+func (a Authentication) authenticateAndAuthorizeConnect(ctx context.Context, procedure string, header http.Header) (context.Context, error) {
+	log := a.logger
+
+	ri := receiverInfo{
+		u: []string{procedure},
+		m: []string{http.MethodPost},
+	}
+
+	ri.u = append(ri.u, a.lookupGatewayPaths(ctx, procedure, header)...)
+
+	// Interceptor Logic
+	// Allow health checks and other public routes to pass through
+	if slices.ContainsFunc(a.publicRoutes, a.isPublicRoute(procedure)) {
+		return ctx, nil
+	}
+
+	authHeader := header["Authorization"]
+	if len(authHeader) < 1 {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("missing authorization header"))
+	}
+
+	// parse the rpc method
+	p := strings.Split(procedure, "/")
+	resource := p[1] + "/" + p[2]
+	action := getAction(p[2])
+
+	token, ctxWithJWK, err := a.checkToken(
+		ctx,
+		authHeader,
+		ri,
+		header["Dpop"],
+	)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("unauthenticated"))
+	}
+
+	clientID, err := a.getClientIDFromToken(ctxWithJWK, token)
+	if err != nil {
+		log.WarnContext(
+			ctxWithJWK,
+			"could not determine client ID from token",
+			slog.Any("err", err),
+		)
+	} else {
+		log = log.
+			With("client_id", clientID).
+			With("configured_client_id_claim_name", a.oidcConfiguration.Policy.ClientIDClaim)
+		ctxWithJWK = ctxAuth.EnrichIncomingContextMetadataWithAuthn(ctxWithJWK, log, clientID)
+	}
+
+	// Check if the token is allowed to access the resource
+	if allowed, err := a.enforcer.Enforce(token, resource, action); err != nil {
+		if err.Error() == "permission denied" {
+			log.WarnContext(
+				ctxWithJWK,
+				"permission denied",
+				slog.String("azp", token.Subject()),
+				slog.Any("error", err),
+			)
+			return nil, connect.NewError(connect.CodePermissionDenied, errors.New("permission denied"))
+		}
+		return nil, err
+	} else if !allowed {
+		log.WarnContext(ctxWithJWK, "permission denied", slog.String("azp", token.Subject()))
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("permission denied"))
+	}
+
+	return ctxWithJWK, nil
 }
 
 // getAction returns the action based on the rpc name

@@ -440,7 +440,7 @@ func newConnectRPC(c Config, a *auth.Authentication, logger *logger.Logger) (*Co
 	interceptors := make([]connect.HandlerOption, 0)
 
 	if c.Auth.Enabled {
-		interceptors = append(interceptors, connect.WithInterceptors(a.ConnectUnaryServerInterceptor()))
+		interceptors = append(interceptors, connect.WithInterceptors(a.ConnectServerInterceptor()))
 	} else {
 		logger.Error("disabling authentication. this is deprecated and will be removed. if you are using an IdP without DPoP you can set `enforceDpop = false`")
 	}

@@ -15,6 +15,7 @@ import (
 	"github.com/opentdf/platform/service/logger/audit"
 	"github.com/opentdf/platform/service/pkg/authz"
 	"github.com/opentdf/platform/service/pkg/config"
+	"github.com/opentdf/platform/service/pkg/kas/release"
 	"github.com/opentdf/platform/service/pkg/serviceregistry"
 	"github.com/opentdf/platform/service/trust"
 )
@@ -59,6 +60,7 @@ type StartConfig struct {
 	externalInterceptorFactories []InterceptorFactory
 
 	trustKeyManagerCtxs []trust.NamedKeyManagerCtxFactory
+	kasKeyReleaseHooks  []release.Hook
 
 	authzRoleProvider          authz.RoleProvider
 	authzRoleProviderFactories map[string]authz.RoleProviderFactory
@@ -324,6 +326,21 @@ func WithTrustKeyManagerFactories(factories ...trust.NamedKeyManagerFactory) Sta
 func WithTrustKeyManagerCtxFactories(factories ...trust.NamedKeyManagerCtxFactory) StartOptions {
 	return func(c StartConfig) StartConfig {
 		c.trustKeyManagerCtxs = append(c.trustKeyManagerCtxs, factories...)
+		return c
+	}
+}
+
+// WithKeyReleaseHooks appends opt-in fail-closed hooks executed by KAS per KAO
+// after policy binding verification and PDP Permit, and before the DEK is
+// released (encapsulated) to the client. These hooks run before any hooks
+// selected by name via services.kas.release_hooks. Nil hooks are ignored.
+func WithKeyReleaseHooks(hooks ...release.Hook) StartOptions {
+	return func(c StartConfig) StartConfig {
+		for _, hook := range hooks {
+			if hook != nil {
+				c.kasKeyReleaseHooks = append(c.kasKeyReleaseHooks, hook)
+			}
+		}
 		return c
 	}
 }

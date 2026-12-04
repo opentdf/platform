@@ -23,6 +23,7 @@ import (
 	"github.com/opentdf/platform/service/pkg/cache"
 	"github.com/opentdf/platform/service/pkg/config"
 	"github.com/opentdf/platform/service/pkg/db"
+	"github.com/opentdf/platform/service/pkg/kas/release"
 	"github.com/opentdf/platform/service/pkg/serviceregistry"
 	"github.com/opentdf/platform/service/policy"
 	"github.com/opentdf/platform/service/tracing"
@@ -132,6 +133,7 @@ type startServicesParams struct {
 	reg                    *serviceregistry.Registry
 	cacheManager           *cache.Manager
 	keyManagerCtxFactories []trust.NamedKeyManagerCtxFactory
+	kasKeyReleaseHooks     []release.Hook
 	authzResolverRegistry  *authz.ResolverRegistry
 	newDBClient            newServiceDBClientFunc
 	registerReadinessCheck func(string, func(context.Context) error) error
@@ -250,6 +252,7 @@ func startServices(ctx context.Context, params startServicesParams) error {
 				AccessTokenVerifier:    accessTokenVerifier,
 				NewCacheClient:         createCacheClient,
 				KeyManagerCtxFactories: keyManagerCtxFactories,
+				KASKeyReleaseHooks:     params.kasKeyReleaseHooks,
 				AuthzResolverRegistry:  scopedAuthzRegistry,
 			})
 			if err != nil {

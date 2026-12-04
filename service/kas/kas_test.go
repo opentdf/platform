@@ -14,6 +14,8 @@ import (
 	"github.com/opentdf/platform/service/kas/access"
 	"github.com/opentdf/platform/service/logger"
 	"github.com/opentdf/platform/service/logger/audit"
+	"github.com/opentdf/platform/service/pkg/config"
+	"github.com/opentdf/platform/service/pkg/kas/release"
 	"github.com/opentdf/platform/service/trust"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -311,3 +313,47 @@ func TestLogSupportedMechanisms_NilSafe(t *testing.T) {
 
 // Compile-time check: fakeKeyManager satisfies trust.KeyManager.
 var _ trust.KeyManager = (*fakeKeyManager)(nil)
+
+type kasTestReleaseHook struct{ name string }
+
+func (h *kasTestReleaseHook) Name() string { return h.name }
+func (*kasTestReleaseHook) BeforeRelease(context.Context, release.Request) (release.Verdict, error) {
+	return release.Verdict{Allow: true}, nil
+}
+func (*kasTestReleaseHook) AfterRelease(context.Context, release.Request, bool) {}
+
+func TestDecodeKASConfigAndReloadReleaseHooks(t *testing.T) {
+	cfgHook := &kasTestReleaseHook{name: "kas-cfg-hook"}
+	progHook := &kasTestReleaseHook{name: "kas-prog-hook"}
+	require.NoError(t, release.RegisterHook("kas-cfg-hook", cfgHook))
+	t.Cleanup(func() { release.UnregisterHook("kas-cfg-hook") })
+
+	log, _ := newBufferLogger()
+	got, err := decodeKASConfig(config.ServiceConfig{
+		"release_hooks": []string{"kas-cfg-hook"},
+	}, log)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"kas-cfg-hook"}, got.ReleaseHooks)
+
+	provider := &access.Provider{Logger: log}
+	provider.SetKeyReleaseHooks(progHook)
+
+	onUpdate := OnConfigUpdate(provider)
+	require.NoError(t, onUpdate(t.Context(), config.ServiceConfig{
+		"release_hooks": []string{"kas-cfg-hook"},
+	}))
+
+	chain := provider.KeyReleaseChain()
+	require.NotNil(t, chain)
+	hooks := chain.Hooks()
+	require.Len(t, hooks, 2)
+	assert.Equal(t, "kas-prog-hook", hooks[0].Name())
+	assert.Equal(t, "kas-cfg-hook", hooks[1].Name())
+
+	// Unknown hook name fails closed without mutating the existing active chain.
+	err = onUpdate(t.Context(), config.ServiceConfig{
+		"release_hooks": []string{"nonexistent-hook"},
+	})
+	require.ErrorIs(t, err, release.ErrHookNotFound)
+	assert.Len(t, provider.KeyReleaseChain().Hooks(), 2)
+}

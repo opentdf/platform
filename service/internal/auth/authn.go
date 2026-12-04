@@ -263,11 +263,16 @@ func NewAuthenticator(ctx context.Context, cfg Config, logger *logger.Logger, we
 	if err != nil {
 		return nil, err
 	}
+	// Roles and username/client ID subjects are scoped per verified issuer:
+	// the primary issuer is fully trusted, while each additional issuer only
+	// contributes what its authorization config allows (nothing by default).
+	issuerScope := internalauthz.IssuerScopeFunc(tokenVerifier.AuthorizationScope)
 	subjectExtractor, err := internalauthz.NewSubjectExtractor(
 		cfg.Policy.UserNameClaim,
 		cfg.Policy.ClientIDClaim,
 		roleProvider,
 		logger,
+		internalauthz.WithSubjectIssuerScope(issuerScope),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create subject extractor: %w", err)
@@ -281,7 +286,10 @@ func NewAuthenticator(ctx context.Context, cfg Config, logger *logger.Logger, we
 	authzCfg := internalauthz.Config{
 		PolicyConfig: policyCfg,
 		Logger:       logger,
-		Options:      []internalauthz.Option{internalauthz.WithRoleProvider(roleProvider)},
+		Options: []internalauthz.Option{
+			internalauthz.WithRoleProvider(roleProvider),
+			internalauthz.WithIssuerScope(issuerScope),
+		},
 	}
 	logger.Info(
 		"initializing authorizer",
@@ -675,6 +683,7 @@ func (a Authentication) MuxHandler(handler http.Handler) http.Handler {
 		// unless the policy explicitly allows wildcard dimensions for this path.
 		decision, err := a.authorizer.Authorize(ctxWithClaims, &internalauthz.Request{
 			Token:  accessTok,
+			Issuer: roleReq.Issuer,
 			RPC:    r.URL.Path,
 			Action: roleReq.Action,
 		})
@@ -1216,6 +1225,7 @@ func (a *Authentication) authorize(
 	// Build authorization request
 	authzReq := &internalauthz.Request{
 		Token:  token,
+		Issuer: a.tokenIssuer(token),
 		RPC:    procedure,
 		Action: action,
 	}
@@ -1261,6 +1271,7 @@ func (a *Authentication) authorizeProcedure(
 
 	return a.decide(ctx, log, &internalauthz.Request{
 		Token:  token,
+		Issuer: a.tokenIssuer(token),
 		RPC:    procedure,
 		Action: action,
 	})
@@ -1340,22 +1351,23 @@ func (a *Authentication) checkToken(ctx context.Context, authHeader []string, dp
 		return nil, nil, errors.New("access token verifier is not configured")
 	}
 
-	verified, err := a.tokenVerifier.Verify(ctx, tokenRaw)
+	accessToken, err := a.tokenVerifier.VerifyAccessToken(ctx, tokenRaw)
 	if err != nil {
 		return nil, nil, err
 	}
-	accessToken := verified.Token
 
+	// Any cnf claim (including an RFC 8705 x5t#S256-only binding, which the
+	// platform cannot verify) routes the token through DPoP validation, which
+	// requires cnf.jkt and a matching proof. Sender-constrained tokens are
+	// never accepted as plain bearer tokens.
 	_, tokenHasCNF := accessToken.Get("cnf")
-	isMTLSOnlyCNF := verified.Confirmed != nil && verified.Confirmed.JKT == "" && verified.Confirmed.X5TS256 != ""
-	tokenHasDPoPCNF := tokenHasCNF && !isMTLSOnlyCNF
-	if tokenHasDPoPCNF && authScheme == "Bearer" {
+	if tokenHasCNF && authScheme == "Bearer" {
 		// RFC 9449 §7.1: DPoP-bound access tokens MUST be presented under the "DPoP"
 		// Authorization scheme. Warn for now to surface non-compliant SDKs; will be
 		// promoted to a hard reject in a future release once all SDKs are compliant.
 		a.logger.WarnContext(ctx, "DPoP-bound access token presented under Bearer Authorization scheme; per RFC 9449 §7.1 the DPoP scheme is required")
 	}
-	if !tokenHasDPoPCNF && !a.enforceDPoP {
+	if !tokenHasCNF && !a.enforceDPoP {
 		// this condition is not quite tight because it's possible that the `cnf` claim may
 		// come from token introspection
 		ctx = ctxAuth.ContextWithAuthNInfo(ctx, nil, accessToken, tokenRaw)

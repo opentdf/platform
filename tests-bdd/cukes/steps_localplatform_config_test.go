@@ -13,7 +13,7 @@ func TestPlatformHTTPWriteTimeoutIsOptIn(t *testing.T) {
 	for _, timeout := range []time.Duration{0, 35 * time.Second} {
 		t.Run(timeout.String(), func(t *testing.T) {
 			configPath, err := createPlatformConfiguration(
-				&LocalDevOptions{CukesDir: t.TempDir()}, &LocalDevScenarioOptions{}, true, nil, nil, timeout,
+				&LocalDevOptions{CukesDir: t.TempDir()}, &LocalDevScenarioOptions{}, true, nil, nil, timeout, nil,
 			)
 			require.NoError(t, err)
 			data, err := os.ReadFile(configPath)

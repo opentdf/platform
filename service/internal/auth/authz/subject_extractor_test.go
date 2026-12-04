@@ -6,6 +6,7 @@ import (
 
 	"github.com/lestrrat-go/jwx/v2/jwt"
 	"github.com/opentdf/platform/service/logger"
+	pkgauth "github.com/opentdf/platform/service/pkg/auth"
 	platformauthz "github.com/opentdf/platform/service/pkg/authz"
 	"github.com/stretchr/testify/require"
 )
@@ -245,6 +246,87 @@ func TestSubjectExtractorSkipsReservedNamespaceUsernameForV2(t *testing.T) {
 			require.Equal(t, []string{"client:test-client", "role:admin"}, subjects)
 			require.Equal(t, []string{"role:admin"}, roles)
 			require.NotContains(t, subjects, tt.username)
+		})
+	}
+}
+
+func TestSubjectExtractorIssuerScope(t *testing.T) {
+	const (
+		primary   = "https://primary.example"
+		secondary = "https://secondary.example"
+	)
+	scopes := map[string]pkgauth.IssuerAuthorization{
+		primary:   pkgauth.FullIssuerAuthorization(),
+		secondary: {AllowedRoles: []string{"opentdf-standard"}},
+	}
+	extractor, err := NewSubjectExtractor(
+		"preferred_username",
+		"azp",
+		staticRoleProvider{roles: []string{"opentdf-admin", "opentdf-standard"}},
+		logger.CreateTestLogger(),
+		WithSubjectIssuerScope(func(iss string) pkgauth.IssuerAuthorization { return scopes[iss] }),
+	)
+	require.NoError(t, err)
+
+	newToken := func(iss string) jwt.Token {
+		tok := jwt.New()
+		require.NoError(t, tok.Set(jwt.IssuerKey, iss))
+		require.NoError(t, tok.Set("preferred_username", "alice"))
+		require.NoError(t, tok.Set("azp", "svc"))
+		return tok
+	}
+
+	tests := []struct {
+		name       string
+		issuer     string
+		wantGroups []string
+		wantV1     []string
+		wantV2     []string
+	}{
+		{
+			name:       "primary issuer fully trusted",
+			issuer:     primary,
+			wantGroups: []string{"opentdf-admin", "opentdf-standard"},
+			wantV1:     []string{"opentdf-admin", "opentdf-standard", "alice"},
+			wantV2:     []string{"client:svc", "role:opentdf-admin", "role:opentdf-standard", "alice"},
+		},
+		{
+			name:       "secondary issuer limited to allowlisted roles, no subjects",
+			issuer:     secondary,
+			wantGroups: []string{"opentdf-standard"},
+			wantV1:     []string{"opentdf-standard", ""},
+			wantV2:     []string{"role:opentdf-standard"},
+		},
+		{
+			name:       "unknown issuer gets nothing",
+			issuer:     "https://unknown.example",
+			wantGroups: []string{},
+			wantV1:     []string{""},
+			wantV2:     []string{},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tok := newToken(tc.issuer)
+			req := platformauthz.RoleRequest{Issuer: tc.issuer}
+
+			claims, err := extractor.ClaimsForRequest(t.Context(), tok, req)
+			require.NoError(t, err)
+			require.Equal(t, tc.wantGroups, claims.Groups)
+
+			v1, _, err := extractor.BuildV1SubjectsFromToken(t.Context(), tok, req)
+			require.NoError(t, err)
+			require.Equal(t, tc.wantV1, v1)
+
+			// Cached request claims (as set by the interceptors) are scoped too.
+			ctx := platformauthz.ContextWithClaims(t.Context(), platformauthz.RequestClaims{
+				Subject:  "alice",
+				Groups:   []string{"opentdf-admin", "opentdf-standard"},
+				ClientID: "svc",
+			})
+			v2, _, err := extractor.BuildV2SubjectsFromToken(ctx, tok, req)
+			require.NoError(t, err)
+			require.Equal(t, tc.wantV2, v2)
 		})
 	}
 }

@@ -320,8 +320,8 @@ func (v noopAccessTokenVerifier) VerifyAccessToken(_ context.Context, _ string) 
 }
 
 func TestWithAccessTokenVerifiers(t *testing.T) {
-	v1 := noopAccessTokenVerifier{issuer: "https://tdflite.local/b/one"}
-	v2 := noopAccessTokenVerifier{issuer: "https://tdflite.local/b/two"}
+	v1 := noopAccessTokenVerifier{issuer: "https://idp.example/one"}
+	v2 := noopAccessTokenVerifier{issuer: "https://idp.example/two"}
 
 	tests := []struct {
 		name      string
@@ -361,9 +361,9 @@ func TestWithAccessTokenVerifiers(t *testing.T) {
 				return
 			}
 			require.Len(t, cfg.accessTokenVerifiers, tc.wantCount)
-			assert.True(t, cfg.accessTokenVerifiers[0].Accepts("https://tdflite.local/b/one"))
+			assert.True(t, cfg.accessTokenVerifiers[0].Accepts("https://idp.example/one"))
 			if tc.wantCount > 1 {
-				assert.True(t, cfg.accessTokenVerifiers[1].Accepts("https://tdflite.local/b/two"))
+				assert.True(t, cfg.accessTokenVerifiers[1].Accepts("https://idp.example/two"))
 			}
 		})
 	}

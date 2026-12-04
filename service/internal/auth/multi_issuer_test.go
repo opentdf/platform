@@ -179,12 +179,12 @@ func TestMultiIssuer_LegacySingleIssuerUnchanged(t *testing.T) {
 	assert.Equal(t, fixture.server.URL, roleProv.lastIssuer.Load())
 }
 
-func TestMultiIssuer_RoutingPrimaryOIDCAndOfflinePinnedTDFLiteSTS(t *testing.T) {
+func TestMultiIssuer_RoutingPrimaryOIDCAndOfflinePinnedSTS(t *testing.T) {
 	const (
-		primaryAud    = "opentdf-primary"
-		tdfliteIssuer = "https://tdflite.local/b/bundle-offline-01"
-		tdfliteAud    = "opentdf-edge"
-		customIssuer  = "https://custom-sts.internal/v1"
+		primaryAud      = "opentdf-primary"
+		secondaryIssuer = "https://idp.example/offline-01"
+		secondaryAud    = "opentdf-edge"
+		customIssuer    = "https://sts.example/v1"
 	)
 
 	// Primary OIDC issuer backed by local httptest server with request counting.
@@ -208,11 +208,11 @@ func TestMultiIssuer_RoutingPrimaryOIDCAndOfflinePinnedTDFLiteSTS(t *testing.T) 
 	t.Cleanup(primaryServer.Close)
 	primaryIssuer := primaryServer.URL
 
-	// Offline TDFLite STS keys: ecPinned is pinned by RFC 7638 thumbprint;
+	// Offline pinned STS keys: ecPinned is pinned by RFC 7638 thumbprint;
 	// ecUnpinned and rsaDisallowed are present in JWKS (or used to sign) to test fail-closed behavior.
-	ecPinned := newTestECSigningKey(t, "tdflite-ec-1")
-	ecUnpinned := newTestECSigningKey(t, "tdflite-ec-unpinned")
-	rsaDisallowed := newTestRSASigningKey(t, "tdflite-rsa-disallowed")
+	ecPinned := newTestECSigningKey(t, "offline-ec-1")
+	ecUnpinned := newTestECSigningKey(t, "offline-ec-unpinned")
+	rsaDisallowed := newTestRSASigningKey(t, "offline-rsa-disallowed")
 
 	// Programmatic custom verifier.
 	customKey := newTestECSigningKey(t, "custom-ec-1")
@@ -228,9 +228,8 @@ func TestMultiIssuer_RoutingPrimaryOIDCAndOfflinePinnedTDFLiteSTS(t *testing.T) 
 				return pkgauth.VerifiedToken{}, err
 			}
 			return pkgauth.VerifiedToken{
-				Token:      tok,
-				Issuer:     tok.Issuer(),
-				Namespaces: []string{"custom"},
+				Token:  tok,
+				Issuer: tok.Issuer(),
 			}, nil
 		},
 	}
@@ -247,20 +246,17 @@ func TestMultiIssuer_RoutingPrimaryOIDCAndOfflinePinnedTDFLiteSTS(t *testing.T) 
 				TokenSkew:    30 * time.Second,
 				Issuers: []pkgauth.IssuerConfig{
 					{
-						Issuer:    tdfliteIssuer,
-						Audiences: []string{tdfliteAud},
+						Issuer:    secondaryIssuer,
+						Audiences: []string{secondaryAud},
 						JWKS: pkgauth.JWKSConfig{
 							Discovery:         boolPtr(false),
 							PinnedKeysJSON:    marshalPublicJWKS(t, ecPinned.pub, ecUnpinned.pub, rsaDisallowed.pub),
 							PinnedThumbprints: []string{ecPinned.thumbprint, rsaDisallowed.thumbprint},
 						},
-						AllowedAlgs:         []string{"ES256"},
-						RequireConfirmation: true,
-						ConfirmationMethods: []string{pkgauth.ConfirmationMethodX5TS256},
-						ClaimMapping: map[string]string{
-							"roles": "realm_access.roles",
+						AllowedAlgs: []string{"ES256"},
+						Authorization: pkgauth.IssuerAuthorization{
+							AllowedRoles: []string{"opentdf-admin"},
 						},
-						Namespaces: []string{"edge.tdflite"},
 					},
 				},
 			},
@@ -277,14 +273,13 @@ func TestMultiIssuer_RoutingPrimaryOIDCAndOfflinePinnedTDFLiteSTS(t *testing.T) 
 	require.GreaterOrEqual(t, hitsAfterStartup, int32(2), "primary OIDC issuer should have completed discovery + initial JWKS refresh")
 
 	now := time.Now()
-	validTDFLiteClaims := func() map[string]any {
+	validSecondaryClaims := func() map[string]any {
 		return map[string]any{
-			jwt.IssuerKey:     tdfliteIssuer,
-			jwt.SubjectKey:    "tdflite-npe-7",
-			jwt.AudienceKey:   []string{tdfliteAud},
+			jwt.IssuerKey:     secondaryIssuer,
+			jwt.SubjectKey:    "npe-client-7",
+			jwt.AudienceKey:   []string{secondaryAud},
 			jwt.IssuedAtKey:   now.Add(-time.Minute),
 			jwt.ExpirationKey: now.Add(time.Hour),
-			"cnf":             map[string]any{"x5t#S256": "bwcK0esc3ACC3DB2Y5_lESsXE8o9ltc05O89jdN-dg2"},
 			"realm_access":    map[string]any{"roles": []string{"opentdf-admin"}},
 		}
 	}
@@ -311,16 +306,14 @@ func TestMultiIssuer_RoutingPrimaryOIDCAndOfflinePinnedTDFLiteSTS(t *testing.T) 
 			wantSub:    "primary-user-1",
 		},
 		{
-			name:         "offline pinned TDFLite STS routes and verifies with zero network calls",
-			rawToken:     ecPinned.sign(t, validTDFLiteClaims()),
-			wantIssuer:   tdfliteIssuer,
-			wantSub:      "tdflite-npe-7",
+			name:         "offline pinned STS routes and verifies with zero network calls",
+			rawToken:     ecPinned.sign(t, validSecondaryClaims()),
+			wantIssuer:   secondaryIssuer,
+			wantSub:      "npe-client-7",
 			checkZeroNet: true,
 			assertVerified: func(t *testing.T, vt pkgauth.VerifiedToken) {
-				require.NotNil(t, vt.Confirmed)
-				assert.Equal(t, "bwcK0esc3ACC3DB2Y5_lESsXE8o9ltc05O89jdN-dg2", vt.Confirmed.X5TS256)
-				assert.Equal(t, []string{"edge.tdflite"}, vt.Namespaces)
-				assert.Equal(t, []any{"opentdf-admin"}, vt.Claims["roles"])
+				assert.Nil(t, vt.Confirmed)
+				assert.Equal(t, map[string]any{"roles": []any{"opentdf-admin"}}, vt.Claims["realm_access"])
 			},
 		},
 		{
@@ -334,16 +327,13 @@ func TestMultiIssuer_RoutingPrimaryOIDCAndOfflinePinnedTDFLiteSTS(t *testing.T) 
 			wantIssuer:   customIssuer,
 			wantSub:      "custom-svc-1",
 			checkZeroNet: true,
-			assertVerified: func(t *testing.T, vt pkgauth.VerifiedToken) {
-				assert.Equal(t, []string{"custom"}, vt.Namespaces)
-			},
 		},
 		{
 			name: "fail closed: unknown issuer",
 			rawToken: ecPinned.sign(t, map[string]any{
 				jwt.IssuerKey:     "https://unknown.example.com",
 				jwt.SubjectKey:    "stranger",
-				jwt.AudienceKey:   []string{tdfliteAud},
+				jwt.AudienceKey:   []string{secondaryAud},
 				jwt.ExpirationKey: now.Add(time.Hour),
 			}),
 			wantErr:      pkgauth.ErrUnknownIssuer,
@@ -353,7 +343,7 @@ func TestMultiIssuer_RoutingPrimaryOIDCAndOfflinePinnedTDFLiteSTS(t *testing.T) 
 			name: "fail closed: missing iss claim",
 			rawToken: ecPinned.sign(t, map[string]any{
 				jwt.SubjectKey:    "no-issuer",
-				jwt.AudienceKey:   []string{tdfliteAud},
+				jwt.AudienceKey:   []string{secondaryAud},
 				jwt.ExpirationKey: now.Add(time.Hour),
 			}),
 			wantErr:      pkgauth.ErrMissingIssuer,
@@ -361,37 +351,35 @@ func TestMultiIssuer_RoutingPrimaryOIDCAndOfflinePinnedTDFLiteSTS(t *testing.T) 
 		},
 		{
 			name:         "fail closed: wrong thumbprint (unpinned key in JWKS)",
-			rawToken:     ecUnpinned.sign(t, validTDFLiteClaims()),
+			rawToken:     ecUnpinned.sign(t, validSecondaryClaims()),
 			wantErr:      assert.AnError,
 			checkZeroNet: true,
 		},
 		{
 			name:         "fail closed: disallowed alg RS256 on ES256-only issuer",
-			rawToken:     rsaDisallowed.sign(t, validTDFLiteClaims()),
+			rawToken:     rsaDisallowed.sign(t, validSecondaryClaims()),
 			wantErr:      pkgauth.ErrDisallowedAlgorithm,
 			checkZeroNet: true,
 		},
 		{
-			name: "fail closed: missing cnf when require_cnf is true",
+			name: "fail closed: missing exp",
 			rawToken: ecPinned.sign(t, map[string]any{
-				jwt.IssuerKey:     tdfliteIssuer,
-				jwt.SubjectKey:    "tdflite-npe-7",
-				jwt.AudienceKey:   []string{tdfliteAud},
-				jwt.IssuedAtKey:   now.Add(-time.Minute),
-				jwt.ExpirationKey: now.Add(time.Hour),
+				jwt.IssuerKey:   secondaryIssuer,
+				jwt.SubjectKey:  "npe-client-7",
+				jwt.AudienceKey: []string{secondaryAud},
+				jwt.IssuedAtKey: now.Add(-time.Minute),
 			}),
-			wantErr:      pkgauth.ErrMissingConfirmation,
+			wantErr:      assert.AnError,
 			checkZeroNet: true,
 		},
 		{
 			name: "fail closed: expired token",
 			rawToken: ecPinned.sign(t, map[string]any{
-				jwt.IssuerKey:     tdfliteIssuer,
-				jwt.SubjectKey:    "tdflite-npe-7",
-				jwt.AudienceKey:   []string{tdfliteAud},
+				jwt.IssuerKey:     secondaryIssuer,
+				jwt.SubjectKey:    "npe-client-7",
+				jwt.AudienceKey:   []string{secondaryAud},
 				jwt.IssuedAtKey:   now.Add(-2 * time.Hour),
 				jwt.ExpirationKey: now.Add(-5 * time.Minute),
-				"cnf":             map[string]any{"x5t#S256": "bwcK0esc3ACC3DB2Y5_lESsXE8o9ltc05O89jdN-dg2"},
 			}),
 			wantErr:      assert.AnError,
 			checkZeroNet: true,
@@ -399,18 +387,17 @@ func TestMultiIssuer_RoutingPrimaryOIDCAndOfflinePinnedTDFLiteSTS(t *testing.T) 
 		{
 			name: "fail closed: wrong audience",
 			rawToken: ecPinned.sign(t, map[string]any{
-				jwt.IssuerKey:     tdfliteIssuer,
-				jwt.SubjectKey:    "tdflite-npe-7",
+				jwt.IssuerKey:     secondaryIssuer,
+				jwt.SubjectKey:    "npe-client-7",
 				jwt.AudienceKey:   []string{"wrong-audience"},
 				jwt.IssuedAtKey:   now.Add(-time.Minute),
 				jwt.ExpirationKey: now.Add(time.Hour),
-				"cnf":             map[string]any{"x5t#S256": "bwcK0esc3ACC3DB2Y5_lESsXE8o9ltc05O89jdN-dg2"},
 			}),
 			wantErr:      pkgauth.ErrAudienceMismatch,
 			checkZeroNet: true,
 		},
 		{
-			name: "fail closed: cross-issuer key confusion (TDFLite key claiming primary iss)",
+			name: "fail closed: cross-issuer key confusion (secondary key claiming primary iss)",
 			rawToken: ecPinned.sign(t, map[string]any{
 				jwt.IssuerKey:     primaryIssuer,
 				jwt.SubjectKey:    "confused-deputy",
@@ -421,14 +408,13 @@ func TestMultiIssuer_RoutingPrimaryOIDCAndOfflinePinnedTDFLiteSTS(t *testing.T) 
 			wantErr: assert.AnError,
 		},
 		{
-			name: "fail closed: cross-issuer key confusion (primary key claiming TDFLite iss)",
+			name: "fail closed: cross-issuer key confusion (primary key claiming secondary iss)",
 			rawToken: primaryKey.sign(t, map[string]any{
-				jwt.IssuerKey:     tdfliteIssuer,
+				jwt.IssuerKey:     secondaryIssuer,
 				jwt.SubjectKey:    "confused-deputy",
-				jwt.AudienceKey:   []string{tdfliteAud},
+				jwt.AudienceKey:   []string{secondaryAud},
 				jwt.IssuedAtKey:   now.Add(-time.Minute),
 				jwt.ExpirationKey: now.Add(time.Hour),
-				"cnf":             map[string]any{"x5t#S256": "bwcK0esc3ACC3DB2Y5_lESsXE8o9ltc05O89jdN-dg2"},
 			}),
 			wantErr:      pkgauth.ErrDisallowedAlgorithm,
 			checkZeroNet: true,
@@ -462,23 +448,23 @@ func TestMultiIssuer_RoutingPrimaryOIDCAndOfflinePinnedTDFLiteSTS(t *testing.T) 
 		})
 	}
 
-	// Verify offline TDFLite token with x5t#S256 confirmation succeeds end-to-end
-	// through HTTP MuxHandler and sets RoleRequest.Issuer to the TDFLite issuer.
+	// Verify an offline token succeeds end-to-end through HTTP MuxHandler and
+	// sets RoleRequest.Issuer to the secondary issuer.
 	hitsBeforeHTTP := oidcHits.Load()
 	mux := authn.MuxHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		principal, ok := pkgauth.PrincipalFromContext(r.Context())
 		assert.True(t, ok)
-		assert.Equal(t, tdfliteIssuer, principal.Issuer)
-		assert.Equal(t, "tdflite-npe-7", principal.Subject)
+		assert.Equal(t, secondaryIssuer, principal.Issuer)
+		assert.Equal(t, "npe-client-7", principal.Subject)
 		w.WriteHeader(http.StatusOK)
 	}))
 	req := httptest.NewRequest(http.MethodGet, "/policy.test/GetThing", nil)
-	req.Header.Set("Authorization", "Bearer "+ecPinned.sign(t, validTDFLiteClaims()))
+	req.Header.Set("Authorization", "Bearer "+ecPinned.sign(t, validSecondaryClaims()))
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusOK, rec.Code)
-	assert.Equal(t, hitsBeforeHTTP, oidcHits.Load(), "offline TDFLite HTTP request must make zero network calls")
-	assert.Equal(t, tdfliteIssuer, roleProv.lastIssuer.Load())
+	assert.Equal(t, hitsBeforeHTTP, oidcHits.Load(), "offline HTTP request must make zero network calls")
+	assert.Equal(t, secondaryIssuer, roleProv.lastIssuer.Load())
 }
 
 func TestMultiIssuer_AmbiguousMultiMatchFailsClosed(t *testing.T) {
@@ -498,8 +484,13 @@ func TestMultiIssuer_AmbiguousMultiMatchFailsClosed(t *testing.T) {
 		},
 	}
 
-	router, err := NewMultiIssuerTokenVerifier([]pkgauth.Verifier{v1, v2}, logger.CreateTestLogger())
-	require.NoError(t, err)
+	// Startup can only check overlap against configured issuer strings, so two
+	// programmatic verifiers that overlap each other still fail closed per request.
+	router := &TokenVerifier{
+		verifiers: []pkgauth.Verifier{v1, v2},
+		scopes:    make([]pkgauth.IssuerAuthorization, 2),
+		log:       logger.CreateTestLogger(),
+	}
 
 	now := time.Now()
 	tok := key.sign(t, map[string]any{
@@ -508,7 +499,7 @@ func TestMultiIssuer_AmbiguousMultiMatchFailsClosed(t *testing.T) {
 		jwt.ExpirationKey: now.Add(time.Hour),
 	})
 
-	_, err = router.Verify(t.Context(), tok)
+	_, err := router.Verify(t.Context(), tok)
 	require.Error(t, err)
 	require.ErrorIs(t, err, pkgauth.ErrAmbiguousIssuer)
 	assert.Zero(t, v1.calls.Load())
@@ -517,8 +508,8 @@ func TestMultiIssuer_AmbiguousMultiMatchFailsClosed(t *testing.T) {
 
 func TestMultiIssuer_PurelyOfflinePinnedAuthenticator_ConnectV2(t *testing.T) {
 	const (
-		tdfliteIssuer = "https://tdflite.local/b/airgapped-99"
-		tdfliteAud    = "opentdf-airgapped"
+		secondaryIssuer = "https://idp.example/airgapped-99"
+		secondaryAud    = "opentdf-airgapped"
 	)
 
 	ecKey := newTestECSigningKey(t, "airgapped-1")
@@ -532,8 +523,8 @@ func TestMultiIssuer_PurelyOfflinePinnedAuthenticator_ConnectV2(t *testing.T) {
 			AuthNConfig: AuthNConfig{
 				Issuers: []pkgauth.IssuerConfig{
 					{
-						Issuer:    tdfliteIssuer,
-						Audiences: []string{tdfliteAud},
+						Issuer:    secondaryIssuer,
+						Audiences: []string{secondaryAud},
 						JWKS: pkgauth.JWKSConfig{
 							Discovery:         boolPtr(false),
 							PinnedKeysJSON:    marshalPublicJWKS(t, ecKey.pub),
@@ -552,9 +543,9 @@ func TestMultiIssuer_PurelyOfflinePinnedAuthenticator_ConnectV2(t *testing.T) {
 
 	now := time.Now()
 	validTok := ecKey.sign(t, map[string]any{
-		jwt.IssuerKey:     tdfliteIssuer,
+		jwt.IssuerKey:     secondaryIssuer,
 		jwt.SubjectKey:    "airgapped-user",
-		jwt.AudienceKey:   []string{tdfliteAud},
+		jwt.AudienceKey:   []string{secondaryAud},
 		jwt.IssuedAtKey:   now.Add(-time.Minute),
 		jwt.ExpirationKey: now.Add(time.Hour),
 	})
@@ -591,15 +582,15 @@ func TestMultiIssuer_PurelyOfflinePinnedAuthenticator_ConnectV2(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.True(t, gotOK)
-	assert.Equal(t, tdfliteIssuer, gotPrincipal.Issuer)
+	assert.Equal(t, secondaryIssuer, gotPrincipal.Issuer)
 	assert.Equal(t, "airgapped-user", gotPrincipal.Subject)
-	assert.Equal(t, tdfliteIssuer, roleProv.lastIssuer.Load())
+	assert.Equal(t, secondaryIssuer, roleProv.lastIssuer.Load())
 
 	// Unknown issuer fails closed with 401.
 	unknownTok := ecKey.sign(t, map[string]any{
-		jwt.IssuerKey:     "https://tdflite.local/b/other-bundle",
+		jwt.IssuerKey:     "https://idp.example/other",
 		jwt.SubjectKey:    "airgapped-user",
-		jwt.AudienceKey:   []string{tdfliteAud},
+		jwt.AudienceKey:   []string{secondaryAud},
 		jwt.ExpirationKey: now.Add(time.Hour),
 	})
 	reqUnknown := httptest.NewRequest(http.MethodPost, proc, strings.NewReader("{}"))
@@ -611,7 +602,22 @@ func TestMultiIssuer_PurelyOfflinePinnedAuthenticator_ConnectV2(t *testing.T) {
 }
 
 func TestMultiIssuer_DirectJWKSURIWithoutDiscovery(t *testing.T) {
-	const directIssuer = "https://direct-jwks.internal/realm"
+	for _, tc := range []struct {
+		name      string
+		discovery *bool
+	}{
+		{name: "discovery unset", discovery: nil},
+		{name: "discovery false", discovery: boolPtr(false)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testDirectJWKSURI(t, tc.discovery)
+		})
+	}
+}
+
+func testDirectJWKSURI(t *testing.T, discovery *bool) {
+	t.Helper()
+	const directIssuer = "https://direct-jwks.example/realm"
 	ecKey := newTestECSigningKey(t, "direct-1")
 
 	var discoveryCalled atomic.Bool
@@ -637,7 +643,7 @@ func TestMultiIssuer_DirectJWKSURIWithoutDiscovery(t *testing.T) {
 				Issuer:    directIssuer,
 				Audiences: []string{"direct-aud"},
 				JWKS: pkgauth.JWKSConfig{
-					Discovery:         boolPtr(false),
+					Discovery:         discovery,
 					JWKSURI:           jwksServer.URL + "/keys",
 					PinnedThumbprints: []string{ecKey.thumbprint},
 				},
@@ -645,7 +651,7 @@ func TestMultiIssuer_DirectJWKSURIWithoutDiscovery(t *testing.T) {
 		},
 	}, logger.CreateTestLogger())
 	require.NoError(t, err)
-	assert.False(t, discoveryCalled.Load(), "discovery endpoint must not be called when discovery: false")
+	assert.False(t, discoveryCalled.Load(), "discovery endpoint must not be called for a direct jwks_uri")
 
 	now := time.Now()
 	tok := ecKey.sign(t, map[string]any{
@@ -677,8 +683,8 @@ func TestMultiIssuer_ConfigValidation(t *testing.T) {
 			cfg: Config{
 				AuthNConfig: AuthNConfig{
 					Issuers: []pkgauth.IssuerConfig{
-						{Issuer: "https://tdflite.local/b/dup", Audiences: []string{"a"}, JWKS: pkgauth.JWKSConfig{Discovery: boolPtr(false), PinnedKeysJSON: validJWKS}},
-						{Issuer: "https://tdflite.local/b/dup", Audiences: []string{"a"}, JWKS: pkgauth.JWKSConfig{Discovery: boolPtr(false), PinnedKeysJSON: validJWKS}},
+						{Issuer: "https://idp.example/dup", Audiences: []string{"a"}, JWKS: pkgauth.JWKSConfig{Discovery: boolPtr(false), PinnedKeysJSON: validJWKS}},
+						{Issuer: "https://idp.example/dup", Audiences: []string{"a"}, JWKS: pkgauth.JWKSConfig{Discovery: boolPtr(false), PinnedKeysJSON: validJWKS}},
 					},
 				},
 			},
@@ -700,7 +706,7 @@ func TestMultiIssuer_ConfigValidation(t *testing.T) {
 			cfg: Config{
 				AuthNConfig: AuthNConfig{
 					Issuers: []pkgauth.IssuerConfig{
-						{Issuer: "https://tdflite.local/b/no-aud", JWKS: pkgauth.JWKSConfig{Discovery: boolPtr(false), PinnedKeysJSON: validJWKS}},
+						{Issuer: "https://idp.example/no-aud", JWKS: pkgauth.JWKSConfig{Discovery: boolPtr(false), PinnedKeysJSON: validJWKS}},
 					},
 				},
 			},
@@ -711,7 +717,7 @@ func TestMultiIssuer_ConfigValidation(t *testing.T) {
 			cfg: Config{
 				AuthNConfig: AuthNConfig{
 					Issuers: []pkgauth.IssuerConfig{
-						{Issuer: "https://tdflite.local/b/no-keys", Audiences: []string{"a"}, JWKS: pkgauth.JWKSConfig{Discovery: boolPtr(false)}},
+						{Issuer: "https://idp.example/no-keys", Audiences: []string{"a"}, JWKS: pkgauth.JWKSConfig{Discovery: boolPtr(false)}},
 					},
 				},
 			},
@@ -729,6 +735,64 @@ func TestMultiIssuer_ConfigValidation(t *testing.T) {
 			cfg:          Config{},
 			opts:         []AuthenticatorOption{WithAccessTokenVerifiers(nil)},
 			wantErrMatch: "programmatic access token verifier at index 0 is nil",
+		},
+		{
+			name: "x5t#S256 confirmation method rejected",
+			cfg: Config{
+				AuthNConfig: AuthNConfig{
+					Issuers: []pkgauth.IssuerConfig{
+						{
+							Issuer: "https://idp.example/mtls", Audiences: []string{"a"},
+							JWKS:                pkgauth.JWKSConfig{PinnedKeysJSON: validJWKS},
+							ConfirmationMethods: []string{pkgauth.ConfirmationMethodX5TS256},
+						},
+					},
+				},
+			},
+			wantErrMatch: `confirmation method "x5t#S256" is not supported`,
+		},
+		{
+			name: "malformed pinned thumbprint rejected",
+			cfg: Config{
+				AuthNConfig: AuthNConfig{
+					Issuers: []pkgauth.IssuerConfig{
+						{
+							Issuer: "https://idp.example/bad-pin", Audiences: []string{"a"},
+							JWKS: pkgauth.JWKSConfig{PinnedKeysJSON: validJWKS, PinnedThumbprints: []string{ecKey.thumbprint + "="}},
+						},
+					},
+				},
+			},
+			wantErrMatch: "unpadded base64url RFC 7638 SHA-256 thumbprint",
+		},
+		{
+			name: "wildcard allowed_roles mixed with other roles rejected",
+			cfg: Config{
+				AuthNConfig: AuthNConfig{
+					Issuers: []pkgauth.IssuerConfig{
+						{
+							Issuer: "https://idp.example/roles", Audiences: []string{"a"},
+							JWKS:          pkgauth.JWKSConfig{PinnedKeysJSON: validJWKS},
+							Authorization: pkgauth.IssuerAuthorization{AllowedRoles: []string{"*", "opentdf-admin"}},
+						},
+					},
+				},
+			},
+			wantErrMatch: "must be the only entry",
+		},
+		{
+			name: "programmatic verifier overlapping a configured issuer rejected at startup",
+			cfg: Config{
+				AuthNConfig: AuthNConfig{
+					Issuers: []pkgauth.IssuerConfig{
+						{Issuer: "https://idp.example/overlap", Audiences: []string{"a"}, JWKS: pkgauth.JWKSConfig{PinnedKeysJSON: validJWKS}},
+					},
+				},
+			},
+			opts: []AuthenticatorOption{WithAccessTokenVerifiers(&stubProgrammaticVerifier{
+				acceptsFn: func(iss string) bool { return strings.HasPrefix(iss, "https://idp.example/") },
+			})},
+			wantErrMatch: `accepts configured issuer "https://idp.example/overlap"`,
 		},
 	}
 
@@ -753,16 +817,18 @@ func TestMultiIssuer_MapstructureDecode(t *testing.T) {
 		"audience": "opentdf",
 		"issuers": []map[string]any{
 			{
-				"issuer":               "https://tdflite.local/b/edge-9",
+				"issuer":               "https://idp.example/edge-9",
 				"audiences":            []string{"opentdf-edge"},
 				"allowed_algs":         []string{"ES256", "EdDSA"},
 				"require_cnf":          true,
-				"confirmation_methods": []string{"jkt", "x5t#S256"},
-				"claim_mapping":        map[string]string{"roles": "realm_access.roles"},
-				"namespaces":           []string{"edge"},
+				"confirmation_methods": []string{"jkt"},
+				"authorization": map[string]any{
+					"allowed_roles": []string{"opentdf-standard"},
+					"trust_subject": true,
+				},
 				"jwks": map[string]any{
 					"discovery":          false,
-					"pinned_keys_file":   "/etc/tdflite/jwks.json",
+					"pinned_keys_file":   "/etc/opentdf/jwks.json",
 					"pinned_keys_json":   `{"keys":[]}`,
 					"pinned_thumbprints": []string{"thumbprint-abc"},
 				},
@@ -778,16 +844,16 @@ func TestMultiIssuer_MapstructureDecode(t *testing.T) {
 	require.Len(t, decoded.Issuers, 1)
 
 	iss := decoded.Issuers[0]
-	assert.Equal(t, "https://tdflite.local/b/edge-9", iss.Issuer)
+	assert.Equal(t, "https://idp.example/edge-9", iss.Issuer)
 	assert.Equal(t, []string{"opentdf-edge"}, iss.Audiences)
 	assert.Equal(t, []string{"ES256", "EdDSA"}, iss.AllowedAlgs)
 	assert.True(t, iss.RequireConfirmation)
-	assert.Equal(t, []string{"jkt", "x5t#S256"}, iss.ConfirmationMethods)
-	assert.Equal(t, map[string]string{"roles": "realm_access.roles"}, iss.ClaimMapping)
-	assert.Equal(t, []string{"edge"}, iss.Namespaces)
+	assert.Equal(t, []string{"jkt"}, iss.ConfirmationMethods)
+	assert.Equal(t, []string{"opentdf-standard"}, iss.Authorization.AllowedRoles)
+	assert.True(t, iss.Authorization.TrustSubject)
 	require.NotNil(t, iss.JWKS.Discovery)
 	assert.False(t, *iss.JWKS.Discovery)
-	assert.Equal(t, "/etc/tdflite/jwks.json", iss.JWKS.PinnedKeysFile)
+	assert.Equal(t, "/etc/opentdf/jwks.json", iss.JWKS.PinnedKeysFile)
 	assert.JSONEq(t, `{"keys":[]}`, iss.JWKS.PinnedKeysJSON)
 	assert.Equal(t, []string{"thumbprint-abc"}, iss.JWKS.PinnedThumbprints)
 }

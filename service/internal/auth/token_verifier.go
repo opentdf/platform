@@ -28,7 +28,9 @@ type AccessTokenVerifier interface {
 // When configured with only legacy single-issuer settings (no Issuers list and
 // no programmatic verifiers), it preserves exact legacy validation behavior.
 type TokenVerifier struct {
-	verifiers         []pkgauth.Verifier
+	verifiers []pkgauth.Verifier
+	// scopes[i] is the authorization scope of verifiers[i].
+	scopes            []pkgauth.IssuerAuthorization
 	legacySingle      bool
 	oidcConfiguration AuthNConfig
 	log               *logger.Logger
@@ -92,6 +94,14 @@ func newTokenVerifier(
 	if err := cfg.validateAuthNConfigWithVerifiers(log, len(programmatic) > 0); err != nil {
 		return nil, nil, err
 	}
+	issuerScopes := make([]pkgauth.IssuerAuthorization, len(cfg.Issuers))
+	for i, issCfg := range cfg.Issuers {
+		scope, err := pkgauth.NormalizeIssuerAuthorization(issCfg.Authorization)
+		if err != nil {
+			return nil, nil, fmt.Errorf("configure issuer %q: %w", strings.TrimSpace(issCfg.Issuer), err)
+		}
+		issuerScopes[i] = scope
+	}
 
 	var (
 		cache          *jwk.Cache
@@ -132,18 +142,24 @@ func newTokenVerifier(
 
 	var (
 		verifiers         = make([]pkgauth.Verifier, 0, len(cfg.Issuers)+len(programmatic)+1)
+		scopes            = make([]pkgauth.IssuerAuthorization, 0, len(cfg.Issuers)+len(programmatic)+1)
 		primaryOIDC       *OIDCConfiguration
 		configuredIssuers = make(map[string]struct{}, len(cfg.Issuers))
 		resolvedIssuers   = make(map[string]struct{}, len(cfg.Issuers))
 	)
 
-	for _, issCfg := range cfg.Issuers {
+	for i, issCfg := range cfg.Issuers {
 		issCfg.Issuer = strings.TrimSpace(issCfg.Issuer)
 		if len(issCfg.Audiences) == 0 && strings.TrimSpace(cfg.Audience) != "" {
 			issCfg.Audiences = []string{strings.TrimSpace(cfg.Audience)}
 		}
 
 		hasPinnedKeys := strings.TrimSpace(issCfg.JWKS.PinnedKeysJSON) != "" || strings.TrimSpace(issCfg.JWKS.PinnedKeysFile) != ""
+		directJWKSURI := strings.TrimSpace(issCfg.JWKS.JWKSURI)
+		discoveryDisabled := issCfg.JWKS.Discovery != nil && !*issCfg.JWKS.Discovery
+		// A jwks_uri without an explicit discovery: true is fetched directly;
+		// no /.well-known/openid-configuration request is made.
+		useDirectJWKS := discoveryDisabled || (issCfg.JWKS.Discovery == nil && directJWKSURI != "")
 
 		var (
 			verifier        pkgauth.Verifier
@@ -153,20 +169,19 @@ func newTokenVerifier(
 
 		switch {
 		case hasPinnedKeys:
-			verifier, err = pkgauth.NewPinnedIssuerVerifierWithSkew(issCfg, cfg.TokenSkew)
+			verifier, err = pkgauth.NewPinnedIssuerVerifier(issCfg, pkgauth.WithClockSkew(cfg.TokenSkew))
 			if err != nil {
 				return nil, nil, fmt.Errorf("configure pinned issuer %q: %w", issCfg.Issuer, err)
 			}
-		case issCfg.JWKS.Discovery != nil && !*issCfg.JWKS.Discovery:
-			jwksURI := strings.TrimSpace(issCfg.JWKS.JWKSURI)
-			if jwksURI == "" {
+		case useDirectJWKS:
+			if directJWKSURI == "" {
 				return nil, nil, fmt.Errorf("configure issuer %q: %w: jwks.discovery is false without pinned keys or jwks_uri", issCfg.Issuer, pkgauth.ErrInvalidIssuerConfig)
 			}
-			keySet, regErr := registerJWKS(jwksURI)
+			keySet, regErr := registerJWKS(directJWKSURI)
 			if regErr != nil {
 				return nil, nil, fmt.Errorf("register JWKS for issuer %q: %w", issCfg.Issuer, regErr)
 			}
-			verifier, err = pkgauth.NewKeySetVerifier(issCfg, keySet, cfg.TokenSkew)
+			verifier, err = pkgauth.NewKeySetVerifier(issCfg, keySet, pkgauth.WithClockSkew(cfg.TokenSkew))
 			if err != nil {
 				return nil, nil, fmt.Errorf("configure issuer %q: %w", issCfg.Issuer, err)
 			}
@@ -178,7 +193,7 @@ func newTokenVerifier(
 			if oidcConfig.Issuer != "" {
 				effectiveIssuer = oidcConfig.Issuer
 			}
-			jwksURI := strings.TrimSpace(issCfg.JWKS.JWKSURI)
+			jwksURI := directJWKSURI
 			if jwksURI == "" {
 				jwksURI = oidcConfig.JwksURI
 			}
@@ -191,7 +206,7 @@ func newTokenVerifier(
 			}
 			effectiveCfg := issCfg
 			effectiveCfg.Issuer = effectiveIssuer
-			verifier, err = pkgauth.NewKeySetVerifier(effectiveCfg, keySet, cfg.TokenSkew)
+			verifier, err = pkgauth.NewKeySetVerifier(effectiveCfg, keySet, pkgauth.WithClockSkew(cfg.TokenSkew))
 			if err != nil {
 				return nil, nil, fmt.Errorf("configure issuer %q: %w", issCfg.Issuer, err)
 			}
@@ -203,6 +218,7 @@ func newTokenVerifier(
 		configuredIssuers[issCfg.Issuer] = struct{}{}
 		resolvedIssuers[effectiveIssuer] = struct{}{}
 		verifiers = append(verifiers, verifier)
+		scopes = append(scopes, issuerScopes[i])
 	}
 
 	// Synthesize the legacy single-issuer primary verifier when configured and not
@@ -230,7 +246,9 @@ func newTokenVerifier(
 			primaryOIDC = res.oidcConfig
 		}
 		if res.verifier != nil {
+			// The primary server.auth.issuer keeps full role and subject trust.
 			verifiers = append([]pkgauth.Verifier{res.verifier}, verifiers...)
+			scopes = append([]pkgauth.IssuerAuthorization{pkgauth.FullIssuerAuthorization()}, scopes...)
 		}
 	case len(cfg.Issuers) > 0:
 		if primaryOIDC != nil && primaryOIDC.Issuer != "" {
@@ -240,7 +258,13 @@ func newTokenVerifier(
 		}
 	}
 
-	verifiers = append(verifiers, programmatic...)
+	if err := checkProgrammaticOverlap(programmatic, configuredIssuers, resolvedIssuers, map[string]struct{}{legacyIssuer: {}}); err != nil {
+		return nil, nil, err
+	}
+	for _, v := range programmatic {
+		verifiers = append(verifiers, v)
+		scopes = append(scopes, programmaticScope(v))
+	}
 	if len(verifiers) == 0 {
 		return nil, nil, errNilTokenVerifier
 	}
@@ -249,10 +273,46 @@ func newTokenVerifier(
 
 	return &TokenVerifier{
 		verifiers:         verifiers,
+		scopes:            scopes,
 		legacySingle:      legacySingle,
 		oidcConfiguration: cfg,
 		log:               log,
 	}, primaryOIDC, nil
+}
+
+// checkProgrammaticOverlap fails startup when a programmatic verifier accepts
+// an issuer that is also configured, which would otherwise make every token
+// for that issuer fail with ErrAmbiguousIssuer at request time.
+func checkProgrammaticOverlap(programmatic []pkgauth.Verifier, issuerSets ...map[string]struct{}) error {
+	seen := make(map[string]struct{})
+	for _, set := range issuerSets {
+		for iss := range set {
+			if _, dup := seen[iss]; dup || iss == "" {
+				continue
+			}
+			seen[iss] = struct{}{}
+			for i, v := range programmatic {
+				if v.Accepts(iss) {
+					return fmt.Errorf("%w: programmatic access token verifier at index %d accepts configured issuer %q", pkgauth.ErrAmbiguousIssuer, i, iss)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// programmaticScope returns the authorization scope a programmatic verifier
+// declares, or the zero scope (no roles, no subjects) when it declares none.
+func programmaticScope(v pkgauth.Verifier) pkgauth.IssuerAuthorization {
+	scoper, ok := v.(pkgauth.AuthorizationScoper)
+	if !ok {
+		return pkgauth.IssuerAuthorization{}
+	}
+	scope, err := pkgauth.NormalizeIssuerAuthorization(scoper.AuthorizationScope())
+	if err != nil {
+		return pkgauth.IssuerAuthorization{}
+	}
+	return scope
 }
 
 type legacyIssuerResult struct {
@@ -315,24 +375,6 @@ func NewTokenVerifier(ctx context.Context, cfg AuthNConfig, log *logger.Logger) 
 	return verifier, err
 }
 
-// NewMultiIssuerTokenVerifier creates a routing TokenVerifier over programmatic Verifiers.
-func NewMultiIssuerTokenVerifier(verifiers []pkgauth.Verifier, log *logger.Logger) (*TokenVerifier, error) {
-	if len(verifiers) == 0 {
-		return nil, errNilTokenVerifier
-	}
-	copied := make([]pkgauth.Verifier, len(verifiers))
-	for i, v := range verifiers {
-		if v == nil {
-			return nil, fmt.Errorf("access token verifier at index %d is nil", i)
-		}
-		copied[i] = v
-	}
-	return &TokenVerifier{
-		verifiers: copied,
-		log:       log,
-	}, nil
-}
-
 // AccessTokenVerifier returns the authenticator's shared access-token verifier.
 func (a *Authentication) AccessTokenVerifier() AccessTokenVerifier {
 	if a == nil || a.tokenVerifier == nil {
@@ -340,6 +382,37 @@ func (a *Authentication) AccessTokenVerifier() AccessTokenVerifier {
 	}
 
 	return a.tokenVerifier
+}
+
+// AuthorizationScope returns what tokens from the verified issuer iss may
+// contribute to authorization. In legacy single-issuer mode every token is
+// fully trusted. Issuers that no verifier accepts get the zero scope.
+func (v *TokenVerifier) AuthorizationScope(iss string) pkgauth.IssuerAuthorization {
+	if v == nil {
+		return pkgauth.IssuerAuthorization{}
+	}
+	if v.legacySingle {
+		return pkgauth.FullIssuerAuthorization()
+	}
+	if iss == "" {
+		return pkgauth.IssuerAuthorization{}
+	}
+	var (
+		scope   pkgauth.IssuerAuthorization
+		matches int
+	)
+	for i, candidate := range v.verifiers {
+		if candidate != nil && candidate.Accepts(iss) {
+			matches++
+			if i < len(v.scopes) {
+				scope = v.scopes[i]
+			}
+		}
+	}
+	if matches != 1 {
+		return pkgauth.IssuerAuthorization{}
+	}
+	return scope
 }
 
 // Verify routes tokenRaw strictly by its unverified `iss` claim to the single

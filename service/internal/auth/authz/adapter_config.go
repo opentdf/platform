@@ -30,6 +30,10 @@ type CasbinV1Config struct {
 	// RoleProvider extracts role/group subjects.
 	RoleProvider platformauthz.RoleProvider
 
+	// IssuerScope scopes roles and subjects by verified token issuer.
+	// Nil trusts every issuer fully.
+	IssuerScope IssuerScopeFunc `json:"-"`
+
 	// Adapter is a custom policy adapter (e.g., SQL).
 	// If nil, uses string adapter with Csv content.
 	Adapter persist.Adapter
@@ -48,6 +52,10 @@ type CasbinV2Config struct {
 
 	// RoleProvider extracts role/group subjects.
 	RoleProvider platformauthz.RoleProvider
+
+	// IssuerScope scopes roles and subjects by verified token issuer.
+	// Nil trusts every issuer fully.
+	IssuerScope IssuerScopeFunc `json:"-"`
 
 	// Adapter is a custom policy adapter (e.g., SQL).
 	// If nil, uses string adapter with Csv content.
@@ -111,7 +119,7 @@ func AdapterConfigFromExternal(cfg Config) any {
 
 	switch engine {
 	case string(EngineCasbin):
-		return casbinConfigFromExternal(policyCfg, opts.RoleProvider)
+		return casbinConfigFromExternal(policyCfg, opts)
 	// Future engines:
 	// case string(EngineCedar):
 	//     return cedarConfigFromExternal(cfg, base)
@@ -119,23 +127,25 @@ func AdapterConfigFromExternal(cfg Config) any {
 	//     return opaConfigFromExternal(cfg, base)
 	default:
 		// Unknown engine defaults to casbin v1 for backwards compatibility
-		return casbinConfigFromExternal(policyCfg, opts.RoleProvider)
+		return casbinConfigFromExternal(policyCfg, opts)
 	}
 }
 
 // casbinConfigFromExternal creates the appropriate Casbin config based on version.
-func casbinConfigFromExternal(policyCfg PolicyConfig, roleProvider platformauthz.RoleProvider) any {
+func casbinConfigFromExternal(policyCfg PolicyConfig, opts *optionConfig) any {
 	switch policyCfg.Version {
 	case "v2":
 		return CasbinV2Config{
 			PolicyConfig: policyCfg,
-			RoleProvider: roleProvider,
+			RoleProvider: opts.RoleProvider,
+			IssuerScope:  opts.IssuerScope,
 			Adapter:      adapterFromAny(policyCfg.Adapter),
 		}
 	default: // v1 or empty
 		return CasbinV1Config{
 			PolicyConfig: policyCfg,
-			RoleProvider: roleProvider,
+			RoleProvider: opts.RoleProvider,
+			IssuerScope:  opts.IssuerScope,
 			Adapter:      adapterFromAny(policyCfg.Adapter),
 		}
 	}

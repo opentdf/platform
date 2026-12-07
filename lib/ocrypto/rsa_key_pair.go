@@ -77,7 +77,10 @@ func (keyPair RsaKeyPair) KeySize() (int, error) {
 	return keyPair.privateKey.N.BitLen(), nil
 }
 
-// GetKeyType returns the key type (RSAKey)
+// GetKeyType returns the key type corresponding to the RSA key's modulus size.
 func (keyPair RsaKeyPair) GetKeyType() KeyType {
+	if keyPair.privateKey != nil && keyPair.privateKey.N.BitLen() == RSA4096Size {
+		return RSA4096Key
+	}
 	return RSA2048Key
 }

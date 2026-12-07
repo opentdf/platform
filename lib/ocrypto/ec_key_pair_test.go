@@ -114,6 +114,19 @@ func TestECKeyPair(t *testing.T) {
 			t.Fatalf("invalid key size for mode %d, expected:%d actual:%d",
 				modeGood, size, keySize)
 		}
+
+		var wantKeyType KeyType
+		switch modeGood {
+		case ECCModeSecp256r1:
+			wantKeyType = EC256Key
+		case ECCModeSecp384r1:
+			wantKeyType = EC384Key
+		case ECCModeSecp521r1:
+			wantKeyType = EC521Key
+		case ECCModeSecp256k1:
+			// unreachable in this loop
+		}
+		require.Equal(t, wantKeyType, ecKeyPair.GetKeyType())
 	}
 
 	// Fail case

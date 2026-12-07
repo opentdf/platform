@@ -30,6 +30,17 @@ func TestRSAKeyPair(t *testing.T) {
 			t.Fatalf("invalid key size expected:%d actual:%d",
 				size, keySize)
 		}
+
+		switch size {
+		case RSA2048Size:
+			if got := rsaKeyPair.GetKeyType(); got != RSA2048Key {
+				t.Fatalf("expected GetKeyType()=%q, got %q", RSA2048Key, got)
+			}
+		case RSA4096Size:
+			if got := rsaKeyPair.GetKeyType(); got != RSA4096Key {
+				t.Fatalf("expected GetKeyType()=%q, got %q", RSA4096Key, got)
+			}
+		}
 	}
 
 	// Fail case

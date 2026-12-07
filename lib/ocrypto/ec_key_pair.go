@@ -397,8 +397,16 @@ func GetECKeySize(pemData []byte) (int, error) {
 	}
 }
 
-// GetKeyType returns the key type (ECKey)
+// GetKeyType returns the key type corresponding to the EC key's curve.
 func (keyPair ECKeyPair) GetKeyType() KeyType {
+	if keyPair.PrivateKey != nil {
+		switch keyPair.PrivateKey.Curve {
+		case elliptic.P384():
+			return EC384Key
+		case elliptic.P521():
+			return EC521Key
+		}
+	}
 	return EC256Key
 }
 

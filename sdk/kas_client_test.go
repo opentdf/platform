@@ -5,8 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
@@ -17,6 +19,7 @@ import (
 	"github.com/lestrrat-go/jwx/v2/jwt"
 	"github.com/opentdf/platform/lib/ocrypto"
 	kaspb "github.com/opentdf/platform/protocol/go/kas"
+	"github.com/opentdf/platform/protocol/go/kas/kasconnect"
 	"github.com/opentdf/platform/protocol/go/policy"
 	"github.com/opentdf/platform/sdk/auth"
 	"github.com/stretchr/testify/assert"
@@ -73,7 +76,7 @@ func TestCreatingRequest(t *testing.T) {
 	kasKey, err := ocrypto.NewRSAKeyPair(tdf3KeySize)
 	require.NoError(t, err, "error creating RSA Key")
 
-	client := newKASClient(nil, options, tokenSource, &kasKey, []string{})
+	client := newKASClient(nil, options, tokenSource, &kasKey, []string{}, false, nil)
 	require.NoError(t, err)
 
 	keyAccess := []*kaspb.UnsignedRewrapRequest_WithPolicyRequest{
@@ -512,7 +515,7 @@ func TestKasKeyCache_ConcurrentExpiryEviction(t *testing.T) {
 }
 
 func Test_newConnectRewrapRequest(t *testing.T) {
-	c := newKASClient(nil, nil, nil, nil, []string{"https://example.com/attr/attr1/value/val1"})
+	c := newKASClient(nil, nil, nil, nil, []string{"https://example.com/attr/attr1/value/val1"}, false, nil)
 	req, err := c.newConnectRewrapRequest(&kaspb.RewrapRequest{})
 	require.NoError(t, err)
 	actualHeader := req.Header().Get(additionalRewrapContextHeader)
@@ -527,7 +530,7 @@ func Test_newConnectRewrapRequest(t *testing.T) {
 }
 
 func Test_retrieveObligationsFromMetadata(t *testing.T) {
-	c := newKASClient(nil, nil, nil, nil, nil)
+	c := newKASClient(nil, nil, nil, nil, nil, false, nil)
 	metadata := createMetadataWithObligations([]string{
 		"https://example.com/attr/attr1/value/val1",
 		"https://example.com/attr/attr2/value/val2",
@@ -540,13 +543,13 @@ func Test_retrieveObligationsFromMetadata(t *testing.T) {
 }
 
 func Test_retrieveObligationsFromMetadata_NoObligations(t *testing.T) {
-	c := newKASClient(nil, nil, nil, nil, nil)
+	c := newKASClient(nil, nil, nil, nil, nil, false, nil)
 	fqns := c.retrieveObligationsFromMetadata(createMetadataWithObligations(nil))
 	require.Empty(t, fqns)
 }
 
 func Test_retrieveObligationsFromMetadata_NotListValue(t *testing.T) {
-	c := newKASClient(nil, nil, nil, nil, nil)
+	c := newKASClient(nil, nil, nil, nil, nil, false, nil)
 	metadata := make(map[string]*structpb.Value)
 	metadata[triggeredObligationsHeader] = &structpb.Value{
 		Kind: &structpb.Value_BoolValue{
@@ -558,7 +561,7 @@ func Test_retrieveObligationsFromMetadata_NotListValue(t *testing.T) {
 }
 
 func Test_retrieveObligationsFromMetadata_EmptyList(t *testing.T) {
-	c := newKASClient(nil, nil, nil, nil, nil)
+	c := newKASClient(nil, nil, nil, nil, nil, false, nil)
 	metadata := make(map[string]*structpb.Value)
 	metadata[triggeredObligationsHeader] = &structpb.Value{
 		Kind: &structpb.Value_ListValue{
@@ -572,11 +575,11 @@ func Test_retrieveObligationsFromMetadata_EmptyList(t *testing.T) {
 func Test_processAsymResponse(t *testing.T) {
 	// RSA and ML-KEM session keys share the same response handling and differ
 	// only in how the client-side decryptor is derived from the session key.
-	for _, kt := range []ocrypto.KeyType{ocrypto.RSA2048Key, ocrypto.MLKEM768Key, ocrypto.MLKEM1024Key} {
+	for _, kt := range []ocrypto.KeyType{ocrypto.RSA2048Key, ocrypto.RSA3072Key, ocrypto.RSA4096Key, ocrypto.MLKEM768Key, ocrypto.MLKEM1024Key} {
 		t.Run(string(kt), func(t *testing.T) {
 			sessionKey, err := ocrypto.NewKeyPair(kt)
 			require.NoError(t, err)
-			c := newKASClient(nil, nil, nil, sessionKey, nil)
+			c := newKASClient(nil, nil, nil, sessionKey, nil, false, nil)
 
 			publicKeyPEM, err := sessionKey.PublicKeyInPemFormat()
 			require.NoError(t, err)
@@ -666,14 +669,14 @@ func Test_processAsymResponse(t *testing.T) {
 func Test_handleKEMKeyResponse_RejectsRSASessionKey(t *testing.T) {
 	sessionKey, err := ocrypto.NewKeyPair(ocrypto.RSA2048Key)
 	require.NoError(t, err)
-	c := newKASClient(nil, nil, nil, sessionKey, nil)
+	c := newKASClient(nil, nil, nil, sessionKey, nil, false, nil)
 
 	_, err = c.handleKEMKeyResponse(&kaspb.RewrapResponse{})
 	assert.ErrorContains(t, err, "not an ML-KEM private key")
 }
 
 func Test_processECResponse(t *testing.T) {
-	c := newKASClient(nil, nil, nil, nil, nil)
+	c := newKASClient(nil, nil, nil, nil, nil, false, nil)
 
 	// 1. Set up keys for encryption
 	kasPublicKey, err := ocrypto.NewECKeyPair(ocrypto.ECCModeSecp256r1)
@@ -792,4 +795,385 @@ func createMetadataWithObligations(obligations []string) map[string]*structpb.Va
 
 	metadata[triggeredObligationsHeader] = structpb.NewListValue(listValue)
 	return metadata
+}
+
+func Test_isClientPublicKeyRejection(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{
+			name: "nil error",
+			err:  nil,
+			want: false,
+		},
+		{
+			name: "invalid argument clientPublicKey parse failure",
+			err:  connect.NewError(connect.CodeInvalidArgument, errors.New("rpc error: code = InvalidArgument desc = clientPublicKey parse failure")),
+			want: true,
+		},
+		{
+			name: "invalid argument clientPublicKey unsupported type",
+			err:  connect.NewError(connect.CodeInvalidArgument, errors.New("rpc error: code = InvalidArgument desc = clientPublicKey unsupported type")),
+			want: true,
+		},
+		{
+			name: "invalid argument spaced client public key",
+			err:  connect.NewError(connect.CodeInvalidArgument, errors.New("unsupported Client Public Key algorithm")),
+			want: true,
+		},
+		{
+			name: "invalid argument tamper bad request",
+			err:  connect.NewError(connect.CodeInvalidArgument, errors.New("rpc error: code = InvalidArgument desc = bad request")),
+			want: false,
+		},
+		{
+			name: "unauthenticated 401",
+			err:  connect.NewError(connect.CodeUnauthenticated, errors.New("clientPublicKey unauthenticated")),
+			want: false,
+		},
+		{
+			name: "permission denied 403",
+			err:  connect.NewError(connect.CodePermissionDenied, errors.New("clientPublicKey denied")),
+			want: false,
+		},
+		{
+			name: "internal error 500",
+			err:  connect.NewError(connect.CodeInternal, errors.New("clientPublicKey internal")),
+			want: false,
+		},
+		{
+			name: "non-connect network error",
+			err:  errors.New("dial tcp: connection refused clientPublicKey"),
+			want: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, isClientPublicKeyRejection(tt.err))
+		})
+	}
+}
+
+func TestFallbackSessionKeyCache_ConcurrentAccess(t *testing.T) {
+	cache := newFallbackSessionKeyCache()
+
+	const workers = 8
+	results := make([]string, workers)
+	errs := make([]error, workers)
+	var wg sync.WaitGroup
+	for i := range workers {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			kp, err := cache.get()
+			if err != nil {
+				errs[idx] = err
+				return
+			}
+			assert.Equal(t, ocrypto.RSA4096Key, kp.GetKeyType())
+			pub, err := kp.PublicKeyInPemFormat()
+			if err != nil {
+				errs[idx] = err
+				return
+			}
+			results[idx] = pub
+		}(i)
+	}
+	wg.Wait()
+
+	for i := range workers {
+		require.NoError(t, errs[i])
+	}
+	for i := 1; i < workers; i++ {
+		assert.Equal(t, results[0], results[i], "all callers must share the cached rsa:4096 fallback key")
+	}
+}
+
+type mockRewrapHandler struct {
+	kasconnect.UnimplementedAccessServiceHandler
+	mu           sync.Mutex
+	seenKeyTypes []ocrypto.KeyType
+	seenPubKeys  []string
+	onRewrap     func(clientPubKeyPEM string, keyType ocrypto.KeyType, reqs []*kaspb.UnsignedRewrapRequest_WithPolicyRequest) (*kaspb.RewrapResponse, error)
+}
+
+func (h *mockRewrapHandler) Rewrap(_ context.Context, req *connect.Request[kaspb.RewrapRequest]) (*connect.Response[kaspb.RewrapResponse], error) {
+	tok, err := jwt.ParseString(req.Msg.GetSignedRequestToken(), jwt.WithVerify(false), jwt.WithValidate(false))
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("parse jwt: %w", err))
+	}
+	rb, ok := tok.Get("requestBody")
+	if !ok {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("missing requestBody"))
+	}
+	rbStr, ok := rb.(string)
+	if !ok {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("requestBody not string"))
+	}
+	var body kaspb.UnsignedRewrapRequest
+	if err := protojson.Unmarshal([]byte(rbStr), &body); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("unmarshal requestBody: %w", err))
+	}
+	pubPEM := body.GetClientPublicKey()
+	enc, err := ocrypto.FromPublicPEM(pubPEM)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("clientPublicKey parse failure: %w", err))
+	}
+
+	h.mu.Lock()
+	h.seenKeyTypes = append(h.seenKeyTypes, enc.KeyType())
+	h.seenPubKeys = append(h.seenPubKeys, pubPEM)
+	h.mu.Unlock()
+
+	resp, err := h.onRewrap(pubPEM, enc.KeyType(), body.GetRequests())
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(resp), nil
+}
+
+func wrapDEKForRewrapResponse(t *testing.T, clientPubKeyPEM string, dek []byte, reqs []*kaspb.UnsignedRewrapRequest_WithPolicyRequest) *kaspb.RewrapResponse {
+	t.Helper()
+	enc, err := ocrypto.FromPublicPEM(clientPubKeyPEM)
+	require.NoError(t, err)
+	wrapped, err := enc.Encrypt(dek)
+	require.NoError(t, err)
+
+	var sessionPubKey string
+	if ecEnc, ok := enc.(ocrypto.ECEncryptor); ok {
+		sessionPubKey, err = ecEnc.PublicKeyInPemFormat()
+		require.NoError(t, err)
+	}
+
+	responses := make([]*kaspb.PolicyRewrapResult, 0, len(reqs))
+	for _, r := range reqs {
+		var kaoResults []*kaspb.KeyAccessRewrapResult
+		for _, kao := range r.GetKeyAccessObjects() {
+			kaoResults = append(kaoResults, &kaspb.KeyAccessRewrapResult{
+				KeyAccessObjectId: kao.GetKeyAccessObjectId(),
+				Status:            statusPermit,
+				Result:            &kaspb.KeyAccessRewrapResult_KasWrappedKey{KasWrappedKey: wrapped},
+			})
+		}
+		responses = append(responses, &kaspb.PolicyRewrapResult{
+			PolicyId: r.GetPolicy().GetId(),
+			Results:  kaoResults,
+		})
+	}
+	return &kaspb.RewrapResponse{
+		SessionPublicKey: sessionPubKey,
+		Responses:        responses,
+	}
+}
+
+func makeTestRewrapPolicyRequests(kasURL string, count int) []*kaspb.UnsignedRewrapRequest_WithPolicyRequest {
+	reqs := make([]*kaspb.UnsignedRewrapRequest_WithPolicyRequest, 0, count)
+	for i := range count {
+		reqs = append(reqs, &kaspb.UnsignedRewrapRequest_WithPolicyRequest{
+			Policy: &kaspb.UnsignedRewrapRequest_WithPolicy{
+				Id:   fmt.Sprintf("policy-%d", i),
+				Body: "e30=",
+			},
+			KeyAccessObjects: []*kaspb.UnsignedRewrapRequest_WithKeyAccessObject{
+				{
+					KeyAccessObjectId: fmt.Sprintf("kao-%d", i),
+					KeyAccessObject: &kaspb.KeyAccess{
+						KeyType:    "wrapped",
+						KasUrl:     kasURL,
+						Protocol:   "kas",
+						WrappedKey: []byte("wrapped"),
+					},
+				},
+			},
+		})
+	}
+	return reqs
+}
+
+func TestKASClient_UnwrapFallback(t *testing.T) {
+	tokenSource := getTokenSource(t)
+	expectedDEK := []byte("0123456789abcdef0123456789abcdef")
+
+	t.Run("default mlkem:1024 falls back once to rsa:4096 on clientPublicKey parse failure and caches key", func(t *testing.T) {
+		handler := &mockRewrapHandler{}
+		handler.onRewrap = func(pubPEM string, kt ocrypto.KeyType, reqs []*kaspb.UnsignedRewrapRequest_WithPolicyRequest) (*kaspb.RewrapResponse, error) {
+			if ocrypto.IsMLKEMKeyType(kt) {
+				return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("clientPublicKey parse failure"))
+			}
+			return wrapDEKForRewrapResponse(t, pubPEM, expectedDEK, reqs), nil
+		}
+
+		mux := http.NewServeMux()
+		path, h := kasconnect.NewAccessServiceHandler(handler)
+		mux.Handle(path, h)
+		srv := httptest.NewServer(mux)
+		defer srv.Close()
+
+		mlkemKey, err := ocrypto.NewKeyPair(ocrypto.MLKEM1024Key)
+		require.NoError(t, err)
+		fallbackCache := newFallbackSessionKeyCache()
+
+		client := newKASClient(srv.Client(), nil, tokenSource, mlkemKey, nil, true, fallbackCache)
+		reqs := makeTestRewrapPolicyRequests(srv.URL, 1)
+
+		res1, err := client.unwrap(t.Context(), reqs...)
+		require.NoError(t, err)
+		require.Len(t, res1["policy-0"], 1)
+		require.NoError(t, res1["policy-0"][0].Error)
+		assert.Equal(t, expectedDEK, res1["policy-0"][0].SymmetricKey)
+
+		// Second call reuses the cached rsa:4096 fallback key and still attempts mlkem:1024 first.
+		res2, err := client.unwrap(t.Context(), reqs...)
+		require.NoError(t, err)
+		require.NoError(t, res2["policy-0"][0].Error)
+		assert.Equal(t, expectedDEK, res2["policy-0"][0].SymmetricKey)
+
+		assert.Equal(t, []ocrypto.KeyType{
+			ocrypto.MLKEM1024Key, ocrypto.RSA4096Key,
+			ocrypto.MLKEM1024Key, ocrypto.RSA4096Key,
+		}, handler.seenKeyTypes)
+		assert.Equal(t, handler.seenPubKeys[1], handler.seenPubKeys[3], "fallback rsa:4096 key should be reused from cache")
+	})
+
+	t.Run("default mlkem:1024 falls back on clientPublicKey unsupported type for multi-policy bulk request", func(t *testing.T) {
+		handler := &mockRewrapHandler{}
+		handler.onRewrap = func(pubPEM string, kt ocrypto.KeyType, reqs []*kaspb.UnsignedRewrapRequest_WithPolicyRequest) (*kaspb.RewrapResponse, error) {
+			if ocrypto.IsMLKEMKeyType(kt) {
+				return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("clientPublicKey unsupported type"))
+			}
+			return wrapDEKForRewrapResponse(t, pubPEM, expectedDEK, reqs), nil
+		}
+
+		mux := http.NewServeMux()
+		path, h := kasconnect.NewAccessServiceHandler(handler)
+		mux.Handle(path, h)
+		srv := httptest.NewServer(mux)
+		defer srv.Close()
+
+		mlkemKey, err := ocrypto.NewKeyPair(ocrypto.MLKEM1024Key)
+		require.NoError(t, err)
+		client := newKASClient(srv.Client(), nil, tokenSource, mlkemKey, nil, true, newFallbackSessionKeyCache())
+		reqs := makeTestRewrapPolicyRequests(srv.URL, 2)
+
+		res, err := client.unwrap(t.Context(), reqs...)
+		require.NoError(t, err)
+		require.Len(t, res, 2)
+		assert.Equal(t, expectedDEK, res["policy-0"][0].SymmetricKey)
+		assert.Equal(t, expectedDEK, res["policy-1"][0].SymmetricKey)
+		assert.Equal(t, []ocrypto.KeyType{ocrypto.MLKEM1024Key, ocrypto.RSA4096Key}, handler.seenKeyTypes)
+	})
+
+	t.Run("default mlkem:1024 stops after single fallback retry if rsa:4096 also fails", func(t *testing.T) {
+		handler := &mockRewrapHandler{}
+		handler.onRewrap = func(_ string, _ ocrypto.KeyType, _ []*kaspb.UnsignedRewrapRequest_WithPolicyRequest) (*kaspb.RewrapResponse, error) {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("clientPublicKey unsupported type"))
+		}
+
+		mux := http.NewServeMux()
+		path, h := kasconnect.NewAccessServiceHandler(handler)
+		mux.Handle(path, h)
+		srv := httptest.NewServer(mux)
+		defer srv.Close()
+
+		mlkemKey, err := ocrypto.NewKeyPair(ocrypto.MLKEM1024Key)
+		require.NoError(t, err)
+		client := newKASClient(srv.Client(), nil, tokenSource, mlkemKey, nil, true, newFallbackSessionKeyCache())
+		reqs := makeTestRewrapPolicyRequests(srv.URL, 1)
+
+		res, err := client.unwrap(t.Context(), reqs...)
+		require.NoError(t, err)
+		require.Error(t, res["policy-0"][0].Error)
+		assert.Equal(t, []ocrypto.KeyType{ocrypto.MLKEM1024Key, ocrypto.RSA4096Key}, handler.seenKeyTypes)
+	})
+
+	t.Run("explicit mlkem:1024 never falls back on clientPublicKey rejection", func(t *testing.T) {
+		handler := &mockRewrapHandler{}
+		handler.onRewrap = func(_ string, _ ocrypto.KeyType, _ []*kaspb.UnsignedRewrapRequest_WithPolicyRequest) (*kaspb.RewrapResponse, error) {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("clientPublicKey unsupported type"))
+		}
+
+		mux := http.NewServeMux()
+		path, h := kasconnect.NewAccessServiceHandler(handler)
+		mux.Handle(path, h)
+		srv := httptest.NewServer(mux)
+		defer srv.Close()
+
+		mlkemKey, err := ocrypto.NewKeyPair(ocrypto.MLKEM1024Key)
+		require.NoError(t, err)
+		// allowRSAFallback = false (explicit selection)
+		client := newKASClient(srv.Client(), nil, tokenSource, mlkemKey, nil, false, newFallbackSessionKeyCache())
+		reqs := makeTestRewrapPolicyRequests(srv.URL, 1)
+
+		res, err := client.unwrap(t.Context(), reqs...)
+		require.NoError(t, err)
+		require.ErrorContains(t, res["policy-0"][0].Error, "clientPublicKey unsupported type")
+		assert.Equal(t, []ocrypto.KeyType{ocrypto.MLKEM1024Key}, handler.seenKeyTypes)
+	})
+
+	nonFallbackErrors := []struct {
+		name string
+		err  error
+	}{
+		{
+			name: "tamper 400 desc=bad request",
+			err:  connect.NewError(connect.CodeInvalidArgument, errors.New("rpc error: code = InvalidArgument desc = bad request")),
+		},
+		{
+			name: "401 unauthenticated",
+			err:  connect.NewError(connect.CodeUnauthenticated, errors.New("invalid token")),
+		},
+		{
+			name: "403 permission denied",
+			err:  connect.NewError(connect.CodePermissionDenied, errors.New("forbidden")),
+		},
+		{
+			name: "500 internal error",
+			err:  connect.NewError(connect.CodeInternal, errors.New("kas internal failure")),
+		},
+	}
+
+	for _, tc := range nonFallbackErrors {
+		t.Run("no fallback on "+tc.name, func(t *testing.T) {
+			handler := &mockRewrapHandler{}
+			handler.onRewrap = func(_ string, _ ocrypto.KeyType, _ []*kaspb.UnsignedRewrapRequest_WithPolicyRequest) (*kaspb.RewrapResponse, error) {
+				return nil, tc.err
+			}
+
+			mux := http.NewServeMux()
+			path, h := kasconnect.NewAccessServiceHandler(handler)
+			mux.Handle(path, h)
+			srv := httptest.NewServer(mux)
+			defer srv.Close()
+
+			mlkemKey, err := ocrypto.NewKeyPair(ocrypto.MLKEM1024Key)
+			require.NoError(t, err)
+			client := newKASClient(srv.Client(), nil, tokenSource, mlkemKey, nil, true, newFallbackSessionKeyCache())
+			reqs := makeTestRewrapPolicyRequests(srv.URL, 1)
+
+			res, err := client.unwrap(t.Context(), reqs...)
+			require.NoError(t, err)
+			require.Error(t, res["policy-0"][0].Error)
+			assert.Equal(t, []ocrypto.KeyType{ocrypto.MLKEM1024Key}, handler.seenKeyTypes)
+		})
+	}
+
+	t.Run("no fallback on network error", func(t *testing.T) {
+		srv := httptest.NewServer(http.NewServeMux())
+		closedURL := srv.URL
+		srv.Close()
+
+		mlkemKey, err := ocrypto.NewKeyPair(ocrypto.MLKEM1024Key)
+		require.NoError(t, err)
+		fallbackCache := newFallbackSessionKeyCache()
+		client := newKASClient(srv.Client(), nil, tokenSource, mlkemKey, nil, true, fallbackCache)
+		reqs := makeTestRewrapPolicyRequests(closedURL, 1)
+
+		res, err := client.unwrap(t.Context(), reqs...)
+		require.NoError(t, err)
+		require.Error(t, res["policy-0"][0].Error)
+		assert.Nil(t, fallbackCache.key, "fallback rsa:4096 key must not be generated on network errors")
+	})
 }

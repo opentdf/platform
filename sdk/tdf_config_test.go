@@ -3,6 +3,7 @@ package sdk
 import (
 	"testing"
 
+	"github.com/opentdf/platform/lib/ocrypto"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -436,4 +437,59 @@ func TestWithKasAllowlist_with(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestWithSessionEncryptionMechanism_Supported(t *testing.T) {
+	supported := []ocrypto.KeyType{
+		ocrypto.RSA2048Key,
+		ocrypto.RSA3072Key,
+		ocrypto.RSA4096Key,
+		ocrypto.EC256Key,
+		ocrypto.EC384Key,
+		ocrypto.EC521Key,
+		ocrypto.MLKEM768Key,
+		ocrypto.MLKEM1024Key,
+	}
+
+	for _, kt := range supported {
+		t.Run(string(kt), func(t *testing.T) {
+			cfg, err := newTDFReaderConfig(WithSessionEncryptionMechanism(kt))
+			require.NoError(t, err)
+			require.NotNil(t, cfg.kasSessionKey)
+			assert.Equal(t, kt, cfg.kasSessionKey.GetKeyType())
+			assert.True(t, cfg.explicitSessionMechanism)
+		})
+	}
+}
+
+func TestWithSessionEncryptionMechanism_Unsupported(t *testing.T) {
+	unsupported := []ocrypto.KeyType{
+		"",
+		"unknown",
+		"rsa:1024",
+		ocrypto.HybridXWingKey,
+		ocrypto.HybridSecp256r1MLKEM768Key,
+		ocrypto.HybridSecp384r1MLKEM1024Key,
+	}
+
+	for _, kt := range unsupported {
+		t.Run(string(kt), func(t *testing.T) {
+			cfg, err := newTDFReaderConfig(WithSessionEncryptionMechanism(kt))
+			require.Error(t, err)
+			assert.Nil(t, cfg)
+			assert.ErrorContains(t, err, "session encryption mechanism")
+		})
+	}
+}
+
+func TestWithSessionKeyType_DeprecatedAlias(t *testing.T) {
+	cfg, err := newTDFReaderConfig(WithSessionKeyType(ocrypto.EC256Key))
+	require.NoError(t, err)
+	require.NotNil(t, cfg.kasSessionKey)
+	assert.Equal(t, ocrypto.EC256Key, cfg.kasSessionKey.GetKeyType())
+	assert.True(t, cfg.explicitSessionMechanism)
+
+	_, err = newTDFReaderConfig(WithSessionKeyType(ocrypto.HybridXWingKey))
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "session encryption mechanism")
 }

@@ -373,6 +373,7 @@ type TDFReaderConfig struct {
 
 	schemaValidationIntensity SchemaValidationIntensity
 	kasSessionKey             ocrypto.KeyPair
+	explicitSessionMechanism  bool      // true when caller explicitly selected a mechanism/key (disables fallback)
 	kasAllowlist              AllowList // KAS URLs that are allowed to be used for reading TDFs
 	ignoreAllowList           bool      // If true, the kasAllowlist will be ignored, and all KAS URLs will be allowed
 	fulfillableObligationFQNs []string
@@ -461,10 +462,11 @@ func newTDFReaderConfig(opt ...TDFReaderOption) (*TDFReaderConfig, error) {
 
 	if c.kasSessionKey == nil {
 		// Default to RSA 2048
-		err := WithSessionKeyType(ocrypto.RSA2048Key)(c)
+		kasSessionKey, err := ocrypto.NewKeyPair(ocrypto.RSA2048Key)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("failed to create default %v session key pair: %w", ocrypto.RSA2048Key, err)
 		}
+		c.kasSessionKey = kasSessionKey
 	}
 
 	return c, nil
@@ -507,15 +509,36 @@ func WithDisableAssertionVerification(disable bool) TDFReaderOption {
 	}
 }
 
-func WithSessionKeyType(keyType ocrypto.KeyType) TDFReaderOption {
+// WithSessionEncryptionMechanism configures the key type used to encrypt
+// rewrapped DEKs returned by KAS during decryption.
+//
+// Supported values are rsa:2048, rsa:3072, rsa:4096, ec:secp256r1, ec:secp384r1,
+// ec:secp521r1, mlkem:768, and mlkem:1024.
+func WithSessionEncryptionMechanism(keyType ocrypto.KeyType) TDFReaderOption {
 	return func(c *TDFReaderConfig) error {
+		if !isSupportedSessionEncryptionMechanism(keyType) {
+			return fmt.Errorf(
+				"unsupported session encryption mechanism %q: supported values are rsa:2048, rsa:3072, rsa:4096, ec:secp256r1, ec:secp384r1, ec:secp521r1, mlkem:768, mlkem:1024",
+				keyType,
+			)
+		}
 		kasSessionKey, err := ocrypto.NewKeyPair(keyType)
 		if err != nil {
-			return fmt.Errorf("failed to create %v key pair: %w", keyType, err)
+			return fmt.Errorf("failed to create %v session encryption mechanism key pair: %w", keyType, err)
 		}
 		c.kasSessionKey = kasSessionKey
+		c.explicitSessionMechanism = true
 		return nil
 	}
+}
+
+// Deprecated: Use WithSessionEncryptionMechanism instead.
+func WithSessionKeyType(keyType ocrypto.KeyType) TDFReaderOption {
+	return WithSessionEncryptionMechanism(keyType)
+}
+
+func isSupportedSessionEncryptionMechanism(kt ocrypto.KeyType) bool {
+	return ocrypto.IsRSAKeyType(kt) || ocrypto.IsECKeyType(kt) || ocrypto.IsMLKEMKeyType(kt)
 }
 
 func WithKasAllowlist(kasList []string) TDFReaderOption {
@@ -553,6 +576,7 @@ func WithTDFFulfillableObligationFQNs(fqns []string) TDFReaderOption {
 func withSessionKey(k ocrypto.KeyPair) TDFReaderOption {
 	return func(c *TDFReaderConfig) error {
 		c.kasSessionKey = k
+		c.explicitSessionMechanism = true
 		return nil
 	}
 }

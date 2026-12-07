@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/opentdf/platform/lib/ocrypto"
 	"github.com/opentdf/platform/sdk"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -82,12 +83,11 @@ func TestDecryptAssertionVerificationKeyErrors(t *testing.T) {
 	}
 }
 
-// An unset SessionKeyAlgorithm must mean "let the SDK choose", not "use the
-// empty algorithm". The empty string is not a valid ocrypto.KeyType, so passing
-// it through to WithSessionKeyType fails config construction before the TDF is
-// ever read — a trap the CLI only avoids because it happens to fill the field
-// in. Reaching the zip reader (rather than a key-type error) is what proves the
-// option was skipped.
+// An unset SessionEncryptionMechanism must mean "let the SDK choose", not "use
+// the empty mechanism". The empty string is not a valid ocrypto.KeyType, so
+// passing it through to WithSessionEncryptionMechanism fails config
+// construction before the TDF is ever read. Reaching the zip reader (rather
+// than a mechanism error) is what proves the option was skipped.
 func TestDecryptDefaultsSessionKeyAlgorithm(t *testing.T) {
 	var out bytes.Buffer
 
@@ -95,8 +95,41 @@ func TestDecryptDefaultsSessionKeyAlgorithm(t *testing.T) {
 	err := h.Decrypt(t.Context(), &out, bytes.NewReader(zipPrefix), DecryptOptions{})
 
 	require.Error(t, err)
-	assert.NotContains(t, err.Error(), "unsupported key type",
-		"an unset session key algorithm must fall through to the SDK default")
+	assert.NotContains(t, err.Error(), "unsupported session encryption mechanism",
+		"an unset session encryption mechanism must fall through to the SDK default")
+}
+
+func TestDecryptSessionEncryptionMechanismValidation(t *testing.T) {
+	t.Run("unsupported canonical mechanism rejected", func(t *testing.T) {
+		var out bytes.Buffer
+		h := Handler{sdk: &sdk.SDK{}}
+		err := h.Decrypt(t.Context(), &out, bytes.NewReader(zipPrefix), DecryptOptions{
+			SessionEncryptionMechanism: ocrypto.HybridXWingKey,
+		})
+		require.ErrorContains(t, err, "unsupported session encryption mechanism")
+		assert.Empty(t, out.Bytes())
+	})
+
+	t.Run("deprecated field forwarded when canonical unset", func(t *testing.T) {
+		var out bytes.Buffer
+		h := Handler{sdk: &sdk.SDK{}}
+		err := h.Decrypt(t.Context(), &out, bytes.NewReader(zipPrefix), DecryptOptions{
+			SessionKeyAlgorithm: ocrypto.HybridXWingKey,
+		})
+		require.ErrorContains(t, err, "unsupported session encryption mechanism")
+		assert.Empty(t, out.Bytes())
+	})
+
+	t.Run("conflicting canonical and deprecated fields rejected", func(t *testing.T) {
+		var out bytes.Buffer
+		h := Handler{sdk: &sdk.SDK{}}
+		err := h.Decrypt(t.Context(), &out, bytes.NewReader(zipPrefix), DecryptOptions{
+			SessionEncryptionMechanism: ocrypto.MLKEM1024Key,
+			SessionKeyAlgorithm:        ocrypto.RSA2048Key,
+		})
+		require.ErrorContains(t, err, "conflicting session encryption options")
+		assert.Empty(t, out.Bytes())
+	})
 }
 
 func TestInspectTDFRejectsNonTDFInput(t *testing.T) {

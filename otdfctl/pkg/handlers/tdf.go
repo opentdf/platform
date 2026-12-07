@@ -116,15 +116,17 @@ func (h Handler) Encrypt(ctx context.Context, out io.Writer, in io.Reader, o Enc
 // DecryptOptions carries the non-stream inputs to Decrypt.
 //
 // Every field is optional; the zero value means "use the SDK default". That
-// holds for SessionKeyAlgorithm in particular: the empty string is not a valid
-// ocrypto.KeyType, so it is left unset rather than forwarded.
+// holds for SessionEncryptionMechanism in particular: the empty string is not a
+// valid ocrypto.KeyType, so it is left unset rather than forwarded.
 type DecryptOptions struct {
 	AssertionVerificationKeysFile string
 	DisableAssertionCheck         bool
-	SessionKeyAlgorithm           ocrypto.KeyType
-	KASAllowList                  []string
-	IgnoreAllowlist               bool
-	FulfillableObligations        []string
+	SessionEncryptionMechanism    ocrypto.KeyType
+	// Deprecated: Use SessionEncryptionMechanism instead.
+	SessionKeyAlgorithm    ocrypto.KeyType
+	KASAllowList           []string
+	IgnoreAllowlist        bool
+	FulfillableObligations []string
 }
 
 // The assertion below is what keeps Decrypt's io.Copy streaming one segment at
@@ -150,11 +152,20 @@ func (h Handler) Decrypt(ctx context.Context, out io.Writer, in io.ReadSeeker, o
 			sdk.WithIgnoreAllowlist(o.IgnoreAllowlist),
 			sdk.WithTDFFulfillableObligationFQNs(o.FulfillableObligations),
 		}
-		// Forwarding an unset algorithm would fail in ocrypto.NewKeyPair before
-		// the TDF is read at all. Omitting the option instead lets the SDK apply
-		// its own RSA-2048 default, which is the algorithm the CLI asks for.
-		if o.SessionKeyAlgorithm != "" {
-			opts = append(opts, sdk.WithSessionKeyType(o.SessionKeyAlgorithm))
+		// Forwarding an unset mechanism would fail validation before the TDF is
+		// read at all. Omitting the option instead lets the SDK apply its default.
+		sessionMechanism := o.SessionEncryptionMechanism
+		if sessionMechanism == "" {
+			sessionMechanism = o.SessionKeyAlgorithm
+		} else if o.SessionKeyAlgorithm != "" && o.SessionKeyAlgorithm != sessionMechanism {
+			return fmt.Errorf(
+				"conflicting session encryption options: SessionEncryptionMechanism (%q) and deprecated SessionKeyAlgorithm (%q)",
+				sessionMechanism,
+				o.SessionKeyAlgorithm,
+			)
+		}
+		if sessionMechanism != "" {
+			opts = append(opts, sdk.WithSessionEncryptionMechanism(sessionMechanism))
 		}
 		if o.KASAllowList != nil {
 			opts = append(opts, sdk.WithKasAllowlist(o.KASAllowList))

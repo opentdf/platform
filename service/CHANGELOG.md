@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.29.2](https://github.com/opentdf/platform/compare/service/v0.29.1...service/v0.29.2) (2026-12-07)
+
+
+### Bug Fixes
+
+* **core:** DSPX-4707 ignore Origin for DPoP htu matching [backport to release/service/v0.29] ([#4347](https://github.com/opentdf/platform/issues/4347)) ([a60cd1b](https://github.com/opentdf/platform/commit/a60cd1b3093e9a96d145bd4bb5bb788178784f57))
+
 ## [0.29.1](https://github.com/opentdf/platform/compare/service/v0.29.0...service/v0.29.1) (2026-11-09)
 
 

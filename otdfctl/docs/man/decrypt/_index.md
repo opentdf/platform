@@ -17,7 +17,7 @@ command:
       default: false
     - name: session-encryption-mechanism
       description: >
-        The session encryption mechanism to use for KAS rewrap during decryption. If omitted, the SDK default session encryption mechanism is used.
+        The session encryption mechanism to use for KAS rewrap during decryption. If omitted, the SDK defaults to mlkem:1024 with automatic rsa:4096 fallback on older KAS servers.
       enum:
         - rsa:2048
         - rsa:3072
@@ -74,7 +74,7 @@ hello world
 
 ## Session Encryption Mechanism
 
-The `--session-encryption-mechanism` flag specifies the mechanism used to protect the rewrapped key returned by KAS during decryption. When omitted, the SDK default is used.
+The `--session-encryption-mechanism` flag specifies the mechanism used to protect the rewrapped key returned by KAS during decryption. When omitted, the SDK defaults to `mlkem:1024` and automatically falls back once to `rsa:4096` if an older or ML-KEM-disabled KAS rejects the ML-KEM client public key. When explicitly specified, no automatic fallback occurs.
 
 The available options are:
 
@@ -92,7 +92,7 @@ Note: `--session-key-algorithm` is kept as a deprecated alias for `--session-enc
 Example
 
 ```shell
-# Decrypt a file using the default session encryption mechanism
+# Decrypt a file using the default session encryption mechanism (mlkem:1024 with rsa:4096 fallback)
 otdfctl decrypt hello.txt.tdf
 
 # Decrypt a file using an explicit ec:secp256r1 session encryption mechanism

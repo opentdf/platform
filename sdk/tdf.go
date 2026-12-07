@@ -91,6 +91,7 @@ type Reader struct {
 	payloadSize         int64
 	payloadKey          []byte
 	kasSessionKey       ocrypto.KeyPair
+	fallbackSessionKeys *fallbackSessionKeyCache
 	config              TDFReaderConfig
 	requiredObligations *RequiredObligations
 }
@@ -950,14 +951,15 @@ func (s SDK) LoadTDF(reader io.ReadSeeker, opts ...TDFReaderOption) (*Reader, er
 	}
 
 	return &Reader{
-		tokenSource:    s.tokenSource,
-		httpClient:     s.conn.Client,
-		connectOptions: s.conn.Options,
-		tdfReader:      tdfReader,
-		manifest:       *manifestObj,
-		kasSessionKey:  config.kasSessionKey,
-		config:         *config,
-		payloadSize:    payloadSize,
+		tokenSource:         s.tokenSource,
+		httpClient:          s.conn.Client,
+		connectOptions:      s.conn.Options,
+		tdfReader:           tdfReader,
+		manifest:            *manifestObj,
+		kasSessionKey:       config.kasSessionKey,
+		fallbackSessionKeys: s.fallbackSessionKeys,
+		config:              *config,
+		payloadSize:         payloadSize,
 	}, nil
 }
 
@@ -1578,7 +1580,15 @@ func (r *Reader) doPayloadKeyUnwrap(ctx context.Context) error { //nolint:gocogn
 		return ErrNoKeyAccessObjects
 	}
 
-	kasClient := newKASClient(r.httpClient, r.connectOptions, r.tokenSource, r.kasSessionKey, r.config.fulfillableObligationFQNs, false, nil)
+	kasClient := newKASClient(
+		r.httpClient,
+		r.connectOptions,
+		r.tokenSource,
+		r.kasSessionKey,
+		r.config.fulfillableObligationFQNs,
+		!r.config.explicitSessionMechanism,
+		r.fallbackSessionKeys,
+	)
 
 	var kaoResults []kaoResult
 	reqFail := func(err error, req *kas.UnsignedRewrapRequest_WithPolicyRequest) {

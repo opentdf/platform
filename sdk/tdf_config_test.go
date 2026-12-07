@@ -1,6 +1,8 @@
 package sdk
 
 import (
+	"crypto/rand"
+	"crypto/rsa"
 	"testing"
 
 	"github.com/opentdf/platform/lib/ocrypto"
@@ -439,6 +441,14 @@ func TestWithKasAllowlist_with(t *testing.T) {
 	}
 }
 
+func TestNewTDFReaderConfig_DefaultSessionEncryptionMechanism(t *testing.T) {
+	cfg, err := newTDFReaderConfig()
+	require.NoError(t, err)
+	require.NotNil(t, cfg.kasSessionKey)
+	assert.Equal(t, ocrypto.MLKEM1024Key, cfg.kasSessionKey.GetKeyType())
+	assert.False(t, cfg.explicitSessionMechanism, "omitted mechanism must allow automatic rsa:4096 fallback")
+}
+
 func TestWithSessionEncryptionMechanism_Supported(t *testing.T) {
 	supported := []ocrypto.KeyType{
 		ocrypto.RSA2048Key,
@@ -492,4 +502,39 @@ func TestWithSessionKeyType_DeprecatedAlias(t *testing.T) {
 	_, err = newTDFReaderConfig(WithSessionKeyType(ocrypto.HybridXWingKey))
 	require.Error(t, err)
 	assert.ErrorContains(t, err, "session encryption mechanism")
+}
+
+func TestWithSessionEncryptionRSA_DecoupledFromSDKNew(t *testing.T) {
+	platformCfg := PlatformConfiguration{
+		"idp": map[string]any{
+			"issuer":                 "https://example.org",
+			"authorization_endpoint": "https://example.org/auth",
+			"token_endpoint":         "https://example.org/token",
+		},
+	}
+
+	sDefault, err := New("http://localhost:8080", WithPlatformConfiguration(platformCfg))
+	require.NoError(t, err)
+	assert.Nil(t, sDefault.kasSessionKey, "sdk.New must not eagerly generate an RSA-2048 session key")
+	assert.NotNil(t, sDefault.fallbackSessionKeys)
+
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	sExplicit, err := New("http://localhost:8080", WithPlatformConfiguration(platformCfg), WithSessionEncryptionRSA(rsaKey))
+	require.NoError(t, err)
+	require.NotNil(t, sExplicit.kasSessionKey)
+	assert.Equal(t, ocrypto.RSA2048Key, sExplicit.kasSessionKey.GetKeyType())
+
+	// Reader-level WithSessionEncryptionMechanism overrides SDK-level withSessionKey
+	cfg, err := newTDFReaderConfig(withSessionKey(sExplicit.kasSessionKey), WithSessionEncryptionMechanism(ocrypto.EC256Key))
+	require.NoError(t, err)
+	assert.Equal(t, ocrypto.EC256Key, cfg.kasSessionKey.GetKeyType())
+	assert.True(t, cfg.explicitSessionMechanism)
+}
+
+func TestSupportedFeatures_SessionEncryptionTokens(t *testing.T) {
+	features := SupportedFeatures()
+	assert.Contains(t, features, "session-key-mlkem")
+	assert.Contains(t, features, "session-encryption-mechanism-default-mlkem")
+	assert.Contains(t, features, "session-key-rsa4096")
 }

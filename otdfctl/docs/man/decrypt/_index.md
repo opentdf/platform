@@ -15,17 +15,30 @@ command:
     - name: no-verify-assertions
       description: disable verification of assertions
       default: false
-    - name: session-key-algorithm
+    - name: session-encryption-mechanism
       description: >
-        EXPERIMENTAL: The type of session key algorithm to use for decryption
+        The session encryption mechanism to use for KAS rewrap during decryption. If omitted, the SDK default session encryption mechanism is used.
       enum:
         - rsa:2048
+        - rsa:3072
+        - rsa:4096
         - ec:secp256r1
         - ec:secp384r1
         - ec:secp521r1
         - mlkem:768
         - mlkem:1024
-      default: rsa:2048
+    - name: session-key-algorithm
+      description: >
+        Deprecated: use --session-encryption-mechanism instead.
+      enum:
+        - rsa:2048
+        - rsa:3072
+        - rsa:4096
+        - ec:secp256r1
+        - ec:secp384r1
+        - ec:secp521r1
+        - mlkem:768
+        - mlkem:1024
     - name: with-assertion-verification-keys
       description: >
         EXPERIMENTAL: path to JSON file of keys to verify signed assertions. See examples for more information.
@@ -59,27 +72,40 @@ $ echo "hello world" | otdfctl encrypt | otdfctl decrypt | cat
 hello world
 ```
 
-## Session Key Algorithm -- EXPERIMENTAL
+## Session Encryption Mechanism
 
-The session-key-algorithm specifies the algorithm to use for the session key. The available options are (default: rsa:2048):
+The `--session-encryption-mechanism` flag specifies the mechanism used to protect the rewrapped key returned by KAS during decryption. When omitted, the SDK default is used.
+
+The available options are:
 
 - rsa:2048
+- rsa:3072
+- rsa:4096
 - ec:secp256r1
 - ec:secp384r1
 - ec:secp521r1
 - mlkem:768
 - mlkem:1024
 
+Note: `--session-key-algorithm` is kept as a deprecated alias for `--session-encryption-mechanism`. Specifying both flags returns an error.
+
 Example
 
 ```shell
-# Decrypt a file using the ec:secp256r1 algorithm for the session key
-# EXPERIMENTAL
-otdfctl decrypt hello.txt --session-key-algorithm ec:secp256r1
+# Decrypt a file using the default session encryption mechanism
+otdfctl decrypt hello.txt.tdf
 
-# Decrypt a file using a pure ML-KEM-768 session key
-# EXPERIMENTAL
-otdfctl decrypt hello.txt --session-key-algorithm mlkem:768
+# Decrypt a file using an explicit ec:secp256r1 session encryption mechanism
+otdfctl decrypt hello.txt.tdf --session-encryption-mechanism ec:secp256r1
+
+# Decrypt a file using an explicit rsa:4096 session encryption mechanism
+otdfctl decrypt hello.txt.tdf --session-encryption-mechanism rsa:4096
+
+# Decrypt a file using an explicit rsa:3072 session encryption mechanism
+otdfctl decrypt hello.txt.tdf --session-encryption-mechanism rsa:3072
+
+# Decrypt a file using a pure ML-KEM-768 session encryption mechanism
+otdfctl decrypt hello.txt.tdf --session-encryption-mechanism mlkem:768
 ```
 
 ### ZTDF Assertion Verification (experimental)

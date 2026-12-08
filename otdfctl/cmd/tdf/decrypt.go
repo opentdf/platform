@@ -2,6 +2,7 @@ package tdf
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 
@@ -14,7 +15,11 @@ import (
 	"github.com/spf13/cobra"
 )
 
-const decryptedOutputFileMode = 0o600
+const (
+	decryptedOutputFileMode        = 0o600
+	sessionEncryptionMechanismFlag = "session-encryption-mechanism"
+	sessionKeyAlgorithmFlag        = "session-key-algorithm"
+)
 
 var (
 	assertionVerification string
@@ -24,31 +29,50 @@ var (
 	DecryptCmd = &decryptDoc.Command
 )
 
+func resolveSessionEncryptionMechanism(cmd *cobra.Command) (ocrypto.KeyType, error) {
+	mechanismChanged := cmd.Flags().Changed(sessionEncryptionMechanismFlag)
+	legacyChanged := cmd.Flags().Changed(sessionKeyAlgorithmFlag)
+	if mechanismChanged && legacyChanged {
+		return "", errors.New("cannot specify both --session-encryption-mechanism and --session-key-algorithm; use --session-encryption-mechanism")
+	}
+
+	var raw string
+	var err error
+	switch {
+	case mechanismChanged:
+		raw, err = cmd.Flags().GetString(sessionEncryptionMechanismFlag)
+	case legacyChanged:
+		raw, err = cmd.Flags().GetString(sessionKeyAlgorithmFlag)
+	default:
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+
+	kt, err := ocrypto.ParseKeyType(raw)
+	if err != nil || (!ocrypto.IsRSAKeyType(kt) && !ocrypto.IsECKeyType(kt) && !ocrypto.IsMLKEMKeyType(kt)) {
+		return "", fmt.Errorf(
+			"unsupported session encryption mechanism %q: supported values are rsa:2048, rsa:3072, rsa:4096, ec:secp256r1, ec:secp384r1, ec:secp521r1, mlkem:768, mlkem:1024",
+			raw,
+		)
+	}
+	return kt, nil
+}
+
 func decryptRun(cmd *cobra.Command, args []string) {
 	c := cli.New(cmd, args, cli.WithPrintJSON())
+
+	sessionEncryptionMechanism, err := resolveSessionEncryptionMechanism(cmd)
+	if err != nil {
+		cli.ExitWithError("Invalid session encryption mechanism", err)
+	}
+
 	h := common.NewHandler(c)
 	defer h.Close()
 
 	output := c.Flags.GetOptionalString("out")
 	disableAssertionVerification := c.Flags.GetOptionalBool("no-verify-assertions")
-	sessionKeyAlgStr := c.Flags.GetOptionalString("session-key-algorithm")
-	var sessionKeyAlgorithm ocrypto.KeyType
-	switch sessionKeyAlgStr {
-	case string(ocrypto.RSA2048Key):
-		sessionKeyAlgorithm = ocrypto.RSA2048Key
-	case string(ocrypto.EC256Key):
-		sessionKeyAlgorithm = ocrypto.EC256Key
-	case string(ocrypto.EC384Key):
-		sessionKeyAlgorithm = ocrypto.EC384Key
-	case string(ocrypto.EC521Key):
-		sessionKeyAlgorithm = ocrypto.EC521Key
-	case string(ocrypto.MLKEM768Key):
-		sessionKeyAlgorithm = ocrypto.MLKEM768Key
-	case string(ocrypto.MLKEM1024Key):
-		sessionKeyAlgorithm = ocrypto.MLKEM1024Key
-	default:
-		sessionKeyAlgorithm = ocrypto.RSA2048Key
-	}
 
 	// Prefer the file argument over piped input.
 	var tdfFile string
@@ -95,7 +119,7 @@ func decryptRun(cmd *cobra.Command, args []string) {
 	err = h.Decrypt(c.Context(), dest, in, handlers.DecryptOptions{
 		AssertionVerificationKeysFile: assertionVerification,
 		DisableAssertionCheck:         disableAssertionVerification,
-		SessionKeyAlgorithm:           sessionKeyAlgorithm,
+		SessionEncryptionMechanism:    sessionEncryptionMechanism,
 		KASAllowList:                  kasAllowList,
 		IgnoreAllowlist:               ignoreAllowlist,
 	})
@@ -132,10 +156,21 @@ func InitDecryptCommand() {
 		decryptDoc.GetDocFlag("with-assertion-verification-keys").Description,
 	)
 	decryptDoc.Flags().String(
-		decryptDoc.GetDocFlag("session-key-algorithm").Name,
-		decryptDoc.GetDocFlag("session-key-algorithm").Default,
-		decryptDoc.GetDocFlag("session-key-algorithm").Description,
+		decryptDoc.GetDocFlag(sessionEncryptionMechanismFlag).Name,
+		decryptDoc.GetDocFlag(sessionEncryptionMechanismFlag).Default,
+		decryptDoc.GetDocFlag(sessionEncryptionMechanismFlag).Description,
 	)
+	decryptDoc.Flags().String(
+		decryptDoc.GetDocFlag(sessionKeyAlgorithmFlag).Name,
+		decryptDoc.GetDocFlag(sessionKeyAlgorithmFlag).Default,
+		decryptDoc.GetDocFlag(sessionKeyAlgorithmFlag).Description,
+	)
+	if err := decryptDoc.Flags().MarkDeprecated(
+		decryptDoc.GetDocFlag(sessionKeyAlgorithmFlag).Name,
+		"use --session-encryption-mechanism instead",
+	); err != nil {
+		panic(fmt.Sprintf("failed to mark %s flag deprecated: %v", sessionKeyAlgorithmFlag, err))
+	}
 	decryptDoc.Flags().Bool(
 		decryptDoc.GetDocFlag("no-verify-assertions").Name,
 		decryptDoc.GetDocFlag("no-verify-assertions").DefaultAsBool(),

@@ -88,6 +88,7 @@ func setPackageLogger(logger *slog.Logger) {
 type SDK struct {
 	config
 	*kasKeyCache
+	fallbackSessionKeys     *fallbackSessionKeyCache
 	conn                    *ConnectRPCConnection
 	tokenSource             auth.AccessTokenSource
 	Actions                 sdkconnect.ActionServiceClient
@@ -142,15 +143,6 @@ func New(platformEndpoint string, opts ...Option) (*SDK, error) {
 	// If IPC is enabled, we need to have a core connection
 	if cfg.ipc && cfg.coreConn == nil {
 		return nil, errors.New("core connection is required for IPC mode")
-	}
-
-	// If KAS session key is not provided, generate a new one
-	if cfg.kasSessionKey == nil {
-		key, err := ocrypto.NewRSAKeyPair(tdf3KeySize)
-		if err != nil {
-			return nil, err
-		}
-		cfg.kasSessionKey = &key
 	}
 
 	// IF IPC is disabled we build a validated healthy connection to the platform
@@ -249,6 +241,7 @@ func New(platformEndpoint string, opts ...Option) (*SDK, error) {
 	return &SDK{
 		config:                  *cfg,
 		kasKeyCache:             newKasKeyCache(),
+		fallbackSessionKeys:     newFallbackSessionKeyCache(),
 		conn:                    &ConnectRPCConnection{Client: platformConn.Client, Endpoint: platformConn.Endpoint, Options: platformConn.Options},
 		tokenSource:             accessTokenSource,
 		Actions:                 sdkconnect.NewActionServiceClientConnectWrapper(platformConn.Client, platformConn.Endpoint, platformConn.Options...),

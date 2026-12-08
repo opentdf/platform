@@ -22,5 +22,8 @@ func SupportedFeatures() []string {
 		"dpop",                 // RFC 9449 DPoP (Demonstrating Proof-of-Possession)
 		"dpop_nonce_challenge", // RFC 9449 §8 server-issued DPoP-Nonce challenge/retry
 		"connectrpc",           // Connect RPC protocol support
+		"session-key-mlkem",    // Explicit ML-KEM-768 / ML-KEM-1024 rewrap session encryption
+		"session-encryption-mechanism-default-mlkem", // Default omitted rewrap session encryption to mlkem:1024 with rsa:4096 fallback
+		"session-key-rsa4096",                        // RSA-4096 rewrap session encryption support
 	}
 }

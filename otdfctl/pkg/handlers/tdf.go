@@ -153,7 +153,8 @@ func (h Handler) Decrypt(ctx context.Context, out io.Writer, in io.ReadSeeker, o
 			sdk.WithTDFFulfillableObligationFQNs(o.FulfillableObligations),
 		}
 		// Forwarding an unset mechanism would fail validation before the TDF is
-		// read at all. Omitting the option instead lets the SDK apply its default.
+		// read at all. Omitting the option instead lets the SDK apply its default
+		// (mlkem:1024 with automatic rsa:4096 fallback).
 		sessionMechanism := o.SessionEncryptionMechanism
 		if sessionMechanism == "" {
 			sessionMechanism = o.SessionKeyAlgorithm

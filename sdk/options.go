@@ -171,9 +171,15 @@ func WithTokenExchange(subjectToken string, audience []string) Option {
 
 // The session key pair is used to encrypt responses from KAS for a given session
 // and can be reused across an entire session.
+// Setting this option explicitly overrides the SDK's default mlkem:1024 session
+// encryption mechanism and disables automatic rsa:4096 fallback.
 // Please use with caution.
 func WithSessionEncryptionRSA(key *rsa.PrivateKey) Option {
 	return func(c *config) {
+		if key == nil {
+			c.kasSessionKey = nil
+			return
+		}
 		okey := ocrypto.FromRSA(key)
 		c.kasSessionKey = &okey
 	}

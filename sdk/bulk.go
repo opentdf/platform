@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 
+	"github.com/opentdf/platform/lib/ocrypto"
 	"github.com/opentdf/platform/protocol/go/kas"
 )
 
@@ -169,11 +170,57 @@ func (s SDK) prepareDecryptors(ctx context.Context, bulkReq *BulkDecryptRequest)
 	return kasRewrapRequests, tdfDecryptors, policyTDF
 }
 
+// resolveBulkSessionKey determines the session encryption key and fallback policy
+// for bulk rewrap requests, honoring reader-level TDF3DecryptOptions over
+// SDK-level WithSessionEncryptionRSA and defaulting to mlkem:1024 with fallback.
+func (s SDK) resolveBulkSessionKey(tdfDecryptors map[string]decryptor, bulkReq *BulkDecryptRequest) (ocrypto.KeyPair, bool, error) {
+	for _, d := range tdfDecryptors {
+		if h, ok := d.(*tdf3DecryptHandler); ok && h.reader != nil && h.reader.kasSessionKey != nil {
+			return h.reader.kasSessionKey, !h.reader.config.explicitSessionMechanism, nil
+		}
+	}
+
+	opts := make([]TDFReaderOption, 0, len(bulkReq.TDF3DecryptOptions)+1)
+	if s.kasSessionKey != nil {
+		opts = append(opts, withSessionKey(s.kasSessionKey))
+	}
+	opts = append(opts, bulkReq.TDF3DecryptOptions...)
+
+	cfg, err := newTDFReaderConfig(opts...)
+	if err != nil {
+		return nil, false, err
+	}
+	return cfg.kasSessionKey, !cfg.explicitSessionMechanism, nil
+}
+
 // performRewraps executes all rewrap requests with KAS servers
-func (s SDK) performRewraps(ctx context.Context, bulkReq *BulkDecryptRequest, kasRewrapRequests map[string][]*kas.UnsignedRewrapRequest_WithPolicyRequest, fulfillableObligations []string) (map[string][]kaoResult, error) {
-	kasClient := newKASClient(s.conn.Client, s.conn.Options, s.tokenSource, s.kasSessionKey, fulfillableObligations, false, nil)
+func (s SDK) performRewraps(
+	ctx context.Context,
+	bulkReq *BulkDecryptRequest,
+	kasRewrapRequests map[string][]*kas.UnsignedRewrapRequest_WithPolicyRequest,
+	tdfDecryptors map[string]decryptor,
+	fulfillableObligations []string,
+) (map[string][]kaoResult, error) {
 	allRewrapResp := make(map[string][]kaoResult)
-	var err error
+	if len(kasRewrapRequests) == 0 {
+		return allRewrapResp, nil
+	}
+
+	sessionKey, allowFallback, err := s.resolveBulkSessionKey(tdfDecryptors, bulkReq)
+	if err != nil {
+		return nil, fmt.Errorf("failed to resolve bulk session encryption key: %w", err)
+	}
+
+	kasClient := newKASClient(
+		s.conn.Client,
+		s.conn.Options,
+		s.tokenSource,
+		sessionKey,
+		fulfillableObligations,
+		allowFallback,
+		s.fallbackSessionKeys,
+	)
+	var rewrapErr error
 
 	for kasurl, rewrapRequests := range kasRewrapRequests {
 		if bulkReq.ignoreAllowList {
@@ -193,15 +240,15 @@ func (s SDK) performRewraps(ctx context.Context, bulkReq *BulkDecryptRequest, ka
 		}
 
 		var rewrapResp map[string][]kaoResult
-		rewrapResp, err = kasClient.unwrap(ctx, rewrapRequests...)
+		rewrapResp, rewrapErr = kasClient.unwrap(ctx, rewrapRequests...)
 
 		for id, res := range rewrapResp {
 			allRewrapResp[id] = append(allRewrapResp[id], res...)
 		}
 	}
 
-	if err != nil {
-		return nil, fmt.Errorf("bulk rewrap failed: %w", err)
+	if rewrapErr != nil {
+		return nil, fmt.Errorf("bulk rewrap failed: %w", rewrapErr)
 	}
 
 	return allRewrapResp, nil
@@ -233,7 +280,7 @@ func (s SDK) PrepareBulkDecrypt(ctx context.Context, opts ...BulkDecryptOption) 
 	}
 
 	// Perform rewraps
-	allRewrapResp, err := s.performRewraps(ctx, bulkReq, kasRewrapRequests, fulfillableObligations)
+	allRewrapResp, err := s.performRewraps(ctx, bulkReq, kasRewrapRequests, tdfDecryptors, fulfillableObligations)
 	if err != nil {
 		return nil, err
 	}

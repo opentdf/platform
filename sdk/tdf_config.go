@@ -461,10 +461,12 @@ func newTDFReaderConfig(opt ...TDFReaderOption) (*TDFReaderConfig, error) {
 	}
 
 	if c.kasSessionKey == nil {
-		// Default to RSA 2048
-		kasSessionKey, err := ocrypto.NewKeyPair(ocrypto.RSA2048Key)
+		// Default to ML-KEM-1024 and leave explicitSessionMechanism false so KASClient
+		// can fall back once to rsa:4096 if an older or ML-KEM-disabled KAS rejects
+		// the ML-KEM clientPublicKey.
+		kasSessionKey, err := ocrypto.NewKeyPair(ocrypto.MLKEM1024Key)
 		if err != nil {
-			return nil, fmt.Errorf("failed to create default %v session key pair: %w", ocrypto.RSA2048Key, err)
+			return nil, fmt.Errorf("failed to create default %v session key pair: %w", ocrypto.MLKEM1024Key, err)
 		}
 		c.kasSessionKey = kasSessionKey
 	}
@@ -514,6 +516,11 @@ func WithDisableAssertionVerification(disable bool) TDFReaderOption {
 //
 // Supported values are rsa:2048, rsa:3072, rsa:4096, ec:secp256r1, ec:secp384r1,
 // ec:secp521r1, mlkem:768, and mlkem:1024.
+//
+// Setting this option explicitly disables automatic rsa:4096 fallback on KAS
+// clientPublicKey rejection. When omitted (and when WithSessionEncryptionRSA is
+// not set on the SDK), the SDK defaults to mlkem:1024 with a single automatic
+// fallback to rsa:4096.
 func WithSessionEncryptionMechanism(keyType ocrypto.KeyType) TDFReaderOption {
 	return func(c *TDFReaderConfig) error {
 		if !isSupportedSessionEncryptionMechanism(keyType) {

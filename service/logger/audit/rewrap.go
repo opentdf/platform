@@ -36,7 +36,11 @@ type RewrapAuditEventParams struct {
 	PolicyBinding   string
 	KeyID           string
 	SessionKeyType  string
-	isDenied        bool
+	// ReleaseHook is the name of the KAS key release hook that denied or failed
+	// the release, if any. ReleaseHookReason is the hook-supplied reason.
+	ReleaseHook       string
+	ReleaseHookReason string
+	isDenied          bool
 }
 
 // CreateRewrapAuditEvent retains the legacy IsSuccess/isDenied result mapping.
@@ -71,6 +75,12 @@ func createRewrapAuditEvent(ctx context.Context, result ActionResult, params Rew
 	}
 	if params.KAOID != "" {
 		eventMetadata["kao_id"] = params.KAOID
+	}
+	if params.ReleaseHook != "" {
+		eventMetadata["release_hook"] = params.ReleaseHook
+	}
+	if params.ReleaseHookReason != "" {
+		eventMetadata["release_hook_reason"] = params.ReleaseHookReason
 	}
 
 	objectID := params.PolicyID

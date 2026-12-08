@@ -27,17 +27,22 @@ flowchart TD
     E -->|deny| F4["FAILURE<br/>policy_denied"]
     E -->|rejected| F5["FAILURE<br/>authz_rejected"]
     E -->|unavailable or cancelled| E1["ERROR<br/>authz_unavailable · context_cancelled"]
-    E -->|permit| G{Session key and encapsulation}
+    E -->|permit| G{Session key}
     G -->|invalid key or EC disabled| F6["FAILURE<br/>invalid_client_public_key · ec_rewrap_disabled"]
-    G -->|KAS fault| E2["ERROR<br/>session_key_error · encapsulation_failed"]
-    G -->|ok| S[SUCCESS]
+    G -->|KAS fault| E2["ERROR<br/>session_key_error"]
+    G -->|ok| H{"Release hooks<br/>(opt-in)"}
+    H -->|deny| F8["FAILURE<br/>release_hook_denied"]
+    H -->|error or panic| E4["ERROR<br/>release_hook_error"]
+    H -->|allow, or none configured| X{Encapsulation}
+    X -->|KAS fault| E5["ERROR<br/>encapsulation_failed"]
+    X -->|ok| S[SUCCESS]
 
     classDef success fill:#d4edda,stroke:#28a745,color:#000
     classDef failure fill:#fde2e1,stroke:#d9534f,color:#000
     classDef error fill:#e2e3e5,stroke:#6c757d,color:#000
     class S success
-    class F1,F2,F2A,F3,F3A,F4,F5,F6,F7 failure
-    class E0,E1,E2,E3 error
+    class F1,F2,F2A,F3,F3A,F4,F5,F6,F7,F8 failure
+    class E0,E1,E2,E3,E4,E5 error
 ```
 
 ## Outcome matrix
@@ -73,6 +78,8 @@ flowchart TD
 | Rewrap | Client encryptor creation failed | failure | `invalid_client_public_key` | false | true | KAO |
 | Rewrap | EC rewrap disabled | failure | `ec_rewrap_disabled` | false | true | KAO |
 | Rewrap | Session key serialization failed | error | `session_key_error` | false | true | KAO |
+| Release hook | Hook denied (opt-in) | failure | `release_hook_denied` | false | true | KAO |
+| Release hook | Hook returned an error or panicked (opt-in) | error | `release_hook_error` | false | true | KAO |
 | Rewrap | DEK encapsulation failed | error | `encapsulation_failed` | false | true | KAO |
 | Complete | Rewrapped key returned | success | — | false | true | KAO |
 | Fallback | KAO unclassified | error | `rewrap_incomplete` | false | preserved | KAO |
@@ -91,3 +98,27 @@ Defensive request events may accompany KAO events.
 - Stage-wide failures preserve earlier, more specific KAO audit outcomes.
 - Downstream mappings must treat denials as `failure`; use
   `suspected_tamper: true` for integrity alerts.
+- Release hook outcomes add `release_hook` (the hook that stopped the release)
+  and, when the hook gave one, `release_hook_reason` (trimmed, at most 128
+  bytes). `failure_reason` stays `release_hook_denied` or `release_hook_error`.
+
+## Release hooks
+
+Release hooks are opt-in (`services.kas.release_hooks` or
+`server.WithKeyReleaseHooks`). With none configured, the flow above has no
+release hook stage and all outcomes are unchanged.
+
+When hooks are configured they run per KAO after DEK unwrap, policy binding
+verification and PDP permit, and before encapsulation. So:
+
+- Integrity outcomes are unchanged: a forged or altered policy still fails
+  binding verification with `suspected_tamper: true`, before the PDP or any hook
+  sees it.
+- `policy_denied` is still recorded with `policy_verified: true`.
+- Hook outcomes are recorded with `policy_verified: true`.
+- The client gets a generic `forbidden` (deny) or `internal` (error) message.
+  The hook name and reason appear only in audit metadata and logs.
+- For attribute-less policies KAS does not call the PDP; hooks see a synthetic
+  `DECISION_PERMIT`.
+- `release.Request.KeyID` is the KAO's `kid` as sent; it is empty for legacy
+  `wrapped` KAOs without a `kid`.

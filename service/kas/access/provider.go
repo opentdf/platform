@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"sync"
 	"time"
 
 	kaspb "github.com/opentdf/platform/protocol/go/kas"
@@ -12,6 +13,7 @@ import (
 	"github.com/opentdf/platform/service/internal/security"
 	"github.com/opentdf/platform/service/logger"
 	"github.com/opentdf/platform/service/pkg/config"
+	"github.com/opentdf/platform/service/pkg/kas/release"
 	"github.com/opentdf/platform/service/trust"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -33,6 +35,11 @@ type Provider struct {
 	KASConfig
 	securityConfig *config.SecurityConfig
 	trace.Tracer
+
+	releaseHooksMu    sync.RWMutex
+	programmaticHooks []release.Hook
+	configHooks       []release.Hook
+	releaseChain      *release.Chain
 }
 
 type KASConfig struct {
@@ -57,8 +64,9 @@ type KASConfig struct {
 	// Moved to Preview
 	HybridTDFEnabled bool `mapstructure:"hybrid_tdf_enabled" json:"hybrid_tdf_enabled"`
 
-	Preview          Preview `mapstructure:"preview" json:"preview"`
-	RegisteredKASURI string  `mapstructure:"registered_kas_uri" json:"registered_kas_uri"`
+	Preview          Preview  `mapstructure:"preview" json:"preview"`
+	RegisteredKASURI string   `mapstructure:"registered_kas_uri" json:"registered_kas_uri"`
+	ReleaseHooks     []string `mapstructure:"release_hooks" json:"release_hooks"`
 }
 
 type Preview struct {
@@ -118,6 +126,58 @@ func (p *Provider) SecurityConfig() *config.SecurityConfig {
 	return p.securityConfig
 }
 
+// SetKeyReleaseHooks configures programmatic key release hooks on the provider.
+// Programmatic hooks run before any config-selected release hooks.
+func (p *Provider) SetKeyReleaseHooks(hooks ...release.Hook) {
+	filtered := make([]release.Hook, 0, len(hooks))
+	for _, h := range hooks {
+		if h != nil {
+			filtered = append(filtered, h)
+		}
+	}
+
+	p.releaseHooksMu.Lock()
+	p.programmaticHooks = filtered
+	p.releaseChain = buildReleaseChain(p.programmaticHooks, p.configHooks)
+	p.releaseHooksMu.Unlock()
+}
+
+// ApplyReleaseHooksConfig resolves hook names from the global release hook
+// registry and rebuilds the active hook chain. Unknown hook names fail closed
+// and leave the existing chain untouched.
+func (p *Provider) ApplyReleaseHooksConfig(hookNames []string) error {
+	resolved, err := release.ResolveHooks(hookNames)
+	if err != nil {
+		return err
+	}
+
+	p.releaseHooksMu.Lock()
+	p.configHooks = resolved
+	p.releaseChain = buildReleaseChain(p.programmaticHooks, p.configHooks)
+	p.releaseHooksMu.Unlock()
+	return nil
+}
+
+// KeyReleaseChain returns the active key release hook chain, or nil when no
+// release hooks are configured.
+func (p *Provider) KeyReleaseChain() *release.Chain {
+	p.releaseHooksMu.RLock()
+	chain := p.releaseChain
+	p.releaseHooksMu.RUnlock()
+	return chain
+}
+
+func buildReleaseChain(programmatic, configured []release.Hook) *release.Chain {
+	total := len(programmatic) + len(configured)
+	if total == 0 {
+		return nil
+	}
+	combined := make([]release.Hook, 0, total)
+	combined = append(combined, programmatic...)
+	combined = append(combined, configured...)
+	return release.NewChain(combined...)
+}
+
 // acceptableSkew returns the tolerated clock skew for SRT validation, falling back to the
 // global unsafe default when no override is present.
 func (p *Provider) acceptableSkew() time.Duration {
@@ -164,7 +224,7 @@ func (kasCfg KASConfig) String() string {
 	}
 
 	return fmt.Sprintf(
-		"KASConfig{KeyManagement:%t, Keyring:%v, ECCertID:%q, RSACertID:%q, RootKey:%s, KeyCacheExpiration:%s, Preview:%+v, RegisteredKASURI:%q}",
+		"KASConfig{KeyManagement:%t, Keyring:%v, ECCertID:%q, RSACertID:%q, RootKey:%s, KeyCacheExpiration:%s, Preview:%+v, RegisteredKASURI:%q, ReleaseHooks:%v}",
 		kasCfg.KeyManagement,
 		kasCfg.Keyring,
 		kasCfg.ECCertID,
@@ -173,6 +233,7 @@ func (kasCfg KASConfig) String() string {
 		kasCfg.KeyCacheExpiration,
 		kasCfg.Preview,
 		kasCfg.RegisteredKASURI,
+		kasCfg.ReleaseHooks,
 	)
 }
 
@@ -191,6 +252,7 @@ func (kasCfg KASConfig) LogValue() slog.Value {
 		slog.Duration("key_cache_expiration", kasCfg.KeyCacheExpiration),
 		slog.Any("preview", kasCfg.Preview),
 		slog.String("registered_kas_uri", kasCfg.RegisteredKASURI),
+		slog.Any("release_hooks", kasCfg.ReleaseHooks),
 	)
 }
 

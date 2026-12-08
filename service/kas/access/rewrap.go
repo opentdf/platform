@@ -34,6 +34,7 @@ import (
 	"github.com/opentdf/platform/service/logger"
 	"github.com/opentdf/platform/service/logger/audit"
 	ctxAuth "github.com/opentdf/platform/service/pkg/auth"
+	"github.com/opentdf/platform/service/pkg/kas/release"
 	"github.com/opentdf/platform/service/trust"
 	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc/codes"
@@ -77,6 +78,12 @@ const (
 	rewrapReasonInvalidRewrapContext   = "invalid_rewrap_context"
 	rewrapReasonInvalidRequest         = "invalid_request"
 	rewrapReasonIncomplete             = "rewrap_incomplete"
+	rewrapReasonReleaseHookDenied      = "release_hook_denied"
+	rewrapReasonReleaseHookError       = "release_hook_error"
+
+	// maxReleaseHookReasonLen caps the hook-supplied reason recorded in audit
+	// metadata so a misbehaving hook cannot inflate audit events.
+	maxReleaseHookReasonLen = 128
 )
 
 var (
@@ -99,9 +106,10 @@ type RequestBody struct {
 }
 
 type entityInfo struct {
-	EntityID string `json:"sub"`
-	ClientID string `json:"clientId"`
-	Token    string `json:"-"`
+	EntityID    string    `json:"sub"`
+	ClientID    string    `json:"clientId"`
+	Token       string    `json:"-"`
+	AccessToken jwt.Token `json:"-"`
 }
 
 type kaoResult struct {
@@ -122,6 +130,11 @@ type rewrapAuditOutcome struct {
 	SuspectedTamper bool
 	PolicyVerified  bool
 	Classified      bool
+	// ReleaseHook and ReleaseHookReason identify the key release hook that
+	// stopped the release, if any. They are recorded in audit and logs only and
+	// are never returned to the client.
+	ReleaseHook       string
+	ReleaseHookReason string
 }
 
 type requestRewrapAuditOutcome struct {
@@ -629,6 +642,7 @@ func getEntityInfo(ctx context.Context, logger *logger.Logger) (*entityInfo, err
 	}
 
 	info.Token = ctxAuth.GetRawAccessTokenFromContext(ctx, logger)
+	info.AccessToken = token
 
 	return info, nil
 }
@@ -1138,6 +1152,11 @@ func (p *Provider) tdf3Rewrap(ctx context.Context, requests []*kaspb.UnsignedRew
 		p.auditRewrapOutcomes(ctx, requests, requestResults, auditPolicies, requestOutcomes, sessionKeyType)
 	}()
 
+	// Key release hooks are opt-in. With no hooks configured this is nil and the
+	// rewrap path below is unchanged.
+	releaseChain := p.KeyReleaseChain()
+	hasReleaseHooks := !releaseChain.IsEmpty()
+
 	var policies []*Policy
 	policyReqs := make(map[*Policy]*kaspb.UnsignedRewrapRequest_WithPolicyRequest)
 	for _, req := range requests {
@@ -1284,12 +1303,27 @@ func (p *Provider) tdf3Rewrap(ctx context.Context, requests []*kaspb.UnsignedRew
 				continue
 			}
 
+			// At this point the DEK is unwrapped, the policy binding is verified
+			// and the PDP has permitted access. Release hooks gate only the
+			// hand-off of the DEK to the client.
+			var relReq release.Request
+			if hasReleaseHooks {
+				var allowed bool
+				relReq, allowed = p.evaluateReleaseHooks(ctx, releaseChain, req, kao, kaoResults, &pdpAccess, entityInfo, clientPublicKey)
+				if !allowed {
+					continue
+				}
+			}
+
 			// Use the Export method with the asymEncrypt encryptor
 			encryptedKey, err := encap.Encapsulate(kaoRes.DEK)
 			if err != nil {
 				//nolint:sloglint // reference to camelcase key is intentional
 				p.Logger.WarnContext(ctx, "rewrap: Export with encryptor failed", slog.String("clientPublicKey", clientPublicKey), slog.Any("error", err))
 				erroredKAORewrap(kaoResults, kao, err400("bad key for rewrap"), rewrapReasonEncapsulationFailed)
+				if hasReleaseHooks {
+					releaseChain.AfterRelease(ctx, relReq, false)
+				}
 				continue
 			}
 			kaoResults[kaoID] = kaoResult{
@@ -1303,9 +1337,92 @@ func (p *Provider) tdf3Rewrap(ctx context.Context, requests []*kaspb.UnsignedRew
 					Classified:     true,
 				},
 			}
+			if hasReleaseHooks {
+				releaseChain.AfterRelease(ctx, relReq, true)
+			}
 		}
 	}
 	return sessionKey, results, nil
+}
+
+// evaluateReleaseHooks runs the key release hook chain for one KAO whose DEK
+// has been unwrapped, whose policy binding has been verified and whose policy
+// the PDP has permitted. It returns the request passed to the hooks and whether
+// release may proceed. On deny or error it records the KAO failure; the client
+// receives a generic error and the hook name and reason go only to audit and
+// logs. When release may proceed, the caller must call AfterRelease exactly
+// once with the outcome.
+func (p *Provider) evaluateReleaseHooks(
+	ctx context.Context,
+	releaseChain *release.Chain,
+	req *kaspb.UnsignedRewrapRequest_WithPolicyRequest,
+	kao *kaspb.UnsignedRewrapRequest_WithKeyAccessObject,
+	kaoResults map[string]kaoResult,
+	pdpAccess *PDPAccessResult,
+	entityInfo *entityInfo,
+	clientPublicKey string,
+) (release.Request, bool) {
+	var accessToken jwt.Token
+	if entityInfo != nil && entityInfo.AccessToken != nil {
+		accessToken = entityInfo.AccessToken
+	} else {
+		accessToken = ctxAuth.GetAccessTokenFromContext(ctx, p.Logger)
+	}
+
+	relReq := release.Request{
+		KAO:             kao,
+		Policy:          req.GetPolicy(),
+		Token:           accessToken,
+		ClientPublicKey: clientPublicKey,
+		Decision:        pdpAccess.Decision,
+		KeyID:           kao.GetKeyAccessObject().GetKid(),
+	}
+
+	verdict, hookName, hookErr := releaseChain.Evaluate(ctx, relReq)
+	if hookErr == nil && verdict.Allow {
+		return relReq, true
+	}
+
+	kaoID := kao.GetKeyAccessObjectId()
+	hookReason := sanitizeReleaseHookReason(verdict.Reason)
+	if hookErr != nil {
+		p.Logger.WarnContext(
+			ctx,
+			"rewrap: key release hook failed",
+			slog.String("hook_name", hookName),
+			slog.String("kao_id", kaoID),
+			slog.String("hook_reason", hookReason),
+			slog.Any("error", hookErr),
+		)
+		erroredKAORewrap(kaoResults, kao, err500("internal"), rewrapReasonReleaseHookError)
+	} else {
+		p.Logger.InfoContext(
+			ctx,
+			"rewrap: key release hook denied",
+			slog.String("hook_name", hookName),
+			slog.String("kao_id", kaoID),
+			slog.String("hook_reason", hookReason),
+		)
+		failedKAORewrapWithObligations(kaoResults, kao, err403("forbidden"), pdpAccess.RequiredObligations, rewrapReasonReleaseHookDenied)
+	}
+
+	res := kaoResults[kaoID]
+	res.DEK = nil
+	res.Audit.PolicyVerified = true
+	res.Audit.ReleaseHook = hookName
+	res.Audit.ReleaseHookReason = hookReason
+	kaoResults[kaoID] = res
+	return relReq, false
+}
+
+// sanitizeReleaseHookReason trims and length-caps a hook-supplied reason before
+// it is written to audit metadata or logs.
+func sanitizeReleaseHookReason(reason string) string {
+	reason = strings.TrimSpace(reason)
+	if len(reason) > maxReleaseHookReasonLen {
+		reason = strings.ToValidUTF8(reason[:maxReleaseHookReasonLen], "")
+	}
+	return reason
 }
 
 func failAllKAOsWithAuditOutcome(reqs []*kaspb.UnsignedRewrapRequest_WithPolicyRequest, results map[*kaspb.UnsignedRewrapRequest_WithPolicyRequest]map[string]kaoResult, err error, result audit.ActionResult, reason string) {
@@ -1374,16 +1491,18 @@ func (p *Provider) auditRewrapOutcomes(
 			}
 
 			params := audit.RewrapAuditEventParams{
-				PolicyID:        policyID,
-				FailureReason:   kaoRes.Audit.FailureReason,
-				SuspectedTamper: kaoRes.Audit.SuspectedTamper,
-				PolicyVerified:  kaoRes.Audit.PolicyVerified,
-				KAOID:           kaoID,
-				TDFFormat:       kTDF3Format,
-				Algorithm:       req.GetAlgorithm(),
-				PolicyBinding:   kao.GetKeyAccessObject().GetPolicyBinding().GetHash(),
-				KeyID:           kao.GetKeyAccessObject().GetKid(),
-				SessionKeyType:  sessionKeyType,
+				PolicyID:          policyID,
+				FailureReason:     kaoRes.Audit.FailureReason,
+				SuspectedTamper:   kaoRes.Audit.SuspectedTamper,
+				PolicyVerified:    kaoRes.Audit.PolicyVerified,
+				KAOID:             kaoID,
+				TDFFormat:         kTDF3Format,
+				Algorithm:         req.GetAlgorithm(),
+				PolicyBinding:     kao.GetKeyAccessObject().GetPolicyBinding().GetHash(),
+				KeyID:             kao.GetKeyAccessObject().GetKid(),
+				SessionKeyType:    sessionKeyType,
+				ReleaseHook:       kaoRes.Audit.ReleaseHook,
+				ReleaseHookReason: kaoRes.Audit.ReleaseHookReason,
 			}
 			if policies[req] != nil {
 				params.Policy = ConvertToAuditKasPolicy(*policies[req])

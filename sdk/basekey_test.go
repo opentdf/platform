@@ -121,6 +121,10 @@ func TestGetKasKeyAlg(t *testing.T) {
 		algStr string
 	}{
 		{
+			name:   "rsa 3072 has no policy algorithm",
+			algStr: string(ocrypto.RSA3072Key),
+		},
+		{
 			name:   "unsupported algorithm",
 			algStr: "unsupported",
 		},

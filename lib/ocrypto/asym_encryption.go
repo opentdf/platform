@@ -162,6 +162,8 @@ func (e AsymEncryption) KeyType() KeyType {
 	switch e.PublicKey.Size() {
 	case RSA2048Size / 8: //nolint:mnd // standard key size in bytes
 		return RSA2048Key
+	case RSA3072Size / 8: //nolint:mnd // standard key size in bytes
+		return RSA3072Key
 	case RSA4096Size / 8: //nolint:mnd // large key size in bytes
 		return RSA4096Key
 	default:

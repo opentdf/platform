@@ -32,6 +32,8 @@ func KeyTypeToPolicyAlgorithm(kt ocrypto.KeyType) (policy.Algorithm, error) {
 	switch kt {
 	case ocrypto.RSA2048Key:
 		return policy.Algorithm_ALGORITHM_RSA_2048, nil
+	case ocrypto.RSA3072Key:
+		return policy.Algorithm_ALGORITHM_UNSPECIFIED, fmt.Errorf("no policy algorithm for key type: %s", kt)
 	case ocrypto.RSA4096Key:
 		return policy.Algorithm_ALGORITHM_RSA_4096, nil
 	case ocrypto.EC256Key:

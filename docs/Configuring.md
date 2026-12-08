@@ -660,7 +660,7 @@ services:
     namespaced_policy: false
 ```
 
-### Casbin Endpoint Authorization
+### Casbin endpoint authorization
 
 See [Platform API authorization for PEPs](./Authorization.md) for the built-in permissions, IAM role mapping, and least-privilege configuration examples.
 

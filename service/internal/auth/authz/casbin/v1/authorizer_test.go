@@ -1,6 +1,7 @@
 package v1
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -8,6 +9,8 @@ import (
 	"github.com/lestrrat-go/jwx/v2/jwt"
 	"github.com/opentdf/platform/service/internal/auth/authz"
 	"github.com/opentdf/platform/service/logger"
+	pkgauth "github.com/opentdf/platform/service/pkg/auth"
+	platformauthz "github.com/opentdf/platform/service/pkg/authz"
 	"github.com/stretchr/testify/suite"
 )
 
@@ -237,4 +240,82 @@ func createAuthorizerTestToken(t *testing.T, claims map[string]interface{}) jwt.
 		}
 	}
 	return token
+}
+
+type issuerRecordingProvider struct {
+	issuer string
+}
+
+func (p *issuerRecordingProvider) Roles(_ context.Context, _ jwt.Token, req platformauthz.RoleRequest) ([]string, error) {
+	p.issuer = req.Issuer
+	return []string{"role:standard"}, nil
+}
+
+func (s *AuthorizerSuite) TestAuthorizePassesVerifiedIssuerToRoleProvider() {
+	provider := &issuerRecordingProvider{}
+	authorizer, err := NewAuthorizer(authz.CasbinV1Config{
+		PolicyConfig: authz.PolicyConfig{
+			Issuer: "https://primary.example",
+			Csv:    "p, role:standard, /kas/v2/rewrap, write, allow",
+		},
+		RoleProvider: provider,
+	}, s.logger)
+	s.Require().NoError(err)
+
+	_, err = authorizer.Authorize(s.T().Context(), &authz.Request{
+		Token:  jwt.New(),
+		Issuer: "https://secondary.example",
+		RPC:    "/kas/v2/rewrap",
+		Action: "write",
+	})
+	s.Require().NoError(err)
+	s.Equal("https://secondary.example", provider.issuer)
+
+	// Without a verified issuer the configured primary issuer is used.
+	_, err = authorizer.Authorize(s.T().Context(), &authz.Request{
+		Token:  jwt.New(),
+		RPC:    "/kas/v2/rewrap",
+		Action: "write",
+	})
+	s.Require().NoError(err)
+	s.Equal("https://primary.example", provider.issuer)
+}
+
+func (s *AuthorizerSuite) TestAuthorizeIssuerScopeFiltersRolesAndSubject() {
+	const secondary = "https://secondary.example"
+	newAuthorizer := func(scope pkgauth.IssuerAuthorization) *Authorizer {
+		a, err := NewAuthorizer(authz.CasbinV1Config{
+			PolicyConfig: authz.PolicyConfig{
+				UserNameClaim: "preferred_username",
+				Csv: strings.Join([]string{
+					"p, role:admin, *, *, allow",
+					"p, alice, /kas/v2/rewrap, write, allow",
+				}, "\n"),
+			},
+			RoleProvider: staticProvider{roles: []string{"role:admin"}},
+			IssuerScope:  func(string) pkgauth.IssuerAuthorization { return scope },
+		}, s.logger)
+		s.Require().NoError(err)
+		return a
+	}
+	tok := jwt.New()
+	s.Require().NoError(tok.Set(jwt.IssuerKey, secondary))
+	s.Require().NoError(tok.Set("preferred_username", "alice"))
+
+	authorize := func(a *Authorizer, rpc string) bool {
+		decision, err := a.Authorize(s.T().Context(), &authz.Request{Token: tok, Issuer: secondary, RPC: rpc, Action: "write"})
+		s.Require().NoError(err)
+		return decision.Allowed
+	}
+
+	none := newAuthorizer(pkgauth.IssuerAuthorization{})
+	s.False(authorize(none, "/policy.attributes.AttributesService/CreateAttribute"), "roles dropped by default")
+	s.False(authorize(none, "/kas/v2/rewrap"), "username subject dropped by default")
+
+	roles := newAuthorizer(pkgauth.IssuerAuthorization{AllowedRoles: []string{"role:admin"}})
+	s.True(authorize(roles, "/policy.attributes.AttributesService/CreateAttribute"), "allowlisted role kept")
+
+	subject := newAuthorizer(pkgauth.IssuerAuthorization{TrustSubject: true})
+	s.True(authorize(subject, "/kas/v2/rewrap"), "trusted username subject kept")
+	s.False(authorize(subject, "/policy.attributes.AttributesService/CreateAttribute"))
 }

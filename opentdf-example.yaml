@@ -58,6 +58,26 @@ server:
       enforce: false
     audience: "http://localhost:8080"
     issuer: http://keycloak:8888/auth/realms/opentdf
+    ## Additional trusted token issuers (off by default). Tokens are routed by `iss`.
+    ## An added issuer gets no roles or username/client subjects unless granted
+    ## under `authorization`. See docs/Configuring.md#multiple-token-issuers.
+    # issuers:
+    #   - issuer: https://sts.example/offline-01
+    #     audiences: ["http://localhost:8080"] # defaults to server.auth.audience
+    #     allowed_algs: [ES256]
+    #     jwks:
+    #       # Offline: static public JWKS, no network calls
+    #       pinned_keys_file: /etc/opentdf/jwks.json
+    #       # pinned_keys_json: '{"keys":[...]}'
+    #       # Online: direct fetch (no OIDC discovery unless discovery: true)
+    #       # jwks_uri: https://sts.example/offline-01/jwks
+    #       # Optional RFC 7638 SHA-256 thumbprints (unpadded base64url)
+    #       pinned_thumbprints: []
+    #     # require_cnf: false
+    #     # confirmation_methods: [jkt]
+    #     authorization:
+    #       allowed_roles: [opentdf-standard] # ["*"] trusts every role
+    #       trust_subject: false
     policy:
       ## Dot notation is used to access nested claims (i.e. realm_access.roles)
       # Claim that represents the user (i.e. email)

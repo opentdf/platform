@@ -122,6 +122,7 @@ of the platform and provisioning of the platform.  This is handled in the follow
 - `Given a default local platform`: stands up the platform and loads the default demo policy from [`cukes/resources/policy_default.yaml`](cukes/resources/policy_default.yaml) (namespace `demo.com` with `department` ANY_OF + `classification` HIERARCHY attributes, plus subject mappings keyed on `.attributes.department[]` and `.attributes.classification[]`). Use this when your scenario wants ABAC primitives ready to go.
 - `Given a local platform with policy "<path>"`: same as default, but loads the fixture YAML at `<path>` (absolute, or relative to the project root) instead of `policy_default.yaml`. Useful for scenarios that need a custom seed policy.
 - `Given a local platform with platform template "<pt>" and keycloak template "<kc>"`: stands up the platform with explicit platform and keycloak templates. See the [default keycloak template](cukes/resources/keycloak_base.template).
+- `Given an empty local platform trusting the declared token issuers`: same as `an empty local platform`, plus a `server.auth.issuers` entry (pinned JWKS) for every issuer declared with `a trusted token issuer "<iss>" allowing roles "<roles>"`. Tokens are minted in-process with `an access token from issuer "<iss>" with roles "<roles>"`. See [steps_multiissuer.go](cukes/steps_multiissuer.go) and [multi-issuer-auth.feature](features/multi-issuer-auth.feature).
 
 ## Test Feature Authoring
 

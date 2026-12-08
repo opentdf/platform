@@ -13,6 +13,7 @@ import (
 	"github.com/opentdf/platform/service/internal/server"
 	"github.com/opentdf/platform/service/logger"
 	"github.com/opentdf/platform/service/logger/audit"
+	pkgauth "github.com/opentdf/platform/service/pkg/auth"
 	"github.com/opentdf/platform/service/pkg/authz"
 	"github.com/opentdf/platform/service/pkg/config"
 	"github.com/opentdf/platform/service/pkg/serviceregistry"
@@ -62,6 +63,7 @@ type StartConfig struct {
 
 	authzRoleProvider          authz.RoleProvider
 	authzRoleProviderFactories map[string]authz.RoleProviderFactory
+	accessTokenVerifiers       []pkgauth.Verifier
 	auditProcessor             audit.Processor
 	auditTimeout               *time.Duration
 	loggerContextAttrs         []logger.ContextAttrFunc
@@ -254,6 +256,16 @@ func WithAuthZRoleProviderFactory(name string, factory authz.RoleProviderFactory
 			c.authzRoleProviderFactories = make(map[string]authz.RoleProviderFactory)
 		}
 		c.authzRoleProviderFactories[name] = factory
+		return c
+	}
+}
+
+// WithAccessTokenVerifiers registers additional programmatic access token
+// verifiers (such as offline pinned-key or custom STS verifiers) in the
+// platform's multi-issuer authentication verifier chain.
+func WithAccessTokenVerifiers(verifiers ...pkgauth.Verifier) StartOptions {
+	return func(c StartConfig) StartConfig {
+		c.accessTokenVerifiers = append(c.accessTokenVerifiers, verifiers...)
 		return c
 	}
 }

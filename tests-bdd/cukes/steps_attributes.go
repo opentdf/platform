@@ -262,6 +262,65 @@ func (s *AttributesStepDefinitions) iSendARequestToCreateAnAttributeWithBatchedG
 	return ctx, nil
 }
 
+// iSendARequestToCreateTheAttributeValueAtPosition creates a value on the definition identified by
+// FQN at an explicit 0-based HIERARCHY position. The outcome is recorded for the response steps.
+func (s *AttributesStepDefinitions) iSendARequestToCreateTheAttributeValueAtPosition(ctx context.Context, value, definitionFQN string, position int) (context.Context, error) {
+	pos := int32(position)
+	return s.createAttributeValue(ctx, value, definitionFQN, &pos)
+}
+
+// iSendARequestToCreateTheAttributeValue creates a value on the definition identified by FQN
+// without a position, so it is appended at the lowest rank.
+func (s *AttributesStepDefinitions) iSendARequestToCreateTheAttributeValue(ctx context.Context, value, definitionFQN string) (context.Context, error) {
+	return s.createAttributeValue(ctx, value, definitionFQN, nil)
+}
+
+func (s *AttributesStepDefinitions) createAttributeValue(ctx context.Context, value, definitionFQN string, position *int32) (context.Context, error) {
+	scenarioContext := GetPlatformScenarioContext(ctx)
+	scenarioContext.ClearError()
+
+	def, err := scenarioContext.SDK.Attributes.GetAttribute(ctx, &attributes.GetAttributeRequest{
+		Identifier: &attributes.GetAttributeRequest_Fqn{Fqn: strings.TrimSpace(definitionFQN)},
+	})
+	if err != nil {
+		return ctx, fmt.Errorf("resolve attribute definition %s: %w", definitionFQN, err)
+	}
+
+	_, err = scenarioContext.SDK.Attributes.CreateAttributeValue(ctx, &attributes.CreateAttributeValueRequest{
+		AttributeId: def.GetAttribute().GetId(),
+		Value:       strings.TrimSpace(value),
+		Position:    position,
+	})
+	scenarioContext.SetError(err)
+	return ctx, nil
+}
+
+// theAttributeShouldHaveValuesInOrder checks the definition's values, in rank order, against a
+// comma-separated list of value names.
+func (s *AttributesStepDefinitions) theAttributeShouldHaveValuesInOrder(ctx context.Context, definitionFQN, expected string) (context.Context, error) {
+	scenarioContext := GetPlatformScenarioContext(ctx)
+
+	def, err := scenarioContext.SDK.Attributes.GetAttribute(ctx, &attributes.GetAttributeRequest{
+		Identifier: &attributes.GetAttributeRequest_Fqn{Fqn: strings.TrimSpace(definitionFQN)},
+	})
+	if err != nil {
+		return ctx, fmt.Errorf("get attribute definition %s: %w", definitionFQN, err)
+	}
+
+	got := make([]string, 0, len(def.GetAttribute().GetValues()))
+	for _, v := range def.GetAttribute().GetValues() {
+		got = append(got, v.GetValue())
+	}
+	want := make([]string, 0)
+	for _, v := range strings.Split(expected, ",") {
+		want = append(want, strings.TrimSpace(v))
+	}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		return ctx, fmt.Errorf("attribute %s values in order %v, want %v", definitionFQN, got, want)
+	}
+	return ctx, nil
+}
+
 func RegisterAttributeStepDefinitions(ctx *godog.ScenarioContext, x *PlatformTestSuiteContext) {
 	stepDefinitions := AttributesStepDefinitions{
 		PlatformCukesContext: x,
@@ -270,6 +329,9 @@ func RegisterAttributeStepDefinitions(ctx *godog.ScenarioContext, x *PlatformTes
 	ctx.Step(`^I deactivate the attribute value "([^"]*)"$`, stepDefinitions.iDeactivateTheAttributeValue)
 	ctx.Step(`^I deactivate the attribute definition "([^"]*)"$`, stepDefinitions.iDeactivateTheAttributeDefinition)
 	ctx.Step(`^I send a request to create an attribute with:$`, stepDefinitions.iSendARequestToCreateAnAttributeWith)
+	ctx.Step(`^I send a request to create the attribute value "([^"]*)" on attribute "([^"]*)" at position (-?\d+)$`, stepDefinitions.iSendARequestToCreateTheAttributeValueAtPosition)
+	ctx.Step(`^I send a request to create the attribute value "([^"]*)" on attribute "([^"]*)"$`, stepDefinitions.iSendARequestToCreateTheAttributeValue)
+	ctx.Step(`^the attribute "([^"]*)" should have values in order "([^"]*)"$`, stepDefinitions.theAttributeShouldHaveValuesInOrder)
 	ctx.Step(`^I send a request to create an attribute referenced as "([^"]*)" in namespace "([^"]*)" named "([^"]*)" with rule "([^"]*)" and (\d+) generated values$`, stepDefinitions.iSendARequestToCreateAnAttributeWithGeneratedValues)
 	ctx.Step(`^I send a request to create an attribute referenced as "([^"]*)" in namespace "([^"]*)" named "([^"]*)" with rule "([^"]*)" and (\d+) generated values in batches of (\d+)$`, stepDefinitions.iSendARequestToCreateAnAttributeWithBatchedGeneratedValues)
 }

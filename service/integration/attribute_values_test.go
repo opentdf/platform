@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/opentdf/platform/protocol/go/common"
@@ -246,6 +248,145 @@ func (s *AttributeValuesSuite) Test_CreateAttributeValue_WithInvalidAttributeId_
 	s.Require().Error(err)
 	s.Nil(createdValue)
 	s.Require().ErrorIs(err, db.ErrForeignKeyViolation)
+}
+
+func (s *AttributeValuesSuite) Test_CreateAttributeValue_HierarchyPosition() {
+	attrID, initial := s.createHierarchyAttribute("hierarchy-position.com", "top", "mid", "low")
+
+	head, err := s.db.PolicyClient.CreateAttributeValue(s.ctx, attrID, &attributes.CreateAttributeValueRequest{
+		Value:    "above-top",
+		Position: proto.Int32(0),
+	})
+	s.Require().NoError(err)
+
+	middle, err := s.db.PolicyClient.CreateAttributeValue(s.ctx, attrID, &attributes.CreateAttributeValueRequest{
+		Value:    "between-top-and-mid",
+		Position: proto.Int32(2),
+	})
+	s.Require().NoError(err)
+
+	tail, err := s.db.PolicyClient.CreateAttributeValue(s.ctx, attrID, &attributes.CreateAttributeValueRequest{
+		Value:    "below-low",
+		Position: proto.Int32(5),
+	})
+	s.Require().NoError(err)
+
+	appended, err := s.db.PolicyClient.CreateAttributeValue(s.ctx, attrID, &attributes.CreateAttributeValueRequest{
+		Value: "appended",
+	})
+	s.Require().NoError(err)
+
+	want := []string{head.GetId(), initial[0], middle.GetId(), initial[1], initial[2], tail.GetId(), appended.GetId()}
+	s.Equal(want, s.rawValuesOrder(attrID))
+
+	got, err := s.db.PolicyClient.GetAttribute(s.ctx, attrID)
+	s.Require().NoError(err)
+	gotIDs := make([]string, 0, len(got.GetValues()))
+	for _, v := range got.GetValues() {
+		gotIDs = append(gotIDs, v.GetId())
+	}
+	s.Equal(want, gotIDs)
+	s.Equal("https://hierarchy-position.com/attr/clearance/value/above-top", got.GetValues()[0].GetFqn())
+}
+
+func (s *AttributeValuesSuite) Test_CreateAttributeValue_HierarchyPosition_CountsDeactivatedValues() {
+	attrID, initial := s.createHierarchyAttribute("hierarchy-position-deactivated.com", "top", "mid", "low")
+	_, err := s.db.PolicyClient.DeactivateAttributeValue(s.ctx, initial[1])
+	s.Require().NoError(err)
+
+	created, err := s.db.PolicyClient.CreateAttributeValue(s.ctx, attrID, &attributes.CreateAttributeValueRequest{
+		Value:    "new",
+		Position: proto.Int32(2),
+	})
+	s.Require().NoError(err)
+	s.Equal([]string{initial[0], initial[1], created.GetId(), initial[2]}, s.rawValuesOrder(attrID))
+}
+
+func (s *AttributeValuesSuite) Test_CreateAttributeValue_HierarchyPosition_Rejected() {
+	attrID, initial := s.createHierarchyAttribute("hierarchy-position-rejected.com", "top", "low")
+
+	created, err := s.db.PolicyClient.CreateAttributeValue(s.ctx, attrID, &attributes.CreateAttributeValueRequest{
+		Value:    "out-of-range",
+		Position: proto.Int32(3),
+	})
+	s.Require().ErrorIs(err, db.ErrHierarchyPositionOutOfRange)
+	s.Nil(created)
+	s.Equal(initial, s.rawValuesOrder(attrID), "rejected create must not change values_order")
+	_, err = s.db.PolicyClient.GetAttributeValue(s.ctx, &attributes.GetAttributeValueRequest_Fqn{
+		Fqn: "https://hierarchy-position-rejected.com/attr/clearance/value/out-of-range",
+	})
+	s.Require().ErrorIs(err, db.ErrNotFound, "rejected create must not insert a value")
+
+	anyOf := s.f.GetAttributeKey("example.net/attr/attr1")
+	created, err = s.db.PolicyClient.CreateAttributeValue(s.ctx, anyOf.ID, &attributes.CreateAttributeValueRequest{
+		Value:    "not-hierarchy",
+		Position: proto.Int32(0),
+	})
+	s.Require().ErrorIs(err, db.ErrHierarchyPositionNonHierarchy)
+	s.Nil(created)
+
+	created, err = s.db.PolicyClient.CreateAttributeValue(s.ctx, nonExistentAttrID, &attributes.CreateAttributeValueRequest{
+		Value:    "missing-definition",
+		Position: proto.Int32(0),
+	})
+	s.Require().ErrorIs(err, db.ErrNotFound)
+	s.Nil(created)
+}
+
+// Concurrent positioned and plain creates on one definition must not drop any value from
+// values_order. Without the definition row lock, a positioned create rewrote values_order
+// from a stale read and silently removed values created at the same time.
+func (s *AttributeValuesSuite) Test_CreateAttributeValue_HierarchyPosition_Concurrent() {
+	attrID, initial := s.createHierarchyAttribute("hierarchy-position-concurrent.com", "top", "low")
+
+	const perKind = 6
+	var (
+		wg         sync.WaitGroup
+		mu         sync.Mutex
+		start      = make(chan struct{})
+		headIDs    []string
+		appendIDs  []string
+		createErrs []error
+	)
+	create := func(value string, position *int32, ids *[]string) {
+		defer wg.Done()
+		<-start
+		v, err := s.db.PolicyClient.CreateAttributeValue(s.ctx, attrID, &attributes.CreateAttributeValueRequest{
+			Value:    value,
+			Position: position,
+		})
+		mu.Lock()
+		defer mu.Unlock()
+		if err != nil {
+			createErrs = append(createErrs, err)
+			return
+		}
+		*ids = append(*ids, v.GetId())
+	}
+	for i := range perKind {
+		wg.Add(2)
+		go create(fmt.Sprintf("head-%d", i), proto.Int32(0), &headIDs)
+		go create(fmt.Sprintf("append-%d", i), nil, &appendIDs)
+	}
+	close(start)
+	wg.Wait()
+	s.Require().Empty(createErrs)
+
+	order := s.rawValuesOrder(attrID)
+	s.Require().Len(order, len(initial)+2*perKind, "no value may be dropped from values_order")
+	for _, id := range slices.Concat(initial, headIDs, appendIDs) {
+		s.Contains(order, id)
+	}
+
+	topIdx := slices.Index(order, initial[0])
+	lowIdx := slices.Index(order, initial[1])
+	s.Less(topIdx, lowIdx)
+	for _, id := range headIDs {
+		s.Less(slices.Index(order, id), topIdx, "position 0 values rank above the original top value")
+	}
+	for _, id := range appendIDs {
+		s.Greater(slices.Index(order, id), lowIdx, "appended values rank below the original values")
+	}
 }
 
 func (s *AttributeValuesSuite) Test_UpdateAttributeValue() {
@@ -1489,6 +1630,38 @@ func TestAttributeValuesSuite(t *testing.T) {
 		t.Skip("skipping attribute values integration tests")
 	}
 	suite.Run(t, new(AttributeValuesSuite))
+}
+
+// createHierarchyAttribute creates a HIERARCHY attribute in a fresh namespace and returns its
+// definition ID and initial value IDs in rank order.
+func (s *AttributeValuesSuite) createHierarchyAttribute(nsName string, values ...string) (string, []string) {
+	namespace, err := s.db.PolicyClient.CreateNamespace(s.ctx, &namespaces.CreateNamespaceRequest{Name: nsName})
+	s.Require().NoError(err)
+	s.namespaces = append(s.namespaces, namespace)
+
+	attr, err := s.db.PolicyClient.CreateAttribute(s.ctx, &attributes.CreateAttributeRequest{
+		Name:        "clearance",
+		NamespaceId: namespace.GetId(),
+		Rule:        policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_HIERARCHY,
+		Values:      values,
+	})
+	s.Require().NoError(err)
+	ids := make([]string, 0, len(attr.GetValues()))
+	for _, v := range attr.GetValues() {
+		ids = append(ids, v.GetId())
+	}
+	return attr.GetId(), ids
+}
+
+// rawValuesOrder reads values_order straight from the table, so values missing from it are
+// not hidden by the ARRAY_POSITION sort in the read queries.
+func (s *AttributeValuesSuite) rawValuesOrder(attrID string) []string {
+	var order []string
+	err := s.db.Client.Pgx.QueryRow(s.ctx,
+		"SELECT values_order FROM "+s.db.TableName("attribute_definitions")+" WHERE id = $1", attrID,
+	).Scan(&order)
+	s.Require().NoError(err)
+	return order
 }
 
 func (s *AttributeValuesSuite) getActionByNameInNamespace(name string, namespaceID string) *policy.Action {

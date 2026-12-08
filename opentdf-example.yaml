@@ -51,6 +51,11 @@ services:
   #   entitlement_policy_cache:
   #     enabled: false
   #     refresh_interval: 30s
+  #   # How string claims are compared with subject-condition values (Authorization v2 only).
+  #   # exact (default): case-sensitive. fold: ASCII-only case folding. unicode_fold: Unicode
+  #   # simple case folding, which also folds look-alikes from other scripts (U+017F to "s",
+  #   # KELVIN SIGN to "k"); only use it with claims set by the identity provider.
+  #   subject_condition_case: exact
 server:
   auth:
     enabled: true

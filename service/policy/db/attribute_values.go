@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/opentdf/platform/protocol/go/common"
 	"github.com/opentdf/platform/protocol/go/policy"
 	"github.com/opentdf/platform/protocol/go/policy/attributes"
@@ -17,7 +18,70 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 )
 
+// computeHierarchyValuesOrder validates an explicit 0-based insertion position against
+// the parent attribute definition's rule and existing ordered value IDs, and returns a
+// new values_order slice with newValueID inserted at position without mutating
+// existingValueIDs.
+func computeHierarchyValuesOrder(
+	rule policy.AttributeRuleTypeEnum,
+	existingValueIDs []string,
+	newValueID string,
+	position int,
+) ([]string, error) {
+	if rule != policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_HIERARCHY {
+		return nil, fmt.Errorf("attribute rule %s does not support explicit position: %w", rule.String(), db.ErrHierarchyPositionNonHierarchy)
+	}
+	if position < 0 || position > len(existingValueIDs) {
+		return nil, fmt.Errorf("position %d out of range [0, %d]: %w", position, len(existingValueIDs), db.ErrHierarchyPositionOutOfRange)
+	}
+	ordered := make([]string, 0, len(existingValueIDs)+1)
+	ordered = append(ordered, existingValueIDs[:position]...)
+	ordered = append(ordered, newValueID)
+	ordered = append(ordered, existingValueIDs[position:]...)
+	return ordered, nil
+}
+
+// CreateAttributeValue creates a value under the attribute definition. When r.Position is set,
+// the value is inserted at that 0-based index of the definition's values_order (HIERARCHY only;
+// the index counts active and deactivated values). Otherwise the insert trigger appends it.
+//
+// Explicit positioning reads and rewrites values_order, so it locks the definition row first
+// and must run in a transaction. If the client is not already in one, it opens one.
 func (c PolicyDBClient) CreateAttributeValue(ctx context.Context, attributeID string, r *attributes.CreateAttributeValueRequest) (*policy.Value, error) {
+	var (
+		position         *int
+		parentRule       policy.AttributeRuleTypeEnum
+		existingValueIDs []string
+	)
+	if r.Position != nil {
+		if _, inTx := c.queries.db.(pgx.Tx); !inTx {
+			var created *policy.Value
+			err := c.RunInTx(ctx, func(txClient *PolicyDBClient) error {
+				var txErr error
+				created, txErr = txClient.CreateAttributeValue(ctx, attributeID, r)
+				return txErr
+			})
+			return created, err
+		}
+
+		pos := int(r.GetPosition())
+		position = &pos
+
+		// Hold the definition row lock until commit. Concurrent value inserts (whose trigger
+		// appends to values_order) and other positioned creates wait for it, so the order read
+		// here cannot go stale before it is rewritten below.
+		locked, err := c.queries.lockAttributeDefinitionForValuesOrder(ctx, attributeID)
+		if err != nil {
+			return nil, db.WrapIfKnownInvalidQueryErr(err)
+		}
+		parentRule = attributesRuleTypeEnumTransformOut(string(locked.Rule))
+		existingValueIDs = locked.ValuesOrder
+		// Validate rule and bounds fail-closed before inserting any row.
+		if _, err := computeHierarchyValuesOrder(parentRule, existingValueIDs, "", pos); err != nil {
+			return nil, err
+		}
+	}
+
 	value := strings.ToLower(r.GetValue())
 
 	metadataJSON, _, err := db.MarshalCreateMetadata(r.GetMetadata())
@@ -32,6 +96,23 @@ func (c PolicyDBClient) CreateAttributeValue(ctx context.Context, attributeID st
 	})
 	if err != nil {
 		return nil, db.WrapIfKnownInvalidQueryErr(err)
+	}
+
+	if position != nil {
+		newOrder, err := computeHierarchyValuesOrder(parentRule, existingValueIDs, createdID, *position)
+		if err != nil {
+			return nil, err
+		}
+		count, err := c.queries.updateAttribute(ctx, updateAttributeParams{
+			ID:          attributeID,
+			ValuesOrder: newOrder,
+		})
+		if err != nil {
+			return nil, db.WrapIfKnownInvalidQueryErr(err)
+		}
+		if count == 0 {
+			return nil, db.ErrNotFound
+		}
 	}
 
 	// Update FQN

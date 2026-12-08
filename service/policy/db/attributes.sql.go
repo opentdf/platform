@@ -1017,6 +1017,32 @@ func (q *Queries) listAttributesSummary(ctx context.Context, namespaceID string)
 	return items, nil
 }
 
+const lockAttributeDefinitionForValuesOrder = `-- name: lockAttributeDefinitionForValuesOrder :one
+SELECT rule, values_order
+FROM attribute_definitions
+WHERE id = $1
+FOR UPDATE
+`
+
+type lockAttributeDefinitionForValuesOrderRow struct {
+	Rule        AttributeDefinitionRule `json:"rule"`
+	ValuesOrder []string                `json:"values_order"`
+}
+
+// Locks the definition row until the transaction ends, so values_order can be read and
+// rewritten without losing concurrent value inserts (whose trigger also updates this row).
+//
+//	SELECT rule, values_order
+//	FROM attribute_definitions
+//	WHERE id = $1
+//	FOR UPDATE
+func (q *Queries) lockAttributeDefinitionForValuesOrder(ctx context.Context, id string) (lockAttributeDefinitionForValuesOrderRow, error) {
+	row := q.db.QueryRow(ctx, lockAttributeDefinitionForValuesOrder, id)
+	var i lockAttributeDefinitionForValuesOrderRow
+	err := row.Scan(&i.Rule, &i.ValuesOrder)
+	return i, err
+}
+
 const removeKeyAccessServerFromAttribute = `-- name: removeKeyAccessServerFromAttribute :execrows
 DELETE FROM attribute_definition_key_access_grants
 WHERE attribute_definition_id = $1 AND key_access_server_id = $2

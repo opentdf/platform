@@ -387,6 +387,14 @@ SET
     allow_traversal = COALESCE(sqlc.narg('allow_traversal'), allow_traversal)
 WHERE id = $1;
 
+-- name: lockAttributeDefinitionForValuesOrder :one
+-- Locks the definition row until the transaction ends, so values_order can be read and
+-- rewritten without losing concurrent value inserts (whose trigger also updates this row).
+SELECT rule, values_order
+FROM attribute_definitions
+WHERE id = $1
+FOR UPDATE;
+
 -- name: deleteAttribute :execrows
 DELETE FROM attribute_definitions WHERE id = $1;
 

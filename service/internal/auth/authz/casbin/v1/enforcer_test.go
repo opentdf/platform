@@ -153,13 +153,13 @@ func (s *AuthnCasbinSuite) Test_Enforcement() {
 		{
 			allowed:  true,
 			roles:    standard,
-			resource: "authorization.AuthorizationService/GetDecisions",
+			resource: "authorization.v2.AuthorizationService/GetDecision",
 			action:   "read",
 		},
 		{
 			allowed:  true,
 			roles:    standard,
-			resource: "authorization.AuthorizationService/GetDecisionsByToken",
+			resource: "authorization.v2.AuthorizationService/GetDecisionBulk",
 			action:   "read",
 		},
 

@@ -194,7 +194,6 @@ func setupKeycloakWithConfig(ctx context.Context, kcConnectParams KeycloakConnec
 	opentdfStandardRoleName := "opentdf-standard"
 	testingOnlyRoleName := "opentdf-testing-role"
 	opentdfERSClientID := "tdf-entity-resolution"
-	opentdfAuthorizationClientID := "tdf-authorization-svc"
 	realmMangementClientName := "realm-management"
 
 	protocolMappers := defaultProtocolMappers(kcConnectParams.Audience, options.includeCustomDPoPMapper)
@@ -337,20 +336,6 @@ func setupKeycloakWithConfig(ctx context.Context, kcConnectParams KeycloakConnec
 		Secret:                  gocloak.StringP("secret"),
 		ProtocolMappers:         &protocolMappers,
 	}, nil, map[string][]gocloak.Role{*realmManagementClientID: clientRolesToAdd})
-	if err != nil {
-		return err
-	}
-
-	// Create TDF Authorization Svc Client
-	_, err = createClient(ctx, tm, &kcConnectParams, gocloak.Client{
-		ClientID:                gocloak.StringP(opentdfAuthorizationClientID),
-		Enabled:                 gocloak.BoolP(true),
-		Name:                    gocloak.StringP(opentdfAuthorizationClientID),
-		ServiceAccountsEnabled:  gocloak.BoolP(true),
-		ClientAuthenticatorType: gocloak.StringP("client-secret"),
-		Secret:                  gocloak.StringP("secret"),
-		ProtocolMappers:         &protocolMappers,
-	}, nil, nil)
 	if err != nil {
 		return err
 	}

@@ -19,11 +19,6 @@ const maxEntitleableFQNsPerRequest = 250
 // provided attribute value FQNs and returns attribute definitions (with their values populated) plus
 // the subject mappings that entitle them, in the shape NewPolicyDecisionPoint consumes.
 //
-// It mirrors the v1 authorization service's retrieveAttributeDefinitions
-// (service/authorization/authorization.go); keep the two in sync. The v1 version returns a
-// map[valueFQN]*AttributeAndValue for OPA input, whereas the v2 PDP is built from
-// []*policy.Attribute + []*policy.SubjectMapping, so this returns definitions and mappings as separate slices.
-//
 // Subject mappings are carried ONLY in the returned slice, never on definition.Values[*].
 // SubjectMappings: NewPolicyDecisionPoint seeds each value from the definition keeping its
 // SubjectMappings and then appends the slice's mappings, so populating both would double-count.

@@ -71,15 +71,6 @@ realms:
             - view-users
             - query-users
       - client:
-          clientID: tdf-authorization-svc
-          enabled: true
-          name: tdf-authorization-svc
-          serviceAccountsEnabled: true
-          clientAuthenticatorType: client-secret
-          secret: secret
-          protocolMappers:
-            - *customAudMapper
-      - client:
           clientID: cli-client
           enabled: true
           name: cli-client

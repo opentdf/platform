@@ -2,12 +2,7 @@
 
 A Docker container with [wiremock](https://wiremock.org/) + [wiremock grpc extension](https://wiremock.org/docs/grpc/)
 
-WireMock requires service descriptions for the proto spec.  To generate service descriptions:
-
-```shell
-buf build ../../proto \
--o grpc/service.dsc
-```
+WireMock uses the checked-in `grpc/services.dsc` descriptor set. The mock mappings and descriptors must use the same service names and request and response schemas.
 
 Service Mappings are located in [mapping](mappings)
 Response Body Messages are located in [messages](messages)
@@ -23,19 +18,12 @@ Note, wiremock does not support server reflection. Therefore, the `-protoset` op
 
 List Namespaces
 ```shell
-grpcurl -plaintext -d '{}' -protoset grpc/service.dsc localhost:8080 namespaces.NamespaceService/ListNamespaces
+grpcurl -plaintext -d '{}' -protoset grpc/services.dsc localhost:8080 namespaces.NamespaceService/ListNamespaces
 ```
 
 
 List Attributes 
 ```shell
-grpcurl -plaintext -d '{}' -protoset grpc/service.dsc localhost:8080 attributes.AttributesService/ListAttributes
+grpcurl -plaintext -d '{}' -protoset grpc/services.dsc localhost:8080 attributes.AttributesService/ListAttributes
 ```
-
-Get Decision:
-
-```shell
-grpcurl -plaintext -d '{}' -protoset grpc/service.dsc localhost:8080 authorization.AuthorizationService/GetDecisions
-```
-
 

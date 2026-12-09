@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"connectrpc.com/connect"
-	"github.com/opentdf/platform/protocol/go/authorization"
 	"github.com/opentdf/platform/protocol/go/policy"
 	"github.com/opentdf/platform/protocol/go/policy/attributes"
 	"github.com/opentdf/platform/sdk/sdkconnect"
@@ -36,22 +35,10 @@ func (m *mockDiscoveryAttributesClient) GetAttribute(ctx context.Context, req *a
 	return m.getAttributeFunc(ctx, req)
 }
 
-// mockDiscoveryAuthzClient is a test double for AuthorizationServiceClient.
-type mockDiscoveryAuthzClient struct {
-	sdkconnect.AuthorizationServiceClient
-
-	getEntitlementsFunc func(ctx context.Context, req *authorization.GetEntitlementsRequest) (*authorization.GetEntitlementsResponse, error)
-}
-
-func (m *mockDiscoveryAuthzClient) GetEntitlements(ctx context.Context, req *authorization.GetEntitlementsRequest) (*authorization.GetEntitlementsResponse, error) {
-	return m.getEntitlementsFunc(ctx, req)
-}
-
-// newDiscoverySDK creates a minimal SDK with mock service clients for discovery tests.
-func newDiscoverySDK(attrClient sdkconnect.AttributesServiceClient, authzClient sdkconnect.AuthorizationServiceClient) SDK {
+// newDiscoverySDK creates a minimal SDK with a mock attributes client.
+func newDiscoverySDK(attrClient sdkconnect.AttributesServiceClient) SDK {
 	s := SDK{}
 	s.Attributes = attrClient
-	s.Authorization = authzClient
 	return s
 }
 
@@ -77,7 +64,7 @@ func TestListAttributes_Empty(t *testing.T) {
 			return &attributes.ListAttributesResponse{}, nil
 		},
 	}
-	s := newDiscoverySDK(attrClient, nil)
+	s := newDiscoverySDK(attrClient)
 
 	result, err := s.ListAttributes(t.Context())
 	require.NoError(t, err)
@@ -94,7 +81,7 @@ func TestListAttributes_SinglePage(t *testing.T) {
 			return &attributes.ListAttributesResponse{Attributes: expected}, nil
 		},
 	}
-	s := newDiscoverySDK(attrClient, nil)
+	s := newDiscoverySDK(attrClient)
 
 	result, err := s.ListAttributes(t.Context())
 	require.NoError(t, err)
@@ -121,7 +108,7 @@ func TestListAttributes_MultiPage(t *testing.T) {
 			}, nil
 		},
 	}
-	s := newDiscoverySDK(attrClient, nil)
+	s := newDiscoverySDK(attrClient)
 
 	result, err := s.ListAttributes(t.Context())
 	require.NoError(t, err)
@@ -137,7 +124,7 @@ func TestListAttributes_NamespaceFilter(t *testing.T) {
 			return &attributes.ListAttributesResponse{}, nil
 		},
 	}
-	s := newDiscoverySDK(attrClient, nil)
+	s := newDiscoverySDK(attrClient)
 
 	_, err := s.ListAttributes(t.Context(), "my-namespace")
 	require.NoError(t, err)
@@ -154,7 +141,7 @@ func TestListAttributes_PageLimitExceeded(t *testing.T) {
 			}, nil
 		},
 	}
-	s := newDiscoverySDK(attrClient, nil)
+	s := newDiscoverySDK(attrClient)
 
 	_, err := s.ListAttributes(t.Context())
 	require.Error(t, err)
@@ -167,7 +154,7 @@ func TestListAttributes_ServiceError(t *testing.T) {
 			return nil, errors.New("service unavailable")
 		},
 	}
-	s := newDiscoverySDK(attrClient, nil)
+	s := newDiscoverySDK(attrClient)
 
 	_, err := s.ListAttributes(t.Context())
 	require.Error(t, err)
@@ -184,7 +171,7 @@ func TestAttributeExists_Found(t *testing.T) {
 			return &attributes.GetAttributeResponse{Attribute: &policy.Attribute{Fqn: attrFQN}}, nil
 		},
 	}
-	s := newDiscoverySDK(attrClient, nil)
+	s := newDiscoverySDK(attrClient)
 
 	exists, err := s.AttributeExists(t.Context(), attrFQN)
 	require.NoError(t, err)
@@ -198,7 +185,7 @@ func TestAttributeExists_NotFound(t *testing.T) {
 			return nil, connect.NewError(connect.CodeNotFound, errors.New("attribute not found"))
 		},
 	}
-	s := newDiscoverySDK(attrClient, nil)
+	s := newDiscoverySDK(attrClient)
 
 	exists, err := s.AttributeExists(t.Context(), attrFQN)
 	require.NoError(t, err)
@@ -212,7 +199,7 @@ func TestAttributeExists_ServiceError(t *testing.T) {
 			return nil, connect.NewError(connect.CodeUnavailable, errors.New("service unavailable"))
 		},
 	}
-	s := newDiscoverySDK(attrClient, nil)
+	s := newDiscoverySDK(attrClient)
 
 	exists, err := s.AttributeExists(t.Context(), attrFQN)
 	require.Error(t, err)
@@ -221,7 +208,7 @@ func TestAttributeExists_ServiceError(t *testing.T) {
 }
 
 func TestAttributeExists_InvalidFQN(t *testing.T) {
-	s := newDiscoverySDK(nil, nil)
+	s := newDiscoverySDK(nil)
 
 	exists, err := s.AttributeExists(t.Context(), "not-a-fqn")
 	require.Error(t, err)
@@ -231,7 +218,7 @@ func TestAttributeExists_InvalidFQN(t *testing.T) {
 
 func TestAttributeExists_RejectsValueFQN(t *testing.T) {
 	// A value FQN (with /value/) is not a valid attribute-level FQN.
-	s := newDiscoverySDK(nil, nil)
+	s := newDiscoverySDK(nil)
 
 	exists, err := s.AttributeExists(t.Context(), "https://example.com/attr/clearance/value/secret")
 	require.Error(t, err)
@@ -248,7 +235,7 @@ func TestAttributeValueExists_Found(t *testing.T) {
 			return &attributes.GetAttributeValuesByFqnsResponse{FqnAttributeValues: fqnMap(fqn)}, nil
 		},
 	}
-	s := newDiscoverySDK(attrClient, nil)
+	s := newDiscoverySDK(attrClient)
 
 	exists, err := s.AttributeValueExists(t.Context(), fqn)
 	require.NoError(t, err)
@@ -262,7 +249,7 @@ func TestAttributeValueExists_NotFound(t *testing.T) {
 			return &attributes.GetAttributeValuesByFqnsResponse{FqnAttributeValues: fqnMap()}, nil
 		},
 	}
-	s := newDiscoverySDK(attrClient, nil)
+	s := newDiscoverySDK(attrClient)
 
 	exists, err := s.AttributeValueExists(t.Context(), fqn)
 	require.NoError(t, err)
@@ -276,7 +263,7 @@ func TestAttributeValueExists_NotFoundError(t *testing.T) {
 			return nil, connect.NewError(connect.CodeNotFound, errors.New("resource not found"))
 		},
 	}
-	s := newDiscoverySDK(attrClient, nil)
+	s := newDiscoverySDK(attrClient)
 
 	exists, err := s.AttributeValueExists(t.Context(), fqn)
 	require.NoError(t, err)
@@ -290,7 +277,7 @@ func TestAttributeValueExists_ServiceError(t *testing.T) {
 			return nil, errors.New("network error")
 		},
 	}
-	s := newDiscoverySDK(attrClient, nil)
+	s := newDiscoverySDK(attrClient)
 
 	exists, err := s.AttributeValueExists(t.Context(), fqn)
 	require.Error(t, err)
@@ -299,7 +286,7 @@ func TestAttributeValueExists_ServiceError(t *testing.T) {
 }
 
 func TestAttributeValueExists_InvalidFQN(t *testing.T) {
-	s := newDiscoverySDK(nil, nil)
+	s := newDiscoverySDK(nil)
 
 	exists, err := s.AttributeValueExists(t.Context(), "not-a-fqn")
 	require.Error(t, err)
@@ -309,7 +296,7 @@ func TestAttributeValueExists_InvalidFQN(t *testing.T) {
 
 func TestAttributeValueExists_RejectsAttributeFQN(t *testing.T) {
 	// An attribute-level FQN (without /value/) is not a valid value FQN.
-	s := newDiscoverySDK(nil, nil)
+	s := newDiscoverySDK(nil)
 
 	exists, err := s.AttributeValueExists(t.Context(), "https://example.com/attr/department")
 	require.Error(t, err)
@@ -320,7 +307,7 @@ func TestAttributeValueExists_RejectsAttributeFQN(t *testing.T) {
 // --- ValidateAttributes tests ---
 
 func TestValidateAttributes_Empty(t *testing.T) {
-	s := newDiscoverySDK(nil, nil)
+	s := newDiscoverySDK(nil)
 	err := s.ValidateAttributes(t.Context())
 	require.NoError(t, err)
 }
@@ -335,7 +322,7 @@ func TestValidateAttributes_AllFound(t *testing.T) {
 			return &attributes.GetAttributeValuesByFqnsResponse{FqnAttributeValues: fqnMap(fqns...)}, nil
 		},
 	}
-	s := newDiscoverySDK(attrClient, nil)
+	s := newDiscoverySDK(attrClient)
 
 	err := s.ValidateAttributes(t.Context(), fqns...)
 	require.NoError(t, err)
@@ -353,7 +340,7 @@ func TestValidateAttributes_SomeMissing(t *testing.T) {
 			}, nil
 		},
 	}
-	s := newDiscoverySDK(attrClient, nil)
+	s := newDiscoverySDK(attrClient)
 
 	err := s.ValidateAttributes(t.Context(), fqns...)
 	require.Error(t, err)
@@ -371,7 +358,7 @@ func TestValidateAttributes_AllMissing(t *testing.T) {
 			return &attributes.GetAttributeValuesByFqnsResponse{FqnAttributeValues: fqnMap()}, nil
 		},
 	}
-	s := newDiscoverySDK(attrClient, nil)
+	s := newDiscoverySDK(attrClient)
 
 	err := s.ValidateAttributes(t.Context(), fqns...)
 	require.Error(t, err)
@@ -383,7 +370,7 @@ func TestValidateAttributes_TooManyFQNs(t *testing.T) {
 	for i := range fqns {
 		fqns[i] = fmt.Sprintf("https://example.com/attr/level/value/v%d", i)
 	}
-	s := newDiscoverySDK(nil, nil)
+	s := newDiscoverySDK(nil)
 
 	err := s.ValidateAttributes(t.Context(), fqns...)
 	require.Error(t, err)
@@ -391,7 +378,7 @@ func TestValidateAttributes_TooManyFQNs(t *testing.T) {
 }
 
 func TestValidateAttributes_InvalidFQNFormat(t *testing.T) {
-	s := newDiscoverySDK(nil, nil)
+	s := newDiscoverySDK(nil)
 
 	err := s.ValidateAttributes(t.Context(), "not-a-valid-fqn")
 	require.Error(t, err)
@@ -406,119 +393,10 @@ func TestValidateAttributes_ServiceError(t *testing.T) {
 			return nil, errors.New("network error")
 		},
 	}
-	s := newDiscoverySDK(attrClient, nil)
+	s := newDiscoverySDK(attrClient)
 
 	err := s.ValidateAttributes(t.Context(), fqns...)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "validating attributes")
 	assert.Contains(t, err.Error(), "network error")
-}
-
-// --- GetEntityAttributes tests ---
-
-func TestGetEntityAttributes_NilEntity(t *testing.T) {
-	s := newDiscoverySDK(nil, nil)
-	_, err := s.GetEntityAttributes(t.Context(), nil)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "entity must not be nil")
-}
-
-func TestGetEntityAttributes_Found(t *testing.T) {
-	expectedFQNs := []string{
-		"https://example.com/attr/clearance/value/secret",
-		"https://example.com/attr/country/value/us",
-	}
-	authzClient := &mockDiscoveryAuthzClient{
-		getEntitlementsFunc: func(_ context.Context, req *authorization.GetEntitlementsRequest) (*authorization.GetEntitlementsResponse, error) {
-			assert.Len(t, req.GetEntities(), 1)
-			return &authorization.GetEntitlementsResponse{
-				Entitlements: []*authorization.EntityEntitlements{
-					{EntityId: "e1", AttributeValueFqns: expectedFQNs},
-				},
-			}, nil
-		},
-	}
-	s := newDiscoverySDK(nil, authzClient)
-
-	entity := &authorization.Entity{
-		Id:         "e1",
-		EntityType: &authorization.Entity_EmailAddress{EmailAddress: "alice@example.com"},
-	}
-	result, err := s.GetEntityAttributes(t.Context(), entity)
-	require.NoError(t, err)
-	assert.Equal(t, expectedFQNs, result)
-}
-
-func TestGetEntityAttributes_NoEntitlements(t *testing.T) {
-	authzClient := &mockDiscoveryAuthzClient{
-		getEntitlementsFunc: func(_ context.Context, _ *authorization.GetEntitlementsRequest) (*authorization.GetEntitlementsResponse, error) {
-			return &authorization.GetEntitlementsResponse{}, nil
-		},
-	}
-	s := newDiscoverySDK(nil, authzClient)
-
-	entity := &authorization.Entity{
-		Id:         "e1",
-		EntityType: &authorization.Entity_ClientId{ClientId: "my-service"},
-	}
-	result, err := s.GetEntityAttributes(t.Context(), entity)
-	require.NoError(t, err)
-	assert.Empty(t, result)
-}
-
-func TestGetEntityAttributes_IDMismatch(t *testing.T) {
-	authzClient := &mockDiscoveryAuthzClient{
-		getEntitlementsFunc: func(_ context.Context, _ *authorization.GetEntitlementsRequest) (*authorization.GetEntitlementsResponse, error) {
-			return &authorization.GetEntitlementsResponse{
-				Entitlements: []*authorization.EntityEntitlements{
-					{EntityId: "other-entity", AttributeValueFqns: []string{"https://example.com/attr/a/value/x"}},
-				},
-			}, nil
-		},
-	}
-	s := newDiscoverySDK(nil, authzClient)
-
-	entity := &authorization.Entity{
-		Id:         "e1",
-		EntityType: &authorization.Entity_EmailAddress{EmailAddress: "alice@example.com"},
-	}
-	result, err := s.GetEntityAttributes(t.Context(), entity)
-	require.NoError(t, err)
-	assert.Empty(t, result, "should return empty when no entitlement matches the requested entity ID")
-}
-
-func TestGetEntityAttributes_EmptyEntityID(t *testing.T) {
-	authzClient := &mockDiscoveryAuthzClient{
-		getEntitlementsFunc: func(_ context.Context, _ *authorization.GetEntitlementsRequest) (*authorization.GetEntitlementsResponse, error) {
-			return &authorization.GetEntitlementsResponse{
-				Entitlements: []*authorization.EntityEntitlements{
-					{EntityId: "some-entity", AttributeValueFqns: []string{"https://example.com/attr/a/value/x"}},
-				},
-			}, nil
-		},
-	}
-	s := newDiscoverySDK(nil, authzClient)
-
-	entity := &authorization.Entity{} // no ID set
-	result, err := s.GetEntityAttributes(t.Context(), entity)
-	require.NoError(t, err)
-	assert.Empty(t, result, "entity with empty ID should not receive entitlements belonging to another entity")
-}
-
-func TestGetEntityAttributes_ServiceError(t *testing.T) {
-	authzClient := &mockDiscoveryAuthzClient{
-		getEntitlementsFunc: func(_ context.Context, _ *authorization.GetEntitlementsRequest) (*authorization.GetEntitlementsResponse, error) {
-			return nil, errors.New("auth service unavailable")
-		},
-	}
-	s := newDiscoverySDK(nil, authzClient)
-
-	entity := &authorization.Entity{
-		Id:         "e1",
-		EntityType: &authorization.Entity_Uuid{Uuid: "550e8400-e29b-41d4-a716-446655440000"},
-	}
-	_, err := s.GetEntityAttributes(t.Context(), entity)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "getting entity attributes")
-	assert.Contains(t, err.Error(), "auth service unavailable")
 }

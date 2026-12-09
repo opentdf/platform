@@ -21,13 +21,10 @@ The platform leverages [viper](https://github.com/spf13/viper) to help load conf
   - [Services Configuration](#services-configuration)
     - [Key Access Server (KAS)](#key-access-server-kas)
     - [Authorization](#authorization)
-      - [Shared Keys (v1 \& v2)](#shared-keys-v1--v2)
-      - [Authorization v1 Only](#authorization-v1-only)
-      - [Authorization v2 Only](#authorization-v2-only)
-      - [Example: Authorization v1](#example-authorization-v1)
       - [Example: Authorization v2](#example-authorization-v2)
+      - [Migrating from Authorization v1](#migrating-from-authorization-v1)
     - [Entity Resolution](#entity-resolution)
-      - [Shared Keys (v1 \& v2)](#shared-keys-v1--v2-1)
+      - [Shared Keys (v1 \& v2)](#shared-keys-v1--v2)
       - [Entity Resolution v1 Only](#entity-resolution-v1-only)
       - [Entity Resolution v2 Only](#entity-resolution-v2-only)
       - [Example: Entity Resolution v1](#example-entity-resolution-v1)
@@ -515,24 +512,7 @@ services:
 
 ### Authorization
 
-Root level key `authorization`
-
-> **Note:** Both Authorization v1 and v2 use the same configuration section, but some keys are version-specific. See below for details.
-
-#### Shared Keys (v1 & v2)
-
-| Field                                             | Description | Default | Environment Variables |
-| ------------------------------------------------- | ----------- | ------- | --------------------- |
-| *(none currently; all keys are version-specific)* |             |         |                       |
-
-#### Authorization v1 Only
-
-| Field        | Description              | Default                                | Environment Variables                     |
-| ------------ | ------------------------ | -------------------------------------- | ----------------------------------------- |
-| `rego.path`  | Path to rego policy file | Leverages embedded rego policy         | OPENTDF_SERVICES_AUTHORIZATION_REGO_PATH  |
-| `rego.query` | Rego query to execute    | `data.opentdf.entitlements.attributes` | OPENTDF_SERVICES_AUTHORIZATION_REGO_QUERY |
-
-#### Authorization v2 Only
+Configure Authorization v2 under `services.authorization`.
 
 | Field                                       | Description                                                    | Default | Environment Variables |
 | ------------------------------------------- | -------------------------------------------------------------- | ------- | --------------------- |
@@ -543,16 +523,6 @@ Root level key `authorization`
 | `request_limits.decision_request_fulfillable_obligation_fqns_max` | Maximum fulfillable obligation FQNs allowed per Decision Request | `50` | |
 | `request_limits.get_decision_multi_resource_resources_max` | Maximum resources allowed in `GetDecisionMultiResourceRequest` | `1000` | |
 | `request_limits.get_decision_bulk_decision_requests_max` | Maximum decision requests allowed in `GetDecisionBulkRequest` | `200` | |
-
-#### Example: Authorization v1
-
-```yaml
-services:
-  authorization:
-    rego:
-      path: /path/to/policy.rego
-      query: data.opentdf.entitlements.attributes
-```
 
 #### Example: Authorization v2
 
@@ -569,6 +539,14 @@ services:
       get_decision_multi_resource_resources_max: 1000
       get_decision_bulk_decision_requests_max: 200
 ```
+
+#### Migrating from Authorization v1
+
+OpenTDF v1.0 removes the unversioned `authorization.AuthorizationService` API. Use `authorization.v2.AuthorizationService` (`SDK.AuthorizationV2` in Go). Use `GetDecision` for one resource, `GetDecisionMultiResource` for multiple resources with the same request context, and `GetDecisionBulk` for independent requests. To submit a token, use an `EntityIdentifier` with `token`, or use `with_request_token` to resolve the bearer token from the request.
+
+The Go SDK no longer exposes `SDK.GetEntityAttributes`. Use v2 `GetEntitlements` to inspect an entity's entitlements. The v2 response includes actions for each attribute value. Use `GetDecision` when the resource is known; v2 `GetEntitlements` does not take the v1 `scope` parameter.
+
+Remove `services.authorization.rego` and its environment variables. Authorization v2 does not evaluate custom v1 Rego policies; configure equivalent entitlement behavior in v2 before upgrading. Update any custom endpoint policies that reference the v1 RPC paths. The server's Casbin endpoint authorization modes (`v1` and `v2`) are unaffected by the removal of the Authorization v1 API.
 
 ### Entity Resolution
 

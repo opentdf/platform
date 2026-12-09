@@ -56,7 +56,6 @@ mappings:
   "SDK.List*":             docs/sdks/discovery.mdx
   "SDK.Attribute*":        docs/sdks/discovery.mdx
   "SDK.Validate*":         docs/sdks/discovery.mdx
-  "SDK.GetEntityAttributes": docs/sdks/discovery.mdx
 
   # ── TDF mechanics and re-wrap helpers ────────────────────────────────────
   # Package-level functions for TDF inspection and option building.

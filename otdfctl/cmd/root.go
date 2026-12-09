@@ -8,6 +8,7 @@ import (
 	"github.com/opentdf/platform/otdfctl/cmd/auth"
 	cfg "github.com/opentdf/platform/otdfctl/cmd/config"
 	"github.com/opentdf/platform/otdfctl/cmd/dev"
+	"github.com/opentdf/platform/otdfctl/cmd/foobar"
 	"github.com/opentdf/platform/otdfctl/cmd/migrate"
 	"github.com/opentdf/platform/otdfctl/cmd/policy"
 	"github.com/opentdf/platform/otdfctl/cmd/tdf"
@@ -108,6 +109,8 @@ func init() {
 		migrate.Cmd,
 		// dev
 		dev.Cmd,
+		// foobar
+		foobar.Cmd,
 	)
 
 	RootCmd.Flags().Bool(
@@ -176,6 +179,7 @@ func init() {
 	migrate.InitCommands()
 	policy.InitCommands()
 	dev.InitCommands()
+	foobar.InitCommands()
 	tdf.InitEncryptCommand()
 	tdf.InitDecryptCommand()
 	tdf.InitInspectCommand()

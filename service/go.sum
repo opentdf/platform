@@ -273,8 +273,8 @@ github.com/opentdf/platform/lib/flattening v0.1.3 h1:IuOm/wJVXNrzOV676Ticgr0wyBk
 github.com/opentdf/platform/lib/flattening v0.1.3/go.mod h1:Gs/T+6FGZKk9OAdz2Jf1R8CTGeNRYrq1lZGDeYT3hrY=
 github.com/opentdf/platform/lib/identifier v0.4.0 h1:gJf4FqHxqpMdMdMwhI9QmvfHEfMLW4KvEr/qjk7hnio=
 github.com/opentdf/platform/lib/identifier v0.4.0/go.mod h1:+gONr5mVf1YlLorZUeRefxiudYfC6JeQN7EwrKMk4g8=
-github.com/opentdf/platform/lib/ocrypto v0.14.0 h1:qAIOFpz72/QDhYC0oLRXgA5uEnyv1xqkc7kvWQSRFcY=
-github.com/opentdf/platform/lib/ocrypto v0.14.0/go.mod h1:TLaMvVE1aTqrgW8AZz0ZuxX/ZpI7l5IQOHyX99fdKl0=
+github.com/opentdf/platform/lib/ocrypto v0.15.0 h1:Mwcocso23Qk3U2NX2R6TmO6I/vz94XbuSsxz8i+KKNU=
+github.com/opentdf/platform/lib/ocrypto v0.15.0/go.mod h1:Jne9jFVoCdUlq+lfh4ww5/PboeJxEokTP4tyj7YIiPc=
 github.com/opentdf/platform/protocol/go v0.44.0 h1:dmsJVm3qPQAeQEWwJjpsXVdz1GU3tn08uFU73R9SSY8=
 github.com/opentdf/platform/protocol/go v0.44.0/go.mod h1:VLiXxH/Btkc1ajdb6dblVrhDekv2/W7zsyVtH4OMwvc=
 github.com/opentdf/platform/sdk v0.36.0 h1:Y3cqsBs2RzFi/8bcgH3pWls0hwI+psY2aTNdtUrTXR0=

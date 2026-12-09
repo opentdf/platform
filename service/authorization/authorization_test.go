@@ -12,7 +12,7 @@ import (
 	"github.com/open-policy-agent/opa/v1/ast"
 	"github.com/open-policy-agent/opa/v1/rego"
 	"github.com/opentdf/platform/protocol/go/authorization"
-	"github.com/opentdf/platform/protocol/go/entityresolution"
+	entityresolution "github.com/opentdf/platform/protocol/go/entityresolution/v2"
 	"github.com/opentdf/platform/protocol/go/policy"
 	attr "github.com/opentdf/platform/protocol/go/policy/attributes"
 	otdf "github.com/opentdf/platform/sdk"
@@ -183,9 +183,9 @@ func Test_GetDecisionsAllOf_Pass(t *testing.T) {
 	as := AuthorizationService{
 		logger: logger,
 		sdk: &otdf.SDK{
-			SubjectMapping:  &mySubjectMappingClient{},
-			Attributes:      &myAttributesClient{},
-			EntityResoution: &myERSClient{},
+			SubjectMapping:     &mySubjectMappingClient{},
+			Attributes:         &myAttributesClient{},
+			EntityResolutionV2: &myERSClient{},
 		},
 		eval:   prepared,
 		Tracer: noop.NewTracerProvider().Tracer(""),
@@ -348,9 +348,9 @@ func Test_GetDecisions_AllOf_Fail(t *testing.T) {
 	as := AuthorizationService{
 		logger: logger,
 		sdk: &otdf.SDK{
-			SubjectMapping:  &mySubjectMappingClient{},
-			Attributes:      &myAttributesClient{},
-			EntityResoution: &myERSClient{},
+			SubjectMapping:     &mySubjectMappingClient{},
+			Attributes:         &myAttributesClient{},
+			EntityResolutionV2: &myERSClient{},
 		},
 		eval:   prepared,
 		Tracer: noop.NewTracerProvider().Tracer(""),
@@ -448,9 +448,9 @@ func Test_GetDecisionsAllOfWithEnvironmental_Pass(t *testing.T) {
 	as := AuthorizationService{
 		logger: logger,
 		sdk: &otdf.SDK{
-			SubjectMapping:  &mySubjectMappingClient{},
-			Attributes:      &myAttributesClient{},
-			EntityResoution: &myERSClient{},
+			SubjectMapping:     &mySubjectMappingClient{},
+			Attributes:         &myAttributesClient{},
+			EntityResolutionV2: &myERSClient{},
 		},
 		eval:   prepared,
 		Tracer: noop.NewTracerProvider().Tracer(""),
@@ -545,9 +545,9 @@ func Test_GetDecisionsAllOfWithEnvironmental_Fail(t *testing.T) {
 	as := AuthorizationService{
 		logger: logger,
 		sdk: &otdf.SDK{
-			SubjectMapping:  &mySubjectMappingClient{},
-			Attributes:      &myAttributesClient{},
-			EntityResoution: &myERSClient{},
+			SubjectMapping:     &mySubjectMappingClient{},
+			Attributes:         &myAttributesClient{},
+			EntityResolutionV2: &myERSClient{},
 		},
 		eval:   prepared,
 		Tracer: noop.NewTracerProvider().Tracer(""),
@@ -622,9 +622,9 @@ func Test_GetEntitlementsSimple(t *testing.T) {
 	as := AuthorizationService{
 		logger: logger,
 		sdk: &otdf.SDK{
-			SubjectMapping:  &mySubjectMappingClient{},
-			Attributes:      &myAttributesClient{},
-			EntityResoution: &myERSClient{},
+			SubjectMapping:     &mySubjectMappingClient{},
+			Attributes:         &myAttributesClient{},
+			EntityResolutionV2: &myERSClient{},
 		},
 		eval:   prepared,
 		Tracer: noop.NewTracerProvider().Tracer(""),
@@ -695,9 +695,9 @@ func Test_GetEntitlementsFqnCasing(t *testing.T) {
 	as := AuthorizationService{
 		logger: logger,
 		sdk: &otdf.SDK{
-			SubjectMapping:  &mySubjectMappingClient{},
-			Attributes:      &myAttributesClient{},
-			EntityResoution: &myERSClient{},
+			SubjectMapping:     &mySubjectMappingClient{},
+			Attributes:         &myAttributesClient{},
+			EntityResolutionV2: &myERSClient{},
 		},
 		eval:   prepared,
 		Tracer: noop.NewTracerProvider().Tracer(""),
@@ -778,9 +778,9 @@ func Test_GetEntitlements_HandlesPagination(t *testing.T) {
 		config: &Config{Rego: CustomRego{Path: "custom.rego"}},
 		logger: logger,
 		sdk: &otdf.SDK{
-			SubjectMapping:  &paginatedMockSubjectMappingClient{},
-			Attributes:      &paginatedMockAttributesClient{},
-			EntityResoution: &myERSClient{},
+			SubjectMapping:     &paginatedMockSubjectMappingClient{},
+			Attributes:         &paginatedMockAttributesClient{},
+			EntityResolutionV2: &myERSClient{},
 		},
 		eval:   prepared,
 		Tracer: noop.NewTracerProvider().Tracer(""),
@@ -869,9 +869,9 @@ func Test_GetEntitlementsWithComprehensiveHierarchy(t *testing.T) {
 	as := AuthorizationService{
 		logger: logger,
 		sdk: &otdf.SDK{
-			SubjectMapping:  &mySubjectMappingClient{},
-			Attributes:      &myAttributesClient{},
-			EntityResoution: &myERSClient{},
+			SubjectMapping:     &mySubjectMappingClient{},
+			Attributes:         &myAttributesClient{},
+			EntityResolutionV2: &myERSClient{},
 		},
 		eval:   prepared,
 		Tracer: noop.NewTracerProvider().Tracer(""),
@@ -1110,9 +1110,9 @@ func Test_GetDecisions_RA_FQN_Edge_Cases(t *testing.T) {
 	as := AuthorizationService{
 		logger: logger,
 		sdk: &otdf.SDK{
-			SubjectMapping:  &mySubjectMappingClient{},
-			Attributes:      &myAttributesClient{},
-			EntityResoution: &myERSClient{},
+			SubjectMapping:     &mySubjectMappingClient{},
+			Attributes:         &myAttributesClient{},
+			EntityResolutionV2: &myERSClient{},
 		},
 		eval:   prepared,
 		Tracer: noop.NewTracerProvider().Tracer(""),
@@ -1287,9 +1287,9 @@ func Test_GetDecisions_ResourceExhausted_HintsV2(t *testing.T) {
 	as := AuthorizationService{
 		logger: logger,
 		sdk: &otdf.SDK{
-			SubjectMapping:  &mySubjectMappingClient{},
-			Attributes:      &myAttributesClient{},
-			EntityResoution: &myERSClient{},
+			SubjectMapping:     &mySubjectMappingClient{},
+			Attributes:         &myAttributesClient{},
+			EntityResolutionV2: &myERSClient{},
 		},
 		eval:   prepared,
 		Tracer: noop.NewTracerProvider().Tracer(""),
@@ -1418,9 +1418,9 @@ func Test_GetDecisionsAllOf_Pass_EC_RA_Length_Mismatch(t *testing.T) {
 	as := AuthorizationService{
 		logger: logger,
 		sdk: &otdf.SDK{
-			SubjectMapping:  &mySubjectMappingClient{},
-			Attributes:      &myAttributesClient{},
-			EntityResoution: &myERSClient{},
+			SubjectMapping:     &mySubjectMappingClient{},
+			Attributes:         &myAttributesClient{},
+			EntityResolutionV2: &myERSClient{},
 		},
 		eval:   prepared,
 		Tracer: noop.NewTracerProvider().Tracer(""),
@@ -1695,9 +1695,9 @@ func Test_GetDecisions_Empty_EC_RA(t *testing.T) {
 	as := AuthorizationService{
 		logger: logger,
 		sdk: &otdf.SDK{
-			SubjectMapping:  &mySubjectMappingClient{},
-			Attributes:      &myAttributesClient{},
-			EntityResoution: &myERSClient{},
+			SubjectMapping:     &mySubjectMappingClient{},
+			Attributes:         &myAttributesClient{},
+			EntityResolutionV2: &myERSClient{},
 		},
 		eval:   prepared,
 		Tracer: noop.NewTracerProvider().Tracer(""),

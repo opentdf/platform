@@ -19,7 +19,8 @@ import (
 	"github.com/opentdf/platform/protocol/go/authorization"
 	"github.com/opentdf/platform/protocol/go/authorization/authorizationconnectv2"
 	"github.com/opentdf/platform/protocol/go/common"
-	"github.com/opentdf/platform/protocol/go/entityresolution"
+	"github.com/opentdf/platform/protocol/go/entity"
+	entityresolution "github.com/opentdf/platform/protocol/go/entityresolution/v2"
 	"github.com/opentdf/platform/protocol/go/policy"
 	attr "github.com/opentdf/platform/protocol/go/policy/attributes"
 	"github.com/opentdf/platform/protocol/go/policy/subjectmapping"
@@ -165,16 +166,15 @@ func (as *AuthorizationService) GetDecisionsByToken(ctx context.Context, req *au
 
 	// for each token decision request
 	for _, tdr := range req.GetDecisionRequests() {
-		ecResp, err := as.sdk.EntityResoution.CreateEntityChainFromJwt(ctx, &entityresolution.CreateEntityChainFromJwtRequest{Tokens: tdr.GetTokens()})
+		chains, err := as.resolveTokenChains(ctx, tdr.GetTokens())
 		if err != nil {
-			as.logger.ErrorContext(ctx, "error calling ERS to get entity chains from jwts")
 			return nil, err
 		}
 
 		// form a decision request for the token decision request
 		decisionsRequests = append(decisionsRequests, &authorization.DecisionRequest{
 			Actions:            tdr.GetActions(),
-			EntityChains:       ecResp.GetEntityChains(),
+			EntityChains:       chains,
 			ResourceAttributes: tdr.GetResourceAttributes(),
 		})
 	}
@@ -391,12 +391,31 @@ func (as *AuthorizationService) GetEntitlements(ctx context.Context, req *author
 	rsp := &authorization.GetEntitlementsResponse{
 		Entitlements: make([]*authorization.EntityEntitlements, len(req.GetEntities())),
 	}
+	// V1 accepts a non-nil empty list; v2 requires at least one entity.
+	if len(req.GetEntities()) == 0 {
+		return rsp, nil
+	}
+	entities := make([]*entity.Entity, 0, len(req.GetEntities()))
+	for _, input := range req.GetEntities() {
+		converted, err := entityFromAuthorization(input)
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error()).WithCause(err)
+		}
+		entities = append(entities, converted)
+	}
 
 	// call ERS on all entities
-	ersResp, err := as.sdk.EntityResoution.ResolveEntities(ctx, &entityresolution.ResolveEntitiesRequest{Entities: req.GetEntities()})
+	ersResp, err := as.sdk.EntityResolutionV2.ResolveEntities(ctx, &entityresolution.ResolveEntitiesRequest{Entities: entities})
 	if err != nil {
 		as.logger.ErrorContext(ctx, "error calling ERS to resolve entities", slog.Any("entities", req.GetEntities()))
 		return nil, err
+	}
+	if ersResp == nil {
+		return nil, connect.NewError(connect.CodeInternal, "empty ERS response")
+	}
+	ersResp, err = legacyEntityProperties(ersResp, req.GetEntities(), entities)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, "failed to adapt ERS response").WithCause(err)
 	}
 
 	var subjectMappings map[string]*attr.GetAttributeValuesByFqnsResponse_AttributeAndValue
@@ -576,6 +595,51 @@ func (as *AuthorizationService) loadRegoAndBuiltins(cfg *Config) error {
 	return nil
 }
 
+func (as *AuthorizationService) resolveTokenChains(ctx context.Context, input []*authorization.Token) ([]*authorization.EntityChain, error) {
+	if len(input) == 0 {
+		return nil, nil
+	}
+	tokens := make([]*entity.Token, 0, len(input))
+	for _, token := range input {
+		if token == nil || len(token.ProtoReflect().GetUnknown()) != 0 {
+			return nil, connect.NewError(connect.CodeInvalidArgument, "invalid token")
+		}
+		tokens = append(tokens, &entity.Token{EphemeralId: token.GetId(), Jwt: token.GetJwt()})
+	}
+	response, err := as.sdk.EntityResolutionV2.CreateEntityChainsFromTokens(ctx, &entityresolution.CreateEntityChainsFromTokensRequest{Tokens: tokens})
+	if err != nil {
+		as.logger.ErrorContext(ctx, "error calling ERS to get entity chains from jwts")
+		return nil, err
+	}
+	if len(response.GetEntityChains()) != len(tokens) {
+		return nil, connect.NewError(connect.CodeInternal, "incorrect entity chain count returned by ERS")
+	}
+	chains := make([]*authorization.EntityChain, 0, len(tokens))
+	for i, chain := range response.GetEntityChains() {
+		if chain == nil || chain.GetEphemeralId() != tokens[i].GetEphemeralId() {
+			return nil, connect.NewError(connect.CodeInternal, "entity chain ID does not match token at the same position")
+		}
+		converted, err := authorizationChainFromEntity(chain)
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInternal, "invalid entity chain returned by ERS").WithCause(err)
+		}
+		chains = append(chains, converted)
+	}
+	return chains, nil
+}
+
+func hasCompleteEntitlements(response *authorization.GetEntitlementsResponse, count int) bool {
+	if len(response.GetEntitlements()) != count {
+		return false
+	}
+	for _, entitlement := range response.GetEntitlements() {
+		if entitlement == nil {
+			return false
+		}
+	}
+	return true
+}
+
 func (as *AuthorizationService) getDecisions(ctx context.Context, dr *authorization.DecisionRequest) ([]*authorization.DecisionResponse, error) {
 	allPertinentFQNS := &authorization.ResourceAttribute{AttributeValueFqns: make([]string, 0)}
 	response := make([]*authorization.DecisionResponse, len(dr.GetResourceAttributes())*len(dr.GetEntityChains()))
@@ -693,9 +757,7 @@ func (as *AuthorizationService) getDecisions(ctx context.Context, dr *authorizat
 			auditECEntitlements := make([]audit.EntityChainEntitlement, 0)
 			auditEntityDecisions := make([]audit.EntityDecision, 0)
 
-			// Entitlements for environment entites in chain
-			envEntityAttrValues := make(map[string][]string)
-			// Entitlementsfor sbuject entities in chain
+			// Entitlements for subject entities in the chain.
 			subjectEntityAttrValues := make(map[string][]string)
 
 			// handle empty entity / attr list
@@ -708,6 +770,10 @@ func (as *AuthorizationService) getDecisions(ctx context.Context, dr *authorizat
 				decision = authorization.DecisionResponse_DECISION_PERMIT
 			default:
 				ecEntitlements := ecChainEntitlementsResponse[ecIdx]
+				// Incomplete entitlement results must never turn into a vacuous permit.
+				if !hasCompleteEntitlements(ecEntitlements, len(entities)) {
+					break
+				}
 				for entIdx, e := range ecEntitlements.GetEntitlements() {
 					entityID := e.GetEntityId()
 					if entityID == "" {
@@ -723,9 +789,11 @@ func (as *AuthorizationService) getDecisions(ctx context.Context, dr *authorizat
 					// If entity type unspecified, include in access decision to err on the side of caution
 					if entityCategory == authorization.Entity_CATEGORY_SUBJECT || entityCategory == authorization.Entity_CATEGORY_UNSPECIFIED {
 						subjectEntityAttrValues[entityID] = e.GetAttributeValueFqns()
-					} else {
-						envEntityAttrValues[entityID] = e.GetAttributeValueFqns()
 					}
+				}
+				if len(subjectEntityAttrValues) == 0 {
+					as.logger.WarnContext(ctx, "no subject entities for protected resource")
+					break
 				}
 				// call access-pdp
 				accessPDP := access.NewPdp(as.logger)

@@ -14,20 +14,20 @@ ERS enables the OpenTDF platform to:
 
 ### Claims Entity Resolution Service (STABLE)
 - **Status**: ✅ **Stable**
-- **Location**: [`./claims/`](./claims/)
+- **Location**: [`./claims/v2/`](./claims/v2/)
 - **Backends**: JWT token processing with RSA/ECDSA signing
 - **Features**: Token validation, claims extraction, no external dependencies
 - **Use Case**: JWT-based authentication systems, microservice architectures
 
 ### Keycloak Entity Resolution Service (STABLE)
 - **Status**: ✅ **Stable**  
-- **Location**: [`./keycloak/`](./keycloak/)
+- **Location**: [`./keycloak/v2/`](./keycloak/v2/)
 - **Backends**: Keycloak identity provider with Admin API
 - **Features**: Real-time user/client lookup, realm management, OAuth2/OIDC integration
 - **Use Case**: Organizations using Keycloak for identity management
 
 ### Multi-Strategy Entity Resolution Service (PREVIEW)
-- **Status**: 🚧 **Preview** (V2 only)
+- **Status**: 🚧 **Preview**
 - **Location**: [`./multi-strategy/`](./multi-strategy/)
 - **Backends**: SQL, LDAP, JWT Claims (all in one service)
 - **Features**: Dynamic strategy selection, data transformations, cross-backend failover
@@ -46,10 +46,10 @@ Select the ERS implementation that matches your identity backend:
 ```yaml
 services:
   entityresolution:
-    mode: claims    # JWT token processing (default, works with any IdP)
+    mode: claims    # JWT token processing
     # OR
-    mode: keycloak  # Keycloak identity provider
-    # OR (V2 only)
+    mode: keycloak  # Keycloak identity provider (default)
+    # OR
     mode: multi-strategy  # LDAP, SQL, and JWT Claims with intelligent routing
     # Implementation-specific configuration
 ```
@@ -125,8 +125,7 @@ output_mapping:
 ## Architecture
 
 ### Protocol Support
-- **v1 Protocol**: Uses `authorization.Entity` and singular method names
-- **v2 Protocol**: Uses `entity.Entity` and plural method names (`CreateEntityChainsFromTokens`)
+ERS serves `entityresolution.v2.EntityResolutionService`, which uses `entity.Entity` and supports `ResolveEntities` and `CreateEntityChainsFromTokens`.
 
 ### Integration Testing
 ERS uses a **contract testing framework** that ensures all implementations behave consistently:
@@ -167,7 +166,7 @@ go test -v
 
 | Feature | Claims ERS | Keycloak ERS | Multi-Strategy ERS |
 |---------|------------|--------------|-------------------|
-| **Status** | ✅ **Stable** | ✅ **Stable** | 🚧 **Preview (V2 only)** |
+| **Status** | ✅ **Stable** | ✅ **Stable** | 🚧 **Preview** |
 | **External Dependencies** | None | Keycloak server | SQL + LDAP + Claims (configurable) |
 | **Connection Management** | Stateless | HTTP client pool | Multiple connection pools |
 | **Security** | JWT signature validation | OAuth2/OIDC | All security types (LDAPS/StartTLS/SSL/TLS) |
@@ -216,6 +215,14 @@ go test -v -run TestKeycloak        # Docker Keycloak (slowest)
 
 📖 **Full testing documentation**: [`./integration/README.md`](./integration/README.md)
 
+## Migrating from ERS v1
+
+The unversioned ERS RPC service and generated Go package have been removed. Go SDK callers should replace `SDK.EntityResoution` with `SDK.EntityResolutionV2` and use `github.com/opentdf/platform/protocol/go/entityresolution/v2` for requests and responses. Replace `CreateEntityChainFromJwt` with `CreateEntityChainsFromTokens`. Use the `entity` package for entities and tokens and map IDs to `ephemeral_id`; set the entity category where needed for your caller's authorization semantics. These messages are not wire-compatible with ERS v1.
+
+For split deployments, upgrade remote or custom ERS servers to v2 before upgrading Core, which uses ERS v2 for both versions of Authorization. Update custom endpoint policy entries to match only the needed methods and roles on the new service. For `ResolveEntities`, use `entityresolution.v2.EntityResolutionService/ResolveEntities` in Casbin v1 policies and `/entityresolution.v2.EntityResolutionService/ResolveEntities` in Casbin v2 policies.
+
+Authorization v1 still accepts its existing request messages, but ERS v2 does not support UUID, remote-claims URL, or custom entity types. In claims mode, `allow_direct_entitlements` makes ERS v2 validate and consume the reserved `direct_entitlements` and `directEntitlements` claims. Authorization v1 does not grant from the v2 direct-entitlement results. If v1 subject mappings or custom Rego read these claims as ordinary data, migrate those mappings or leave `allow_direct_entitlements` disabled.
+
 ## Migration Between Implementations
 
 | Moving From | To | Key Changes |
@@ -224,7 +231,6 @@ go test -v -run TestKeycloak        # Docker Keycloak (slowest)
 | **External system** | **Keycloak** | Set up Keycloak server, configure Admin API access |
 | **Deprecated LDAP mode** | **Multi-Strategy** | Configure LDAP provider with strategies, enable transformations |
 | **Deprecated SQL mode** | **Multi-Strategy** | Configure SQL provider with strategies, enable transformations |
-| **Any v1** | **Any v2** | Update protocol imports, change `Id` to `EphemeralId` |
 | **Multiple backends** | **Claims** | Consolidate to JWT-based authentication for simplified architecture |
 | **Multiple backends** | **Multi-Strategy** | **Unified service with intelligent routing and cross-backend failover** |
 | **Multiple ERS services** | **Multi-Strategy** | **Single service supporting all backends with strategy-based routing** |

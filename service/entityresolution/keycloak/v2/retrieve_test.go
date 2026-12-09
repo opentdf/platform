@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -84,7 +85,7 @@ func TestRetrieveClients_CacheIntegration(t *testing.T) {
 func TestRetrieveUsers_CacheIntegration(t *testing.T) {
 	email := "foo@bar.com"
 	realm := "tdf"
-	cacheKey := fmt.Sprintf("%s::user::%s", realm, email)
+	cacheKey := fmt.Sprintf("%s::user::email::%s", realm, email)
 	usersResp := []*gocloak.User{{Email: gocloak.StringP(email)}}
 
 	var called int
@@ -132,6 +133,74 @@ func TestRetrieveUsers_CacheIntegration(t *testing.T) {
 	// After expiration, cache should be empty
 	_, err = c.Get(t.Context(), cacheKey)
 	require.Error(t, err, "Cache should be empty after expiration")
+}
+
+func TestRetrieveUsers_CacheSeparatesEmailAndUsername(t *testing.T) {
+	value := "same@example.com"
+	exact := true
+	email := gocloak.GetUsersParams{Email: &value, Exact: &exact}
+	username := gocloak.GetUsersParams{Username: &value, Exact: &exact}
+	type lookup struct {
+		params gocloak.GetUsersParams
+		userID string
+	}
+	cases := []struct {
+		name    string
+		lookups []lookup
+	}{
+		{name: "email first", lookups: []lookup{{email, "email-user"}, {username, "username-user"}}},
+		{name: "username first", lookups: []lookup{{username, "username-user"}, {email, "email-user"}}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var called atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				called.Add(1)
+				assert.Equal(t, "/admin/realms/tdf/users", r.URL.Path)
+				var id string
+				switch {
+				case r.URL.Query().Get("email") == value && r.URL.Query().Get("username") == "":
+					id = "email-user"
+				case r.URL.Query().Get("username") == value && r.URL.Query().Get("email") == "":
+					id = "username-user"
+				default:
+					t.Errorf("unexpected query: %s", r.URL.RawQuery)
+					http.Error(w, "unexpected query", http.StatusBadRequest)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode([]*gocloak.User{{ID: &id}})
+			}))
+			defer server.Close()
+
+			kc := &Connector{token: &gocloak.JWT{AccessToken: "dummy"}, client: gocloak.NewClient(server.URL)}
+			l := logger.CreateTestLogger()
+			cm, c := newTestCache(t)
+			defer cm.Close()
+
+			for _, step := range tc.lookups {
+				got, err := retrieveUsers(t.Context(), l, step.params, "tdf", c, kc)
+				require.NoError(t, err)
+				require.Equal(t, []*gocloak.User{{ID: gocloak.StringP(step.userID)}}, got)
+
+				// Cache writes are asynchronous; wait until this lookup is served from cache.
+				require.Eventually(t, func() bool {
+					before := called.Load()
+					users, err := retrieveUsers(t.Context(), l, step.params, "tdf", c, kc)
+					return err == nil && len(users) == 1 && users[0].ID != nil && *users[0].ID == step.userID && called.Load() == before
+				}, time.Second, 10*time.Millisecond)
+			}
+
+			before := called.Load()
+			for _, step := range tc.lookups {
+				got, err := retrieveUsers(t.Context(), l, step.params, "tdf", c, kc)
+				require.NoError(t, err)
+				assert.Equal(t, []*gocloak.User{{ID: gocloak.StringP(step.userID)}}, got)
+			}
+			assert.Equal(t, before, called.Load(), "both lookups should be served from cache")
+		})
+	}
 }
 
 func TestRetrieveGroupsByEmail_CacheIntegration(t *testing.T) {

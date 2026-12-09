@@ -1,7 +1,7 @@
 package entitlements
 
 import (
-	"github.com/opentdf/platform/protocol/go/entityresolution"
+	entityresolution "github.com/opentdf/platform/protocol/go/entityresolution/v2"
 	"github.com/opentdf/platform/protocol/go/policy/attributes"
 	"google.golang.org/protobuf/encoding/protojson"
 )
@@ -23,7 +23,14 @@ func OpaInput(sms map[string]*attributes.GetAttributeValuesByFqnsResponse_Attrib
 	}
 	inputUnstructured["attribute_mappings"] = smsJSON
 
-	ersRespBytes, err := protojson.Marshal(ersResponse)
+	// Keep the v1 Rego input schema: v2 direct entitlements are not v1 grants.
+	legacyResponse := &entityresolution.ResolveEntitiesResponse{}
+	for _, representation := range ersResponse.GetEntityRepresentations() {
+		legacyResponse.EntityRepresentations = append(legacyResponse.EntityRepresentations, &entityresolution.EntityRepresentation{
+			OriginalId: representation.GetOriginalId(), AdditionalProps: representation.GetAdditionalProps(),
+		})
+	}
+	ersRespBytes, err := protojson.Marshal(legacyResponse)
 	if err != nil {
 		return nil, err
 	}

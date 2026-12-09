@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/opentdf/platform/protocol/go/entityresolution"
+	entityresolution "github.com/opentdf/platform/protocol/go/entityresolution/v2"
 	"github.com/opentdf/platform/protocol/go/policy"
 	attr "github.com/opentdf/platform/protocol/go/policy/attributes"
 	sm "github.com/opentdf/platform/protocol/go/policy/subjectmapping"
@@ -92,7 +92,7 @@ var (
 	listAttributeResp                attr.ListAttributesResponse
 	errListAttributes                error
 	listSubjectMappings              sm.ListSubjectMappingsResponse
-	createEntityChainResp            entityresolution.CreateEntityChainFromJwtResponse
+	createEntityChainResp            entityresolution.CreateEntityChainsFromTokensResponse
 	resolveEntitiesResp              entityresolution.ResolveEntitiesResponse
 	mockNamespace                    = "www.example.org"
 	mockAttrName                     = "foo"
@@ -200,7 +200,7 @@ func (*myAttributesClient) RemovePublicKeyFromValue(_ context.Context, _ *attr.R
 // // Mock ERS Client for testing /////
 type myERSClient struct{}
 
-func (*myERSClient) CreateEntityChainFromJwt(_ context.Context, _ *entityresolution.CreateEntityChainFromJwtRequest) (*entityresolution.CreateEntityChainFromJwtResponse, error) {
+func (*myERSClient) CreateEntityChainsFromTokens(_ context.Context, _ *entityresolution.CreateEntityChainsFromTokensRequest) (*entityresolution.CreateEntityChainsFromTokensResponse, error) {
 	return &createEntityChainResp, nil
 }
 

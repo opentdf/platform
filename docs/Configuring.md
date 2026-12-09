@@ -27,11 +27,7 @@ The platform leverages [viper](https://github.com/spf13/viper) to help load conf
       - [Example: Authorization v1](#example-authorization-v1)
       - [Example: Authorization v2](#example-authorization-v2)
     - [Entity Resolution](#entity-resolution)
-      - [Shared Keys (v1 \& v2)](#shared-keys-v1--v2-1)
-      - [Entity Resolution v1 Only](#entity-resolution-v1-only)
-      - [Entity Resolution v2 Only](#entity-resolution-v2-only)
-      - [Example: Entity Resolution v1](#example-entity-resolution-v1)
-      - [Example: Entity Resolution v2](#example-entity-resolution-v2)
+      - [Example: Entity Resolution](#example-entity-resolution)
     - [Policy](#policy)
     - [Casbin Endpoint Authorization](#casbin-endpoint-authorization)
       - [Key Aspects of Authorization Configuration](#key-aspects-of-authorization-configuration)
@@ -572,15 +568,11 @@ services:
 
 ### Entity Resolution
 
-Root level key `entityresolution`
-
-> **Note:** Both Entity Resolution v1 and v2 use the same configuration section. All configuration keys are shared between v1 and v2, except `cache_expiration`, which is only used in v2.
-
-#### Shared Keys (v1 & v2)
+Configure ERS v2 under `services.entityresolution`. The configuration key and the standalone `entityresolution` server mode are unchanged. If Core uses a remote ERS endpoint (`sdk_config.entityresolution`), that endpoint must serve ERS v2. See the [ERS migration guide](../service/entityresolution/README.md#migrating-from-ers-v1) for API and endpoint policy changes.
 
 | Field                   | Description                                                                                    | Default    | Environment Variable                                    |
 | ----------------------- | ---------------------------------------------------------------------------------------------- | ---------- | ------------------------------------------------------- |
-| `mode`                  | The mode in which to run ERS (`keycloak` or `claims`)                                          | `keycloak` | OPENTDF_SERVICES_ENTITYRESOLUTION_MODE                  |
+| `mode`                  | The mode in which to run ERS (`keycloak`, `claims`, or `multi-strategy`)                        | `keycloak` | OPENTDF_SERVICES_ENTITYRESOLUTION_MODE                  |
 | `url`                   | Endpoint URL for the entity resolution service (specific to `keycloak` mode)                   | `""`       | OPENTDF_SERVICES_ENTITYRESOLUTION_URL                   |
 | `clientid`              | Keycloak client ID for authentication (specific to `keycloak` mode)                            | `""`       | OPENTDF_SERVICES_ENTITYRESOLUTION_CLIENTID              |
 | `clientsecret`          | Keycloak client secret for authentication(specific to `keycloak` mode)                         | `""`       | OPENTDF_SERVICES_ENTITYRESOLUTION_CLIENTSECRET          |
@@ -589,36 +581,9 @@ Root level key `entityresolution`
 | `inferid.from.email`    | Infer entity IDs from email addresses (specific to `keycloak` mode)                            | `false`    | OPENTDF_SERVICES_ENTITYRESOLUTION_INFERID_FROM_EMAIL    |
 | `inferid.from.username` | Infer entity IDs from usernames (specific to `keycloak` mode)                                  | `false`    | OPENTDF_SERVICES_ENTITYRESOLUTION_INFERID_FROM_USERNAME |
 | `inferid.from.clientid` | Infer entity IDs from client IDs (specific to `keycloak` mode)                                 | `false`    | OPENTDF_SERVICES_ENTITYRESOLUTION_INFERID_FROM_CLIENTID |
+| `cache_expiration`      | Cache duration for entity resolution results (e.g., `30s`); no cache when omitted              | disabled   | OPENTDF_SERVICES_ENTITYRESOLUTION_CACHE_EXPIRATION      |
 
-#### Entity Resolution v1 Only
-
-| Field              | Description | Default | Environment Variables |
-| ------------------ | ----------- | ------- | --------------------- |
-| *(none currently)* |             |         |                       |
-
-#### Entity Resolution v2 Only
-
-| Field              | Description                                                                                                            | Default  | Environment Variable |
-| ------------------ | ---------------------------------------------------------------------------------------------------------------------- | -------- | -------------------- |
-| `cache_expiration` | Cache duration for entity resolution results (e.g., `30s`). Disabled if not set or zero. (specific to `keycloak` mode) | disabled |                      |
-
-#### Example: Entity Resolution v1
-
-```yaml
-services:
-  entityresolution:
-    url: http://localhost:8888/auth
-    clientid: "tdf-entity-resolution"
-    clientsecret: "secret"
-    realm: "opentdf"
-    legacykeycloak: true
-    inferid:
-      from:
-        email: true
-        username: true
-```
-
-#### Example: Entity Resolution v2
+#### Example: Entity Resolution
 
 ```yaml
 services:
@@ -725,7 +690,6 @@ server:
         p, role:standard, policy:subject-mappings, read, allow
         p, role:standard, policy:resource-mappings, read, allow
         p, role:standard, policy:kas-registry, read, allow
-        p, role:unknown, entityresolution.EntityResolutionService.ResolveEntities, write, allow
         p, role:unknown, kas.AccessService/Rewrap, *, allow
 
       ## Custom model (see https://casbin.org/docs/syntax-for-models/)

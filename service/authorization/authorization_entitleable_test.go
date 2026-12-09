@@ -10,7 +10,7 @@ import (
 	"github.com/open-policy-agent/opa/v1/ast"
 	"github.com/open-policy-agent/opa/v1/rego"
 	"github.com/opentdf/platform/protocol/go/authorization"
-	"github.com/opentdf/platform/protocol/go/entityresolution"
+	entityresolution "github.com/opentdf/platform/protocol/go/entityresolution/v2"
 	"github.com/opentdf/platform/protocol/go/policy"
 	attr "github.com/opentdf/platform/protocol/go/policy/attributes"
 	otdf "github.com/opentdf/platform/sdk"
@@ -272,15 +272,15 @@ func TestGetEntitlementsEvaluatesRegoWithoutMatchedSelectors(t *testing.T) {
 	as := &AuthorizationService{
 		logger: logger.CreateTestLogger(),
 		sdk: &otdf.SDK{
-			SubjectMapping:  &mySubjectMappingClient{},
-			Attributes:      &myAttributesClient{},
-			EntityResoution: &myERSClient{},
+			SubjectMapping:     &mySubjectMappingClient{},
+			Attributes:         &myAttributesClient{},
+			EntityResolutionV2: &myERSClient{},
 		},
 		eval:   prepared,
 		Tracer: noop.NewTracerProvider().Tracer(""),
 	}
 
-	resp, err := as.GetEntitlements(t.Context(), &authorization.GetEntitlementsRequest{Entities: []*authorization.Entity{{Id: "e1"}}})
+	resp, err := as.GetEntitlements(t.Context(), &authorization.GetEntitlementsRequest{Entities: []*authorization.Entity{{Id: "e1", EntityType: &authorization.Entity_UserName{UserName: "e1"}}}})
 	require.NoError(t, err)
 	require.Len(t, resp.GetEntitlements(), 1)
 	assert.Equal(t, []string{"https://example.com/attr/classification/value/confidential"}, resp.GetEntitlements()[0].GetAttributeValueFqns())

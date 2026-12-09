@@ -43,9 +43,8 @@ type mockTestServiceOptions struct {
 }
 
 const (
-	numExpectedPolicyServices                  = 11
-	numExpectedEntityResolutionServiceVersions = 2
-	numExpectedAuthorizationServiceVersions    = 2
+	numExpectedPolicyServices               = 11
+	numExpectedAuthorizationServiceVersions = 2
 )
 
 func mockTestServiceRegistry(opts mockTestServiceOptions) (serviceregistry.IService, *spyTestService) {
@@ -144,7 +143,8 @@ func (suite *ServiceTestSuite) Test_RegisterCoreServices_In_Mode_ALL_Expect_All_
 
 	ers, err := registry.GetNamespace(ServiceEntityResolution.String())
 	suite.Require().NoError(err)
-	suite.Len(ers.Services, numExpectedEntityResolutionServiceVersions)
+	suite.Require().Len(ers.Services, 1)
+	suite.Equal("entityresolution.v2.EntityResolutionService", ers.Services[0].GetServiceDesc().ServiceName)
 	suite.Equal(serviceregistry.ModeALL.String(), ers.Mode)
 }
 
@@ -229,7 +229,8 @@ func (suite *ServiceTestSuite) Test_RegisterServices_In_Mode_Core_Plus_Kas_Expec
 
 	ers, err := registry.GetNamespace(ServiceEntityResolution.String())
 	suite.Require().NoError(err)
-	suite.Len(ers.Services, numExpectedEntityResolutionServiceVersions)
+	suite.Require().Len(ers.Services, 1)
+	suite.Equal("entityresolution.v2.EntityResolutionService", ers.Services[0].GetServiceDesc().ServiceName)
 	suite.Equal(serviceregistry.ModeERS.String(), ers.Mode)
 }
 

@@ -13,7 +13,7 @@ import (
 
 // Cache Key formats
 // Client: {realm}::client::{clientid}
-// User: {realm}::user::{emailaddress or username}
+// User: {realm}::user::{email or username}::{value}
 // Group: {realm}::group::{emailaddress or id}
 // Group members: {realm}::group::{groupid}::members
 
@@ -35,9 +35,9 @@ func retrieveUsers(ctx context.Context, logger *logger.Logger, getUserParams goc
 	var cacheKey string
 	switch {
 	case getUserParams.Email != nil:
-		cacheKey = fmt.Sprintf("%s::user::%s", realm, *getUserParams.Email)
+		cacheKey = fmt.Sprintf("%s::user::email::%s", realm, *getUserParams.Email)
 	case getUserParams.Username != nil:
-		cacheKey = fmt.Sprintf("%s::user::%s", realm, *getUserParams.Username)
+		cacheKey = fmt.Sprintf("%s::user::username::%s", realm, *getUserParams.Username)
 	default:
 		return nil, errors.New("either email or username must be provided")
 	}

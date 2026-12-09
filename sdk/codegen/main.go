@@ -30,10 +30,6 @@ var clientsToGenerateList = []runner.ClientsToGenerate{
 	},
 	{
 		GrpcClientInterface: "EntityResolutionServiceClient",
-		GrpcPackagePath:     "github.com/opentdf/platform/protocol/go/entityresolution",
-	},
-	{
-		GrpcClientInterface: "EntityResolutionServiceClient",
 		Suffix:              "V2",
 		GrpcPackagePath:     "github.com/opentdf/platform/protocol/go/entityresolution/v2",
 		PackageNameOverride: "entityresolutionv2",

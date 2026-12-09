@@ -46,8 +46,8 @@ github.com/lestrrat-go/jwx/v2 v2.1.7 h1:bnYeET+S8IOyAw6W4LTc6SEeK7Xs58SKKZkR7scb
 github.com/lestrrat-go/jwx/v2 v2.1.7/go.mod h1:exQ9ZBuN1cMLYmxwhTlHUru08ykONG0z+HbLEeDG9qo=
 github.com/lestrrat-go/option v1.0.1 h1:oAzP2fvZGQKWkvHa1/SAcFolBEca1oN+mQ7eooNBEYU=
 github.com/lestrrat-go/option v1.0.1/go.mod h1:5ZHFbivi4xwXxhxY9XHDe2FHo6/Z7WWmtT7T5nBBp3I=
-github.com/opentdf/platform/lib/ocrypto v0.14.0 h1:qAIOFpz72/QDhYC0oLRXgA5uEnyv1xqkc7kvWQSRFcY=
-github.com/opentdf/platform/lib/ocrypto v0.14.0/go.mod h1:TLaMvVE1aTqrgW8AZz0ZuxX/ZpI7l5IQOHyX99fdKl0=
+github.com/opentdf/platform/lib/ocrypto v0.15.0 h1:Mwcocso23Qk3U2NX2R6TmO6I/vz94XbuSsxz8i+KKNU=
+github.com/opentdf/platform/lib/ocrypto v0.15.0/go.mod h1:Jne9jFVoCdUlq+lfh4ww5/PboeJxEokTP4tyj7YIiPc=
 github.com/opentdf/platform/protocol/go v0.44.0 h1:dmsJVm3qPQAeQEWwJjpsXVdz1GU3tn08uFU73R9SSY8=
 github.com/opentdf/platform/protocol/go v0.44.0/go.mod h1:VLiXxH/Btkc1ajdb6dblVrhDekv2/W7zsyVtH4OMwvc=
 github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=

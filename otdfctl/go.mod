@@ -18,7 +18,7 @@ require (
 	github.com/opentdf/platform/lib/identifier v0.5.0
 	github.com/opentdf/platform/lib/ocrypto v0.15.0
 	github.com/opentdf/platform/protocol/go v0.45.0
-	github.com/opentdf/platform/sdk v0.36.0
+	github.com/opentdf/platform/sdk v0.37.0
 	github.com/spf13/cobra v1.10.2
 	github.com/stretchr/testify v1.12.1
 	github.com/zalando/go-keyring v0.2.6

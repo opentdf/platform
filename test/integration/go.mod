@@ -11,8 +11,8 @@ replace (
 
 require (
 	github.com/lestrrat-go/jwx/v2 v2.1.7
-	github.com/opentdf/platform/lib/fixtures v0.6.0
-	github.com/opentdf/platform/sdk v0.36.0
+	github.com/opentdf/platform/lib/fixtures v0.7.0
+	github.com/opentdf/platform/sdk v0.37.0
 	github.com/stretchr/testify v1.12.1
 	github.com/testcontainers/testcontainers-go v0.42.0
 )

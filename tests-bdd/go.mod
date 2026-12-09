@@ -9,11 +9,11 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.9.2
 	github.com/lestrrat-go/jwx/v2 v2.1.7
-	github.com/opentdf/platform/lib/fixtures v0.6.0
-	github.com/opentdf/platform/lib/identifier v0.4.0
-	github.com/opentdf/platform/lib/ocrypto v0.14.0
-	github.com/opentdf/platform/protocol/go v0.44.0
-	github.com/opentdf/platform/sdk v0.36.0
+	github.com/opentdf/platform/lib/fixtures v0.7.0
+	github.com/opentdf/platform/lib/identifier v0.5.0
+	github.com/opentdf/platform/lib/ocrypto v0.15.0
+	github.com/opentdf/platform/protocol/go v0.45.0
+	github.com/opentdf/platform/sdk v0.37.0
 	github.com/opentdf/platform/service v0.31.0
 	github.com/spf13/pflag v1.0.10
 	github.com/stretchr/testify v1.12.1
@@ -25,7 +25,7 @@ require (
 )
 
 require (
-	buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.11-20260709200747-435963d16310.1 // indirect
+	buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.11-20260825204119-511051f7f437.1 // indirect
 	buf.build/go/protovalidate v1.0.0 // indirect
 	cel.dev/expr v0.25.2 // indirect
 	connectrpc.com/connect/v2 v2.0.1 // indirect

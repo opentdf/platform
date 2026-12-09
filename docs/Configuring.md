@@ -670,11 +670,12 @@ See [Platform API authorization for PEPs](./Authorization.md) for the built-in p
 | `version` | `v1` (default) matches a resource and action; `v2` matches a full RPC path and resource dimensions. |
 | `username_claim` | Username claim; defaults to `preferred_username`. |
 | `groups_claim` | Role or group claim path; defaults to `realm_access.roles`. |
+| `roles_provider` | Optional named role provider (`name`, `config`) that supplies roles instead of reading `groups_claim` from the token. |
 | `client_id_claim` | OAuth client ID claim path; defaults to `azp`. Casbin v2 can use it for endpoint authorization. |
 | `extension` | Appends rules to the base policy. In v1, a nonempty extension suppresses the automatic default role mappings. |
 | `csv` | Replaces the built-in policy. Configured extensions still apply. |
 | `model` | Replaces the built-in [Casbin model](https://casbin.org/docs/syntax-for-models/). Leave unset when only changing roles or grants. |
-| `claim` | Deprecated; use `groups_claim`. |
+| `claim` | Deprecated and ignored; set `groups_claim` instead. |
 | `map` | Deprecated v1 role mapping; use Casbin `g` rows instead. |
 
 For v2 resource dimensions and migration details, see the [Casbin authorization reference](../service/internal/auth/README.md#authz-v2).

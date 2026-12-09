@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.15.0](https://github.com/opentdf/platform/compare/lib/ocrypto/v0.14.0...lib/ocrypto/v0.15.0) (2026-12-07)
+## [0.15.0](https://github.com/opentdf/platform/compare/lib/ocrypto/v0.14.0...lib/ocrypto/v0.15.0) (2026-12-08)
 
 
 ### Features

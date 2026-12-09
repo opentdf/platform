@@ -175,8 +175,8 @@ github.com/opentdf/platform/lib/ocrypto v0.15.0 h1:Mwcocso23Qk3U2NX2R6TmO6I/vz94
 github.com/opentdf/platform/lib/ocrypto v0.15.0/go.mod h1:Jne9jFVoCdUlq+lfh4ww5/PboeJxEokTP4tyj7YIiPc=
 github.com/opentdf/platform/protocol/go v0.45.0 h1:BsCUqXNqwS3bjiZRm9mOK6gkOj7kk08A/Zs2r0IOCug=
 github.com/opentdf/platform/protocol/go v0.45.0/go.mod h1:R29UMbPd5fGl+b157/4rYLDFkZkPzNIfphw2SOBGBbE=
-github.com/opentdf/platform/sdk v0.36.0 h1:Y3cqsBs2RzFi/8bcgH3pWls0hwI+psY2aTNdtUrTXR0=
-github.com/opentdf/platform/sdk v0.36.0/go.mod h1:8xqcRhUHUx400ysn03WVFd+cJFCEHIfaQEENoN8zoWk=
+github.com/opentdf/platform/sdk v0.37.0 h1:9RlVFow31BYOk6COuPNJzBRuh0O8r+WYsmiWZQCD1Jk=
+github.com/opentdf/platform/sdk v0.37.0/go.mod h1:SJlCLD75IbmA4Cv9nIO3jEzS78U2XOADwV/JIeJC2yM=
 github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
 github.com/rivo/uniseg v0.1.0/go.mod h1:J6wj4VEh+S6ZtnVlnTBMWIodfgj8LQOQFoIToxlJtxc=
 github.com/rivo/uniseg v0.2.0/go.mod h1:J6wj4VEh+S6ZtnVlnTBMWIodfgj8LQOQFoIToxlJtxc=

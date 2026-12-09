@@ -30,12 +30,12 @@ require (
 	github.com/lib/pq v1.10.9
 	github.com/mattn/go-sqlite3 v1.14.48
 	github.com/open-policy-agent/opa v1.5.1
-	github.com/opentdf/platform/lib/fixtures v0.6.0
-	github.com/opentdf/platform/lib/flattening v0.1.3
-	github.com/opentdf/platform/lib/identifier v0.4.0
-	github.com/opentdf/platform/lib/ocrypto v0.14.0
-	github.com/opentdf/platform/protocol/go v0.44.0
-	github.com/opentdf/platform/sdk v0.36.0
+	github.com/opentdf/platform/lib/fixtures v0.7.0
+	github.com/opentdf/platform/lib/flattening v0.3.0
+	github.com/opentdf/platform/lib/identifier v0.5.0
+	github.com/opentdf/platform/lib/ocrypto v0.15.0
+	github.com/opentdf/platform/protocol/go v0.45.0
+	github.com/opentdf/platform/sdk v0.37.0
 	github.com/pressly/goose/v3 v3.24.3
 	github.com/spf13/cobra v1.9.1
 	github.com/spf13/viper v1.20.1
@@ -70,7 +70,7 @@ require (
 )
 
 require (
-	buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.11-20260709200747-435963d16310.1 // indirect
+	buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.11-20260825204119-511051f7f437.1 // indirect
 	cel.dev/expr v0.25.2 // indirect
 	github.com/Azure/go-ntlmssp v0.1.1 // indirect
 	github.com/Masterminds/semver/v3 v3.5.0 // indirect

@@ -14,16 +14,7 @@ different. For example, a backend PEP can use its own access token to call
 `GetDecision` and supply the user's token as the entity input. The PEP enforces
 the returned decision.
 
-## Architecture: from token claims to permissions
-
-```mermaid
-flowchart LR
-    IAM["IAM / IdP"] -->|Issues access token| PEP["PEP"]
-    PEP -->|Calls API with access token| Authn["Platform validates token"]
-    Authn -->|Verified claims| Casbin["Platform: Casbin endpoint policy"]
-    Casbin -->|Endpoint allowed| API["Authorization Service: GetDecision"]
-    API -->|Decision for the entity in the request| PEP
-```
+## Map token claims to endpoint permissions
 
 1. The IdP authenticates the user or OAuth client and issues a signed access
    token. For issuer, audience, and token validation settings, see
@@ -44,34 +35,25 @@ The default endpoint policy engine is Casbin, with
 `server.auth.policy.version: v1`. This setting is independent of the Authorization
 Service API version: Casbin v1 can authorize calls to the v2 `GetDecision` endpoint.
 
-| Setting under `server.auth.policy` | Default | Used for |
+For claim settings and their defaults, see the
+[endpoint authorization configuration reference](./Configuring.md#casbin-endpoint-authorization).
+
+The built-in Casbin v1 policy maps token role values to endpoint permissions:
+
+| Token role value | Policy role | Endpoint permissions |
 | --- | --- | --- |
-| `groups_claim` | `realm_access.roles` | IdP roles or groups |
-| `username_claim` | `preferred_username` | Username in the access token |
-| `client_id_claim` | `azp` | Client ID (endpoint matching in v2 only) |
+| `opentdf-admin` | `role:admin` | All protected endpoints |
+| `opentdf-standard` | `role:standard` | Policy and KAS registry reads, KAS `Rewrap`, and decision RPCs named in the policy |
+| Any authenticated caller (fallback) | `role:unknown` | KAS `Rewrap` |
 
-The built-in Casbin v1 policy maps IAM role claims to policy roles. The role
-names in the diagram are the values the policy recognizes; it does not create
-roles in your IdP. The [local quickstart][quickstart] provisions sample Keycloak
-roles and accounts separately.
+These mappings do not create roles in your IdP. The [local quickstart][quickstart]
+provisions sample Keycloak roles and accounts separately. There is no built-in
+PEP-specific role.
 
-```mermaid
-flowchart LR
-    Admin["Token role: opentdf-admin"] -->|Default mapping| AdminRole["role:admin"]
-    AdminRole -->|Allows| All["All protected endpoints"]
-    Standard["Token role: opentdf-standard"] -->|Default mapping| StandardRole["role:standard"]
-    StandardRole -->|Allows| Read["Policy reads, decision RPCs, and Rewrap"]
-    Authenticated["Any authenticated caller"] -->|Built-in fallback subject| Fallback["role:unknown"]
-    Fallback -->|Allows| Rewrap["KAS Rewrap"]
-```
-
-- `role:admin` grants full endpoint access.
-- `role:standard` grants policy and KAS registry reads, KAS `Rewrap`, and the
-  decision RPCs named in the policy. There is no built-in PEP-specific role.
-- `role:unknown` is available to every authenticated caller, even if the token
-  contains a mapped role. The built-in rule allows calls to KAS `Rewrap`; KAS
-  still checks whether it can release the key. Public discovery, health check,
-  and KAS public-key endpoints are handled separately.
+The fallback applies even when the token contains a mapped role. Permission to
+call `Rewrap` does not guarantee key release; KAS still checks whether it can
+release the key. Public discovery, health check, and KAS public-key endpoints
+are handled separately.
 
 See the exact [Casbin v1 policy][v1-policy] and [Casbin v2 policy][v2-policy].
 The v2 built-in policy keeps the same default IAM role names and grants
@@ -80,7 +62,20 @@ both API versions.
 
 ## Configure a least-privilege PEP
 
-Choose the APIs your PEP calls and the access token it sends to the Platform:
+### Before you begin
+
+- Identify the APIs your PEP needs to call.
+- Check your existing `server.auth.policy.version` and policy rules. Use the
+  example for that version. If you plan to change versions, review the
+  [Casbin migration guidance](../service/internal/auth/README.md#moving-from-authz-v1-to-v2-policy)
+  before changing the configuration.
+- Identify the role or client ID claim your IdP will issue in the access token.
+  For token validation and claim settings, see
+  [OpenID Connect configuration](./OIDC.md#relevant-oidc-concepts-in-opentdf).
+
+### 1. Choose the OAuth flow
+
+Choose the OAuth flow your PEP uses:
 
 | OAuth flow | Identity in the access token | Map to a policy role |
 | --- | --- | --- |
@@ -90,12 +85,20 @@ Choose the APIs your PEP calls and the access token it sends to the Platform:
 
 Matching a client ID as an endpoint-policy subject requires Casbin v2.
 
+### 2. Configure the endpoint policy
+
+Use the section below that matches your OAuth flow and Casbin version.
+
 The examples grant the Authorization Service v2 `GetDecision` RPC. Merge the
 policy settings into your existing Platform configuration, keeping the issuer
-and audience settings for your deployment. Use the example that matches your
-Casbin version.
+and audience settings for your deployment.
 
-### Client credentials: map existing IAM roles with Casbin v1
+Replace the example token role values (`corp-platform-operators`
+and `corp-decision-callers`) and client ID (`reports-pep`) with the values your
+IdP actually issues. The `role:pep-decision` policy role is defined by the
+configuration; it does not need to exist in your IdP.
+
+#### Client credentials: map existing IAM roles with Casbin v1
 
 Register a confidential client for the backend PEP. Assign its service account
 the existing `corp-decision-callers` role and configure the IdP to include that
@@ -116,23 +119,13 @@ server:
         p, role:pep-decision, authorization.v2.AuthorizationService/GetDecision, read, allow
 ```
 
-```mermaid
-flowchart LR
-    Ops["Token role: corp-platform-operators"] -->|Custom mapping| AdminRole["role:admin"]
-    AdminRole -->|Allows| All["All protected endpoints"]
-    PEP["Token role: corp-decision-callers"] -->|Custom mapping| PEPRole["role:pep-decision"]
-    PEPRole -->|Allows| Decision["GetDecision"]
-    Authenticated["Any authenticated caller"] -->|Built-in fallback subject| Fallback["role:unknown"]
-    Fallback -->|Allows| Rewrap["KAS Rewrap"]
-```
-
 In v1, a nonempty `extension` appends rules to the base policy and suppresses the
 automatic `opentdf-admin` and `opentdf-standard` mappings. Include any other
 mappings you still need. The example adds only `GetDecision` for
 `role:pep-decision`; it still retains base permissions such as `Rewrap` through
 `role:unknown`.
 
-### Authorization code with PKCE: distinguish the user from the PEP
+#### Authorization code with PKCE: distinguish the user from the PEP
 
 With Proof Key for Code Exchange (PKCE), the user signs in and the OAuth client
 redeems the authorization code with a verifier. The resulting access token
@@ -173,19 +166,20 @@ base policy with `server.auth.policy.csv`, omit the `role:unknown` rule, and gra
 mappings needed by other clients and operators. In v1, the automatic IAM name
 mappings still apply when both `extension` and the deprecated `map` are unset.
 
-### Token exchange: call the Platform on behalf of a user
+#### Token exchange: call the Platform on behalf of a user
 
 Use [OAuth token exchange (RFC 8693)][rfc8693] when your backend needs a new access
 token for the Platform on behalf of a user, for example when the original access
 token is intended for another audience. The PEP authenticates to the IdP with its
 exchange client credentials and submits the original user access token as
 `subject_token`. The IdP decides whether to allow the exchange and which claims,
-scopes, and audience to issue. The PEP then calls the Platform with the **new**
-access token. The Platform validates that token and checks its claims against
-the endpoint policy.
+scopes, and audience to issue. The following sequence shows which token the PEP
+uses at each boundary:
 
 ```mermaid
 sequenceDiagram
+    accTitle: Token exchange for a backend PEP
+    accDescr: The application sends a user token to the PEP. The PEP authenticates to the identity provider to exchange it, then calls GetDecision with the new token.
     participant App as User application
     participant PEP as Backend PEP
     participant IAM as IdP token endpoint
@@ -212,7 +206,7 @@ mappings so the exchanged token includes the Platform audience. Keycloak's optio
 `audience` request parameter filters available audiences by client ID; it does
 not add an audience.
 
-### Verify effective permissions
+### 3. Verify effective permissions
 
 1. Inspect the actual access token claims in a test environment. Check the issuer,
    audience, configured role claim, and, for a v2 client rule, the string client
@@ -225,6 +219,11 @@ not add an audience.
    the same RPC, verify that the Platform denies `GetDecision` at the endpoint.
    A successful `GetDecision` call can still return `DECISION_DENY` for the
    evaluated entity.
+
+## Next steps
+
+- Use the [Authorization Service API reference][authz-api] to construct the
+  decision request and interpret its response.
 
 [authz-api]: ./openapi/authorization/v2/authorization.openapi.yaml
 [quickstart]: ./Consuming.md#running-the-platform-locally

@@ -2,9 +2,20 @@
 
 Concrete patterns for [SKILL.md](../SKILL.md).
 
-## 1. Guide skeleton
+## 1. Separate concept/reference from procedural how-to
 
-Use this structure for operator and integration guides:
+Prefer two linked documents when a topic covers both system behavior and a
+multi-step setup task:
+
+- **Concept / reference page** (noun-phrase headings, unnumbered): scope and
+  disambiguation, architecture/trust-boundary diagram, and defaults/reference
+  tables.
+- **How-to guide** (imperative verb headings, numbered peer steps): unnumbered
+  `Before you begin`, numbered steps (`1.`, `2.`, `3.`), nested alternatives
+  (`####`) under the step they belong to, verification, and `Next steps`.
+
+When a topic is small enough to stay on one page, keep that same boundary
+between unnumbered reference sections and numbered task steps:
 
 ````markdown
 # [Task or capability, for example: Platform API authorization for PEPs]
@@ -19,6 +30,8 @@ authorization vs. the Authorization Service's resource decisioning.]
 
 ```mermaid
 flowchart LR
+    accTitle: Platform request and endpoint authorization boundary
+    accDescr: The IdP issues a signed token to the client. The Platform validates the token and checks endpoint policy before forwarding the call to the target service RPC.
     IdP["IdP / IAM"] -->|Issues signed token| Client["PEP / SDK"]
     Client -->|Calls RPC with token| Authn["Platform: token validation"]
     Authn -->|Verified claims| Policy["Platform: endpoint policy"]
@@ -32,69 +45,66 @@ flowchart LR
 ## Defaults
 
 [Name the default mode/version. Distinguish compiled-in binary defaults from
-local quickstart fixtures.]
+local quickstart fixtures. Use a table for flat role or setting mappings.]
 
-| Setting | Default | Behavior |
+| Setting or default role | Policy role / default | Behavior |
 | --- | --- | --- |
 | `field_name` | `default_value` | Concise effect |
 
-[Default Mermaid diagram showing built-in mappings and fallback rules.]
-
 ## Configure [least-privilege / custom scenario]
+
+### Before you begin
+
+- [Prerequisite 1]
+- [Prerequisite 2]
+
+### 1. Choose the flow
+
+[Decision table or criteria for choosing an option.]
+
+### 2. Apply the configuration
 
 [State which config file this merges into and whether it extends, suppresses,
 or replaces built-in defaults.]
+
+#### Option A: [First path]
 
 ```yaml
 # Minimal valid snippet with placeholder secrets/URLs
 ```
 
-[Paired custom Mermaid diagram using the same orientation and stage labels as
-the default diagram, including any inherited fallback paths.]
+#### Option B: [Alternative path]
 
-## Verify effective behavior
+```yaml
+# Minimal valid snippet for the alternative path
+```
+
+### 3. Verify effective behavior
 
 1. **Positive check:** [expected allowed call or output]
 2. **Negative check:** [expected denied call proving least privilege]
+
+## Next steps
+
+- [Follow-up task or reference link]
 ````
 
-## 2. Paired default vs. custom Mermaid diagrams
+## 2. Choose tables vs. Mermaid diagrams
 
-Keep node categories, direction (`LR`), and edge verbs parallel between the
-built-in view and the customized view so the diff is visually obvious:
+Use a diagram only when spatial relationships, trust boundaries, or multi-party
+message order are clearer visually than in a table or YAML block:
 
-````markdown
-### Built-in mapping
+| Content shape | Preferred representation | Why |
+| --- | --- | --- |
+| Flat role or config mappings | Markdown table | Denser, easier to scan, and avoids repeating YAML or prose. |
+| Linear setup instructions | Numbered headings / list | Preserves prerequisite order and nested alternatives cleanly. |
+| Trust boundaries or multi-hop architecture | Mermaid `flowchart LR` with `accTitle` / `accDescr` | Separates external IdP, Platform enforcement, and target services at a glance. |
+| Multi-party token or protocol flows | Mermaid `sequenceDiagram` with `accTitle` / `accDescr` | Makes clear which credential or token crosses each boundary. |
 
-```mermaid
-flowchart LR
-    Admin["Token role: opentdf-admin"] -->|Default mapping| AdminRole["role:admin"]
-    AdminRole -->|Allows| All["All protected endpoints"]
-    Standard["Token role: opentdf-standard"] -->|Default mapping| StdRole["role:standard"]
-    StdRole -->|Allows| Read["Policy reads, decision RPCs, Rewrap"]
-    Any["Any authenticated caller"] -->|Fallback subject| Unknown["role:unknown"]
-    Unknown -->|Allows| Rewrap["KAS Rewrap"]
-```
-
-### Custom least-privilege PEP mapping
-
-```mermaid
-flowchart LR
-    Ops["Token role: corp-platform-ops"] -->|Custom mapping| AdminRole["role:admin"]
-    AdminRole -->|Allows| All["All protected endpoints"]
-    PEP["Token role: corp-pep-callers"] -->|Custom mapping| PEPRole["role:pep-decision"]
-    PEPRole -->|Allows| Decision["GetDecision"]
-    Any["Any authenticated caller"] -->|Fallback subject| Unknown["role:unknown"]
-    Unknown -->|Allows| Rewrap["KAS Rewrap"]
-```
-````
-
-Why this works:
-
-- Both diagrams flow left-to-right: **External token claim -> Policy role ->
-  Allowed endpoints**.
-- Retaining the `role:unknown` row in the custom diagram prevents operators
-  from assuming a custom `extension` removes built-in fallback access.
+When a default vs. custom flow diagram both earn their place (for example,
+comparing two routing topologies), keep node categories, direction (`LR`), and
+edge verbs parallel, and include inherited fallback paths so operators see the
+full effective state.
 
 ## 3. White-label naming and MDX portability rewrites
 

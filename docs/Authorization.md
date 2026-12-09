@@ -219,7 +219,7 @@ not add an audience.
    the same RPC, verify that the Platform denies `GetDecision` at the endpoint.
    A successful `GetDecision` call can still return `DECISION_DENY` for the
    evaluated entity.
-
+## Next steps
 ## Next steps
 
 - Use the [Authorization Service API reference][authz-api] to construct the

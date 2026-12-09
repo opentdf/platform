@@ -2,10 +2,10 @@
 
 Platform API authorization controls which endpoints an authenticated caller can
 invoke. A policy enforcement point (PEP) that only asks for access decisions
-needs permission to call its decision endpoint. It does not need platform
-administrator access. Map the roles or groups your identity provider (IdP)
-already issues; do not create `opentdf-admin` or `opentdf-standard` in your
-identity and access management (IAM) system.
+needs permission to call its decision endpoint. It does not need
+platform administrator access. Map the roles or groups your identity provider
+(IdP) already issues; do not create `opentdf-admin` or `opentdf-standard` in
+your identity and access management (IAM) system.
 
 Endpoint authorization decides whether a caller may invoke `GetDecision`; the
 [Authorization Service][authz-api] decides whether the entity in that request
@@ -33,19 +33,18 @@ flowchart LR
     Authz -->|Entity decision| PEP
 ```
 
-1. **Token issuance (IdP):** The IdP authenticates the user or OAuth client and
-   issues a signed access token. For issuer, audience, and token validation
-   settings, see [OpenID Connect configuration](./OIDC.md).
-2. **Subject extraction (Platform):** The Platform validates the token, then
-   builds Casbin v2 subjects from configured claims under `server.auth.policy`:
-   roles or groups (`groups_claim`, prefixed with `role:`), OAuth client ID
-   (`client_id_claim`, prefixed with `client:`), and username
-   (`username_claim`).
-3. **Policy evaluation (Casbin v2):** `g` rows map those subjects to policy
-   roles, and `p` rows grant RPC permissions to policy roles. For example,
-   `g, role:corp-platform-operators, role:admin` maps an existing upstream IAM
-   group to the Platform administrator role. Assign the PEP a separate policy
-   role with only the required endpoint permissions.
+1. The IdP authenticates the user or OAuth client and issues a signed access
+   token. For issuer, audience, and token validation settings, see
+   [OpenID Connect configuration](./OIDC.md).
+2. The Platform validates the token, then builds Casbin v2 policy subjects from
+   configured claims under `server.auth.policy`: a username (`username_claim`),
+   roles or groups (`groups_claim`, prefixed with `role:`), and an OAuth client
+   ID (`client_id_claim`, prefixed with `client:`).
+3. In Casbin, `g` rows map subjects to policy roles and `p` rows grant permissions
+   to those roles. For example, `g, role:corp-platform-operators, role:admin`
+   maps an existing upstream IAM group to the Platform administrator role. Use a
+   group whose members should have full platform access. Assign the PEP a
+   separate role with only the required endpoint permissions.
 
 ## Defaults
 
@@ -57,8 +56,7 @@ API version.
 For claim settings and their defaults, see the
 [endpoint authorization configuration reference](./Configuring.md#casbin-endpoint-authorization).
 
-The built-in Casbin v2 policy maps these default token role values to endpoint
-permissions:
+The built-in Casbin v2 policy maps default role values to endpoint permissions:
 
 | Default token role value | Policy role | Endpoint permissions |
 | --- | --- | --- |
@@ -68,30 +66,30 @@ permissions:
 
 `opentdf-admin` and `opentdf-standard` are built-in default token role values,
 not roles the Platform creates or requires in your IdP. In production, do not
-create `opentdf-*` roles in your IAM system. Map your existing upstream IAM
-roles or groups to `role:admin`, `role:standard`, or a custom policy role using
+create `opentdf-*` roles in your IAM system; map your existing upstream IAM
+roles or groups to `role:admin`, `role:standard`, or a custom policy role in
 `server.auth.policy.extension` (or replace the built-in policy with
 `server.auth.policy.csv` to remove the default `opentdf-*` mappings altogether).
 The [local quickstart][quickstart] provisions sample Keycloak roles and accounts
 separately. There is no built-in PEP-specific role.
 
-The `role:unknown` fallback applies to every authenticated caller, even when the
-token contains a mapped role. Permission to call `Rewrap` does not guarantee key
-release; KAS still checks whether it can release the key. Public discovery,
-health check, and KAS public-key endpoints are handled separately.
+The fallback applies even when the token contains a mapped role. Permission to
+call `Rewrap` does not guarantee key release; KAS still checks whether it can
+release the key. Public discovery, health check, and KAS public-key endpoints
+are handled separately.
 
-See the exact [Casbin v2 policy][v2-policy] for every built-in rule.
+See the exact [Casbin v2 policy][v2-policy].
 
 ## Configure a least-privilege PEP
 
 ### Before you begin
 
-- Identify the RPCs your PEP needs to call.
+- Identify the APIs your PEP needs to call.
 - Confirm your deployment sets `server.auth.policy.version: v2`. If you are
   migrating from deprecated Casbin v1 rules, review the
   [Casbin migration guidance](../service/internal/auth/README.md#moving-from-authz-v1-to-v2-policy)
-  first.
-- Identify the role or client ID claim your IdP includes in the access token.
+  before changing the configuration.
+- Identify the role or client ID claim your IdP will issue in the access token.
   For token validation and claim settings, see
   [OpenID Connect configuration](./OIDC.md#relevant-oidc-concepts-in-opentdf).
 
@@ -115,16 +113,16 @@ and audience settings for your deployment.
 
 Replace the example upstream IAM role values (`corp-platform-operators`,
 `corp-tdf-users`, and `corp-decision-callers`) and client ID (`reports-pep`)
-with the values your IdP already issues. The `role:pep-decision` policy role is
-defined by the configuration; it does not need to exist in your IdP.
+with the values your IdP actually issues. The `role:pep-decision` policy role
+is defined by the configuration; it does not need to exist in your IdP.
 
 #### Client credentials: map existing IAM roles
 
 Register a confidential client for the backend PEP. Assign its service account
 the existing `corp-decision-callers` role and configure the IdP to include that
-role in the **access token** issued by the client credentials grant. The PEP
-uses its client ID and secret at the IdP's token endpoint, then presents the
-access token to the Platform. If your IdP emits roles in `groups` instead of
+role in the **access token** issued by the client credentials grant. The PEP uses
+its client ID and secret at the IdP's token endpoint, then presents the access
+token to the Platform. If your IdP emits the role in `groups` instead of
 `realm_access.roles`, set `groups_claim: groups`.
 
 ```yaml
@@ -140,32 +138,23 @@ server:
         p, role:pep-decision, /authorization.v2.AuthorizationService/GetDecision, *, allow
 ```
 
-Casbin v2 prefixes IAM role subjects with `role:` and client subjects with
-`client:`. Its `p` rows use the full gRPC method path (with a leading `/`) and a
-resource-dimensions column (`*` here).
-
-In v2, `extension` appends rules to the built-in policy, so the default
-`opentdf-admin`, `opentdf-standard`, and `role:unknown` rules remain active.
-Also check for literal token role values such as `admin` or `standard`, which
-produce `role:admin` and `role:standard` and match the built-in policy roles
-directly.
-
-To restrict the PEP strictly to `GetDecision` at protected endpoints—or to
-remove the default `opentdf-*` mappings and `role:unknown` `Rewrap` fallback
-entirely—replace the base policy with `server.auth.policy.csv`. Copy only the
-grants your deployment requires, omit `role:unknown` and the `opentdf-*` `g`
-rows, and grant `Rewrap` explicitly to callers that still need it.
+In Casbin v2, `extension` appends rules to the built-in policy rather than
+suppressing the default `opentdf-admin`, `opentdf-standard`, and `role:unknown`
+mappings. The example adds only `GetDecision` for `role:pep-decision`; it still
+retains base permissions such as `Rewrap` through `role:unknown`.
 
 #### Authorization code with PKCE: distinguish the user from the PEP
 
 With Proof Key for Code Exchange (PKCE), the user signs in and the OAuth client
 redeems the authorization code with a verifier. The resulting access token
-represents the user; it does not inherit roles from a PEP service account.
+represents the user. It does not inherit roles from the PEP's service account.
 
-Rather than granting `GetDecision` broadly to user groups, you can grant it to
-tokens issued to a dedicated PEP client. For example, a user token with `sub`
-identifying the user and `azp: reports-pep` produces the endpoint-policy subject
-`client:reports-pep`.
+You can grant `GetDecision` to tokens issued to a dedicated
+PEP client. For example, a user token with `sub` identifying the user and
+`azp: reports-pep` produces the endpoint-policy subject `client:reports-pep`.
+The rule also matches a client credentials token with that `azp` value. It matches
+the OAuth client claim regardless of the grant type or the user's group membership.
+Limit who can obtain tokens for that client in the IdP.
 
 ```yaml
 server:
@@ -181,19 +170,28 @@ server:
         p, role:pep-decision, /authorization.v2.AuthorizationService/GetDecision, *, allow
 ```
 
-The `client:reports-pep` rule matches any token carrying `azp: reports-pep`
-regardless of the grant type or the user's group membership. Limit who can
-obtain tokens for that client in your IdP.
+Casbin v2 uses `role:` on IAM role subjects and `client:` on client subjects. Its
+`p` rows use the full RPC path and a resource-dimensions column (`*` here). Its
+`extension` keeps the built-in mappings. Check for role claim values such as
+`admin` or `standard`, which also match the built-in policy roles directly.
+
+To restrict the PEP to `GetDecision` at protected endpoints, account for
+permissions from all of its token claims and from the base policy. For example,
+to remove the built-in `opentdf-*` mappings or the `Rewrap` grant for every
+authenticated caller, replace the base policy with `server.auth.policy.csv`,
+omit the `opentdf-*` and `role:unknown` rules, and grant `Rewrap` explicitly to
+the callers that still need it. Retain the permissions and mappings needed by
+other clients and operators.
 
 #### Token exchange: call the Platform on behalf of a user
 
-Use [OAuth token exchange (RFC 8693)][rfc8693] when your backend needs a new
-access token for the Platform on behalf of a user, for example when the original
-access token is intended for another audience. The PEP authenticates to the IdP
-with its exchange client credentials and submits the original user access token
-as `subject_token`. The IdP decides whether to allow the exchange and which
-claims, scopes, and audience to issue. The following sequence shows which token
-the PEP uses at each boundary:
+Use [OAuth token exchange (RFC 8693)][rfc8693] when your backend needs a new access
+token for the Platform on behalf of a user, for example when the original access
+token is intended for another audience. The PEP authenticates to the IdP with its
+exchange client credentials and submits the original user access token as
+`subject_token`. The IdP decides whether to allow the exchange and which claims,
+scopes, and audience to issue. The following sequence shows which token the PEP
+uses at each boundary:
 
 ```mermaid
 sequenceDiagram
@@ -209,35 +207,35 @@ sequenceDiagram
     PEP->>Platform: GetDecision with the new access token
 ```
 
-With the [Go SDK](../sdk/README.md), configure `sdk.WithClientCredentials` for
-the exchange client and `sdk.WithTokenExchange` for the subject token and any
-audience parameters your IdP requires. Together these options select the token
-exchange grant. Check that the new token's `aud` includes the audience the
-Platform expects and that the token contains the role claim or client ID used by
-your policy. For example, if the IdP issues `azp: reports-pep` on the new token,
-the `client:reports-pep` mapping above applies. The exchange client's
-service-account roles are not automatically copied onto the new token.
+With the [Go SDK](../sdk/README.md), configure `sdk.WithClientCredentials` for the
+exchange client and `sdk.WithTokenExchange` for the subject token and any audience
+parameters your IdP requires. Together these options select the token exchange
+grant. Check that the new token's `aud` includes the audience the Platform expects
+and that the token contains the role claim or client ID used by your policy. For
+example, if the IdP issues `azp: reports-pep` on the new token, the v2
+`client:reports-pep` mapping above applies. The exchange client's service-account
+roles are not automatically copied onto the new token.
 
 Enable [Keycloak standard token exchange][keycloak-exchange] on the confidential
 requester client. When another client obtained the subject token, its audience
 must include the requester. Configure the requester's client scopes and audience
-mappings so the exchanged token includes the Platform audience. Keycloak's
-optional `audience` request parameter filters available audiences by client ID;
-it does not add an audience.
+mappings so the exchanged token includes the Platform audience. Keycloak's optional
+`audience` request parameter filters available audiences by client ID; it does
+not add an audience.
 
 ### 3. Verify effective permissions
 
-1. Inspect the actual access token claims in a test environment. Check the
-   issuer, audience, configured role claim, and, for a client rule, the string
-   client ID claim. Avoid logging the token itself.
+1. Inspect the actual access token claims in a test environment. Check the issuer,
+   audience, configured role claim, and, for a v2 client rule, the string client
+   ID claim. Avoid logging the token itself.
 2. With the PEP token, verify that the decision RPC returns a decision and that
    the Platform denies an unrelated protected RPC, such as a policy write. Check
    every subject in the token for other grants, including the built-in `Rewrap`
    rule.
-3. With a token lacking the mapped IAM role or client ID and any other grants
-   for the same RPC, verify that the Platform denies `GetDecision` at the
-   endpoint. A successful `GetDecision` call can still return `DECISION_DENY`
-   for the evaluated entity.
+3. With a token lacking the mapped IAM role or client ID and any other grants for
+   the same RPC, verify that the Platform denies `GetDecision` at the endpoint.
+   A successful `GetDecision` call can still return `DECISION_DENY` for the
+   evaluated entity.
 
 ## Next steps
 

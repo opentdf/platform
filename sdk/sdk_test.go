@@ -488,7 +488,7 @@ func TestSDK_WithClientAuthMethod(t *testing.T) {
 			sdk.WithClientCredentials("myid", "mysecret", nil),
 			sdk.WithClientAuthMethod(oauth.ClientAuthMethod("bogus")),
 		)
-		require.Error(t, err)
+		require.ErrorIs(t, err, oauth.ErrUnsupportedClientAuthMethod)
 	})
 }
 

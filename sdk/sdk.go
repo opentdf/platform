@@ -384,7 +384,7 @@ func buildIDPTokenSourceFromJWK(c *config, key jwk.Key) (auth.AccessTokenSource,
 	if c.clientAuthMethod != "" &&
 		c.clientAuthMethod != oauth.ClientAuthMethodBasic &&
 		c.clientAuthMethod != oauth.ClientAuthMethodPost {
-		return nil, fmt.Errorf("unsupported client auth method: %q", c.clientAuthMethod)
+		return nil, fmt.Errorf("%w: %q", oauth.ErrUnsupportedClientAuthMethod, c.clientAuthMethod)
 	}
 	var creds oauth.ClientCredentials
 	if c.clientCredentials != nil {

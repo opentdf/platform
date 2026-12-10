@@ -46,9 +46,9 @@ server:
     enabled: true
     dpop:
       enforce: false
-    # Matches the authentik OAuth2 provider's client_id (emitted in the JWT aud claim).
-    audience: "opentdf"
-    # Matches the authentik application's per-provider OIDC issuer (note trailing slash).
+    # Matches the aud claim emitted by the opentdf scope mapping (same as Keycloak's customAudMapper).
+    audience: "http://localhost:8080"
+    # Discovers OIDC metadata and JWKS from the opentdf provider (global issuer mode shares iss across opentdf, opentdf-sdk, and cli-client).
     issuer: "http://localhost:9000/application/o/opentdf/"
     policy:
       username_claim: preferred_username

@@ -57,5 +57,9 @@ From the repository root:
 To customize users, groups, or claims, edit [`blueprints/opentdf-blueprint.yaml`](./blueprints/opentdf-blueprint.yaml) (mounted into the authentik containers at `/blueprints/custom`).
 
 - Platform settings live in [`opentdf-authentik.yaml`](./opentdf-authentik.yaml) (`services.entityresolution.mode: claims`, `server.auth.issuer`, `server.auth.audience`, `server.auth.policy.groups_claim`, `server.auth.policy.client_id_claim`).
+- The blueprint provisions three OAuth2 providers sharing `issuer_mode: global` and `aud: http://localhost:8080`:
+  - `opentdf` (confidential M2M client)
+  - `opentdf-sdk` (confidential client configured with `jwt_federation_providers: [opentdf]` for RFC 8693 token exchange)
+  - `cli-client` (public PKCE client for `otdfctl auth login --client-id cli-client`)
 - `server.auth.dpop.enforce` is `false` in this example; verify DPoP support separately if your deployment enforces sender-constrained tokens.
 - For full configuration options, see [Platform Configuration](../../../docs/Configuring.md).

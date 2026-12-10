@@ -158,14 +158,14 @@ func listKasGrants(cmd *cobra.Command, args []string) {
 	}
 
 	rows := []table.Row{}
-	t := cli.NewTable(
+	cols := []table.Column{
 		// columns should be kas id, kas uri, type, id, fqn
 		table.NewFlexColumn("kas_id", "KAS ID", cli.FlexColumnWidthThree),
 		table.NewFlexColumn("kas_uri", "KAS URI", cli.FlexColumnWidthThree),
 		table.NewFlexColumn("grant_type", "Assigned To", cli.FlexColumnWidthOne),
 		table.NewFlexColumn("id", "Granted Object ID", cli.FlexColumnWidthThree),
 		table.NewFlexColumn("fqn", "Granted Object FQN", cli.FlexColumnWidthThree),
-	)
+	}
 
 	for _, g := range grants {
 		grantedKasID := g.GetKeyAccessServer().GetId()
@@ -198,7 +198,7 @@ func listKasGrants(cmd *cobra.Command, args []string) {
 			}))
 		}
 	}
-	t = t.WithRows(rows)
+	t := cli.NewTableWithRows(cols, rows)
 	t = cli.WithListPaginationFooter(t, page)
 
 	// Do not supporting printing the 'get --id=...' helper message as grants are atypical

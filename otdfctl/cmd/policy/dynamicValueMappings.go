@@ -114,7 +114,7 @@ func policyListDynamicValueMappings(cmd *cobra.Command, args []string) {
 		cli.ExitWithError("Failed to list dynamic value mappings", err)
 	}
 
-	t := cli.NewTable(
+	cols := []table.Column{
 		cli.NewUUIDColumn(),
 		table.NewFlexColumn("namespace", "Namespace", cli.FlexColumnWidthFour),
 		table.NewFlexColumn("attr_definition_fqn", "Attribute Definition FQN", cli.FlexColumnWidthFour),
@@ -122,7 +122,7 @@ func policyListDynamicValueMappings(cmd *cobra.Command, args []string) {
 		table.NewFlexColumn("operator", "Resolver Operator", cli.FlexColumnWidthTwo),
 		table.NewFlexColumn("actions", "Actions", cli.FlexColumnWidthTwo),
 		table.NewFlexColumn("subject_condition_set_id", "Subject Condition Set: Id", cli.FlexColumnWidthFour),
-	)
+	}
 	rows := []table.Row{}
 	for _, dvm := range resp.GetDynamicValueMappings() {
 		actionsJSON, err := json.Marshal(dvm.GetActions())
@@ -139,7 +139,7 @@ func policyListDynamicValueMappings(cmd *cobra.Command, args []string) {
 			"subject_condition_set_id": dvm.GetSubjectConditionSet().GetId(),
 		}))
 	}
-	t = t.WithRows(rows)
+	t := cli.NewTableWithRows(cols, rows)
 	t = cli.WithListPaginationFooter(t, resp.GetPagination())
 	common.HandleSuccess(cmd, "", t, resp)
 }

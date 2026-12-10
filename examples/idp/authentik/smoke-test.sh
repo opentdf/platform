@@ -27,8 +27,8 @@ ATTR_VALUE="${ATTR_VALUE:-finance}"
 ATTR_FQN="https://${NAMESPACE}/attr/${ATTR_NAME}/value/${ATTR_VALUE}"
 
 # Local development app-password tokens defined in blueprints/opentdf-blueprint.yaml.
-ADMIN_USER="${ADMIN_USER:-opentdf-admin}"
-ADMIN_TOKEN="${ADMIN_TOKEN:-opentdf-admin-secret}"
+ADMIN_USER="${ADMIN_USER:-opentdf}"
+ADMIN_TOKEN="${ADMIN_TOKEN:-secret}"
 ALICE_USER="${ALICE_USER:-alice}"
 ALICE_TOKEN="${ALICE_TOKEN:-alice-secret}"
 BOB_USER="${BOB_USER:-bob}"

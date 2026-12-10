@@ -1,12 +1,19 @@
 # authentik blueprint for OpenTDF Platform local development and integration demo.
 #
-# Provisions:
-#   - Groups: opentdf-admin, opentdf-standard
-#   - Users (with app passwords for OAuth2 client_credentials M2M auth):
-#       - opentdf-admin (groups: opentdf-admin, opentdf-standard; department: finance)
-#       - alice         (groups: opentdf-standard; department: finance)   -> allowed decrypt
-#       - bob           (groups: opentdf-standard; department: marketing) -> denied decrypt
-#   - Custom OAuth2 scope mapping ("opentdf") emitting department + azp claims
+# Mirrors the test fixture identities from service/cmd/keycloak_data.yaml so
+# `go run ./service provision fixtures` works identically against authentik +
+# Claims ERS, plus an allow/deny pair (alice vs bob) for smoke-test.sh:
+#
+#   - Groups: opentdf-admin, opentdf-standard, mygroup
+#   - Fixture principals (matching keycloak_data.yaml / policy_fixtures.yaml):
+#       - sample-user  (groups: opentdf-admin, mygroup; superhero_name=[thor], superhero_group=[avengers])
+#       - opentdf      (groups: opentdf-admin; M2M admin service account)
+#       - opentdf-sdk  (groups: opentdf-standard; clientId=opentdf-sdk)
+#   - Allow/deny demo principals (used by smoke-test.sh):
+#       - alice        (groups: opentdf-standard; department=finance)   -> allowed decrypt
+#       - bob          (groups: opentdf-standard; department=marketing) -> denied decrypt
+#   - Custom OAuth2 scope mapping ("opentdf") emitting groups, attributes,
+#     clientId, and department claims
 #   - OAuth2/OIDC Provider + Application ("opentdf") signed asymmetrically with RSA
 #     so OpenTDF validates tokens via JWKS.
 #
@@ -18,7 +25,7 @@ metadata:
     blueprints.goauthentik.io/instantiate: "true"
 
 entries:
-  # --- Groups ---
+  # --- Groups (mirrors keycloak_data.yaml custom_realm_roles + custom_groups) ---
   - model: authentik_core.group
     id: group-opentdf-admin
     state: present
@@ -35,23 +42,71 @@ entries:
     attrs:
       is_superuser: false
 
-  # --- Users ---
-  - model: authentik_core.user
-    id: user-opentdf-admin
+  - model: authentik_core.group
+    id: group-mygroup
     state: present
     identifiers:
-      username: opentdf-admin
+      name: mygroup
     attrs:
-      name: OpenTDF Admin
-      email: admin@opentdf.local
-      password: changeme
+      is_superuser: false
+      attributes:
+        mygroupattribute:
+          - mygroupvalue
+
+  # --- Fixture users (mirrors keycloak_data.yaml) ---
+  - model: authentik_core.user
+    id: user-sample-user
+    state: present
+    identifiers:
+      username: sample-user
+    attrs:
+      name: sample user
+      email: sampleuser@sample.com
+      password: testuser123
+      is_active: true
+      groups:
+        - !KeyOf group-opentdf-admin
+        - !KeyOf group-mygroup
+      attributes:
+        superhero_name:
+          - thor
+        superhero_group:
+          - avengers
+        department: finance
+
+  - model: authentik_core.user
+    id: user-opentdf
+    state: present
+    identifiers:
+      username: opentdf
+    attrs:
+      name: OpenTDF Admin Service Account
+      email: opentdf@opentdf.local
+      password: secret
       is_active: true
       groups:
         - !KeyOf group-opentdf-admin
         - !KeyOf group-opentdf-standard
       attributes:
+        clientId: opentdf
         department: finance
 
+  - model: authentik_core.user
+    id: user-opentdf-sdk
+    state: present
+    identifiers:
+      username: opentdf-sdk
+    attrs:
+      name: OpenTDF SDK Service Account
+      email: opentdf-sdk@opentdf.local
+      password: secret
+      is_active: true
+      groups:
+        - !KeyOf group-opentdf-standard
+      attributes:
+        clientId: opentdf-sdk
+
+  # --- Allow/deny demo users (used by smoke-test.sh) ---
   - model: authentik_core.user
     id: user-alice
     state: present
@@ -86,13 +141,35 @@ entries:
   - model: authentik_core.token
     state: present
     identifiers:
-      identifier: opentdf-admin-m2m
+      identifier: opentdf-m2m
     attrs:
-      user: !KeyOf user-opentdf-admin
+      user: !KeyOf user-opentdf
       intent: app_password
       expiring: false
-      key: opentdf-admin-secret
-      description: Local dev M2M token for opentdf-admin
+      key: secret
+      description: Local dev M2M token for opentdf admin service account
+
+  - model: authentik_core.token
+    state: present
+    identifiers:
+      identifier: opentdf-sdk-m2m
+    attrs:
+      user: !KeyOf user-opentdf-sdk
+      intent: app_password
+      expiring: false
+      key: secret
+      description: Local dev M2M token for opentdf-sdk service account
+
+  - model: authentik_core.token
+    state: present
+    identifiers:
+      identifier: sample-user-m2m
+    attrs:
+      user: !KeyOf user-sample-user
+      intent: app_password
+      expiring: false
+      key: testuser123
+      description: Local dev M2M token for sample-user fixture
 
   - model: authentik_core.token
     state: present
@@ -124,12 +201,23 @@ entries:
       name: "OpenTDF Authorization Claims"
     attrs:
       scope_name: opentdf
-      description: Emits department attribute for OpenTDF claims ERS subject mappings
+      description: Emits groups, fixture attributes, clientId, and department for OpenTDF Claims ERS
       expression: |
-        return {
-            "department": request.user.attributes.get("department", ""),
+        claims = {
             "groups": [group.name for group in request.user.ak_groups.all()],
         }
+        attrs = {}
+        if request.user.attributes.get("superhero_name"):
+            attrs["superhero_name"] = request.user.attributes["superhero_name"]
+        if request.user.attributes.get("superhero_group"):
+            attrs["superhero_group"] = request.user.attributes["superhero_group"]
+        if attrs:
+            claims["attributes"] = attrs
+        if request.user.attributes.get("department"):
+            claims["department"] = request.user.attributes["department"]
+        if request.user.attributes.get("clientId"):
+            claims["clientId"] = request.user.attributes["clientId"]
+        return claims
 
   # --- OAuth2/OIDC Provider ---
   - model: authentik_providers_oauth2.oauth2provider

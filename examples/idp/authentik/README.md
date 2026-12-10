@@ -13,15 +13,17 @@ The declarative authentik blueprint in [`blueprints/opentdf-blueprint.yaml`](./b
   - Issuer: `http://localhost:9000/application/o/opentdf/`
   - Audience (`client_id`): `opentdf`
   - Asymmetric RSA signing key (`authentik Self-signed Certificate`) so OpenTDF verifies access tokens via JWKS
-- **Custom scope mapping (`opentdf`)** emitting `department` and `groups` claims in the signed JWT access token
-- **Groups**: `opentdf-admin`, `opentdf-standard`
+- **Groups**: `opentdf-admin`, `opentdf-standard`, `mygroup` (mirrors `service/cmd/keycloak_data.yaml`)
+- **Custom scope mapping (`opentdf`)** emitting `groups`, `attributes` (`superhero_name`, `superhero_group`), `clientId`, and `department` claims so both `go run ./service provision fixtures` and the smoke test work identically to Keycloak
 - **Principals** (with app-password tokens for `client_credentials` M2M authentication):
 
-| Principal | Groups | `department` claim | Expected result |
+| Principal | Groups | Fixture / demo claims | Expected result |
 | --- | --- | --- | --- |
-| `opentdf-admin` | `opentdf-admin`, `opentdf-standard` | `finance` | Can manage OpenTDF policy |
-| `alice` | `opentdf-standard` | `finance` | **Allowed** to decrypt finance TDF |
-| `bob` | `opentdf-standard` | `marketing` | **Denied** decrypt of finance TDF |
+| `opentdf` | `opentdf-admin`, `opentdf-standard` | `clientId: opentdf`, `department: finance` | Admin service account (matches Keycloak `opentdf` client) |
+| `opentdf-sdk` | `opentdf-standard` | `clientId: opentdf-sdk` | Standard service account (matches `policy_fixtures.yaml` `subject_condition_sdk_client`) |
+| `sample-user` | `opentdf-admin`, `mygroup` | `attributes.superhero_name: [thor]`, `attributes.superhero_group: [avengers]` | Mirrors Keycloak `sample-user` (matches `policy_fixtures.yaml` `subject_condition_set1`) |
+| `alice` | `opentdf-standard` | `department: finance` | **Allowed** to decrypt finance TDF in `smoke-test.sh` |
+| `bob` | `opentdf-standard` | `department: marketing` | **Denied** decrypt of finance TDF in `smoke-test.sh` |
 
 In authentik, per-principal `client_credentials` authentication encodes `<username>:<app_password>` in Base64 as the `client_secret` (see [authentik M2M docs](https://docs.goauthentik.io/add-secure-apps/providers/oauth2/machine_to_machine/)).
 

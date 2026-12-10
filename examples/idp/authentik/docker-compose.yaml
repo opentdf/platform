@@ -1,0 +1,98 @@
+# Self-contained local development stack for running OpenTDF Platform with authentik
+# instead of Keycloak.
+#
+# Services:
+#   - authentik-db:     PostgreSQL 16 backing authentik
+#   - authentik-server: authentik HTTP/OIDC server on http://localhost:9000
+#   - authentik-worker: authentik background worker (applies blueprints/opentdf-blueprint.yaml)
+#   - opentdf-db:       PostgreSQL 15 backing OpenTDF Platform on localhost:5432
+#
+# Usage:
+#   docker compose -f examples/idp/authentik/docker-compose.yaml up -d
+
+services:
+  authentik-db:
+    image: docker.io/library/postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: authentik
+      POSTGRES_USER: authentik
+      POSTGRES_PASSWORD: authentik-dev-password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -d $${POSTGRES_DB} -U $${POSTGRES_USER}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    volumes:
+      - authentik_db:/var/lib/postgresql/data
+
+  authentik-server:
+    image: ghcr.io/goauthentik/server:2026.11.0
+    command: server
+    restart: unless-stopped
+    depends_on:
+      authentik-db:
+        condition: service_healthy
+    environment:
+      AUTHENTIK_POSTGRESQL__HOST: authentik-db
+      AUTHENTIK_POSTGRESQL__NAME: authentik
+      AUTHENTIK_POSTGRESQL__USER: authentik
+      AUTHENTIK_POSTGRESQL__PASSWORD: authentik-dev-password
+      AUTHENTIK_SECRET_KEY: opentdf-dev-only-authentik-secret-key-do-not-use-in-prod
+      AUTHENTIK_ERROR_REPORTING__ENABLED: "false"
+      AUTHENTIK_BOOTSTRAP_PASSWORD: changeme
+      AUTHENTIK_BOOTSTRAP_EMAIL: akadmin@localhost
+    ports:
+      - "${AUTHENTIK_PORT_HTTP:-9000}:9000"
+    shm_size: 512mb
+    healthcheck:
+      test: ["CMD", "ak", "healthcheck"]
+      interval: 10s
+      timeout: 10s
+      retries: 15
+      start_period: 30s
+    volumes:
+      - ./blueprints:/blueprints/custom:ro
+
+  authentik-worker:
+    image: ghcr.io/goauthentik/server:2026.11.0
+    command: worker
+    restart: unless-stopped
+    depends_on:
+      authentik-db:
+        condition: service_healthy
+      authentik-server:
+        condition: service_healthy
+    environment:
+      AUTHENTIK_POSTGRESQL__HOST: authentik-db
+      AUTHENTIK_POSTGRESQL__NAME: authentik
+      AUTHENTIK_POSTGRESQL__USER: authentik
+      AUTHENTIK_POSTGRESQL__PASSWORD: authentik-dev-password
+      AUTHENTIK_SECRET_KEY: opentdf-dev-only-authentik-secret-key-do-not-use-in-prod
+      AUTHENTIK_ERROR_REPORTING__ENABLED: "false"
+    shm_size: 512mb
+    volumes:
+      - ./blueprints:/blueprints/custom:ro
+
+  opentdf-db:
+    image: docker.io/library/postgres:15-alpine
+    restart: unless-stopped
+    user: postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: changeme
+      POSTGRES_DB: opentdf
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d opentdf"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    ports:
+      - "${OPENTDF_DB_PORT:-5432}:5432"
+    volumes:
+      - opentdf_db:/var/lib/postgresql/data
+
+volumes:
+  authentik_db:
+  opentdf_db:

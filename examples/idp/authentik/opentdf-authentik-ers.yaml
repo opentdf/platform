@@ -1,0 +1,101 @@
+# OpenTDF Platform configuration using Multi-Strategy ERS with the authentik provider.
+#
+# Unlike mode: claims (which only reads claims already present in the caller's JWT),
+# this configuration queries authentik's /api/v3/core/users/ REST API out-of-band,
+# enabling entity resolution by username/email/uuid (matching Keycloak ERS capabilities).
+#
+# Local development configuration only — do not use these keys or credentials in production.
+
+logger:
+  level: debug
+  type: text
+  output: stderr
+
+db:
+  host: localhost
+  port: 5432
+  user: postgres
+  password: changeme
+  database: opentdf
+  sslmode: disable
+
+services:
+  kas:
+    registered_kas_uri: http://localhost:8080
+    key_management: false
+    root_key: a8c4824daafcfa38ed0d13002e92b08720e6c4fcee67d52e954c1a6e045907d1 # Local dev only
+    keyring:
+      - kid: e1
+        alg: ec:secp256r1
+      - kid: e1
+        alg: ec:secp256r1
+        legacy: true
+      - kid: r1
+        alg: rsa:2048
+      - kid: r1
+        alg: rsa:2048
+        legacy: true
+
+  entityresolution:
+    mode: multi-strategy
+    failure_strategy: continue
+    providers:
+      authentik_idp:
+        type: authentik
+        connection:
+          base_url: http://localhost:9000
+          api_token: opentdf-ers-api-token
+          timeout: 10s
+      jwt_claims:
+        type: claims
+    mapping_strategies:
+      - name: authentik_user_lookup
+        entity_type: subject
+        provider: authentik_idp
+        input_mapping:
+          - jwt_claim: preferred_username
+            parameter: username
+            required: false
+          - jwt_claim: email
+            parameter: email
+            required: false
+        output_mapping:
+          - source_claim: username
+            claim_name: username
+          - source_claim: email
+            claim_name: email
+          - source_claim: groups
+            claim_name: groups
+          - source_claim: attributes
+            claim_name: attributes
+          - source_claim: attributes.department
+            claim_name: department
+          - source_claim: attributes.clientId
+            claim_name: clientId
+      - name: jwt_fallback
+        entity_type: subject
+        provider: jwt_claims
+        output_mapping:
+          - source_claim: department
+            claim_name: department
+          - source_claim: groups
+            claim_name: groups
+
+server:
+  public_hostname: localhost
+  port: 8080
+  tls:
+    enabled: false
+  auth:
+    enabled: true
+    dpop:
+      enforce: false
+    audience: "http://localhost:8080"
+    issuer: "http://localhost:9000/application/o/opentdf/"
+    policy:
+      username_claim: preferred_username
+      groups_claim: groups
+      client_id_claim: aud
+      extension: |
+        g, opentdf-admin, role:admin
+        g, opentdf-standard, role:standard

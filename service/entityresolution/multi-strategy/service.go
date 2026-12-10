@@ -3,7 +3,9 @@ package multistrategy
 import (
 	"context"
 	"log/slog"
+	"time"
 
+	"github.com/opentdf/platform/service/entityresolution/multi-strategy/providers/authentik"
 	"github.com/opentdf/platform/service/entityresolution/multi-strategy/providers/claims"
 	"github.com/opentdf/platform/service/entityresolution/multi-strategy/providers/ldap"
 	"github.com/opentdf/platform/service/entityresolution/multi-strategy/providers/sql"
@@ -310,6 +312,10 @@ func initializeProviders(ctx context.Context, logger *logger.Logger, registry *P
 			ldapConfig := parseLDAPConfig(config.Connection)
 			provider, err = ldap.NewProvider(ctx, name, ldapConfig)
 
+		case "authentik":
+			authentikConfig := parseAuthentikConfig(config.Connection)
+			provider, err = authentik.NewProvider(name, authentikConfig)
+
 		default:
 			return types.NewConfigurationError(
 				"unknown provider type: "+config.Type,
@@ -408,6 +414,31 @@ func parseLDAPConfig(connectionConfig map[string]interface{}) ldap.Config {
 	}
 	if bindPassword, ok := connectionConfig["bind_password"].(string); ok {
 		config.BindPassword = bindPassword
+	}
+	if desc, ok := connectionConfig["description"].(string); ok {
+		config.Description = desc
+	}
+
+	return config
+}
+
+// parseAuthentikConfig converts generic connection config to authentik-specific config.
+func parseAuthentikConfig(connectionConfig map[string]interface{}) authentik.Config {
+	config := authentik.DefaultConfig()
+
+	if baseURL, ok := connectionConfig["base_url"].(string); ok {
+		config.BaseURL = baseURL
+	}
+	if apiToken, ok := connectionConfig["api_token"].(string); ok {
+		config.APIToken = apiToken
+	}
+	if timeoutStr, ok := connectionConfig["timeout"].(string); ok && timeoutStr != "" {
+		if d, err := time.ParseDuration(timeoutStr); err == nil {
+			config.Timeout = d
+		}
+	}
+	if skipVerify, ok := connectionConfig["skip_verify"].(bool); ok {
+		config.SkipVerify = skipVerify
 	}
 	if desc, ok := connectionConfig["description"].(string); ok {
 		config.Description = desc

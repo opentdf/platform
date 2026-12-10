@@ -40,6 +40,9 @@ const (
 	ClientAuthMethodPost ClientAuthMethod = "client_secret_post"
 )
 
+// ErrUnsupportedClientAuthMethod is returned when a ClientAuthMethod value is not recognized.
+var ErrUnsupportedClientAuthMethod = errors.New("unsupported client auth method")
+
 type ClientCredentials struct {
 	ClientAuth interface{}      // the supported types for this are a JWK (implying jwt-bearer auth) or a string (implying client secret auth)
 	ClientID   string           // OAuth2 client identifier
@@ -125,7 +128,7 @@ func setClientAuth(cc ClientCredentials, formData *url.Values, req *http.Request
 			formData.Set("client_id", cc.ClientID)
 			formData.Set("client_secret", ca)
 		default:
-			return fmt.Errorf("unsupported client auth method: %q", cc.AuthMethod)
+			return fmt.Errorf("%w: %q", ErrUnsupportedClientAuthMethod, cc.AuthMethod)
 		}
 	case jwk.Key:
 		signedToken, err := getSignedToken(cc.ClientID, tokenEndpoint, ca)

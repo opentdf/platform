@@ -3,6 +3,7 @@ package oauth
 import (
 	"crypto/rand"
 	"crypto/rsa"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -249,8 +250,8 @@ func TestGetAccessTokenRequest_ClientAuthMethod(t *testing.T) {
 			},
 			&raw,
 		)
-		if err == nil {
-			t.Fatal("expected error for unsupported client auth method, got nil")
+		if !errors.Is(err, ErrUnsupportedClientAuthMethod) {
+			t.Fatalf("got error %v, want %v", err, ErrUnsupportedClientAuthMethod)
 		}
 	})
 }

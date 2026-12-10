@@ -492,6 +492,36 @@ func TestSDK_WithClientAuthMethod(t *testing.T) {
 	})
 }
 
+func TestSDK_WithDPoPDisabled(t *testing.T) {
+	idpCfg := sdk.WithPlatformConfiguration(sdk.PlatformConfiguration{
+		"idp": map[string]interface{}{
+			"issuer":                 "https://example.org",
+			"authorization_endpoint": "https://example.org/auth",
+			"token_endpoint":         "https://example.org/token",
+		},
+	})
+
+	t.Run("constructs credentialed SDK without DPoP", func(t *testing.T) {
+		s, err := sdk.New(badPlatformEndpoint,
+			idpCfg,
+			sdk.WithClientCredentials("myid", "mysecret", []string{"openid"}),
+			sdk.WithDPoPDisabled(),
+		)
+		require.NoError(t, err)
+		require.NotNil(t, s)
+	})
+
+	t.Run("rejects combining WithDPoPDisabled and WithDPoPAlgorithm", func(t *testing.T) {
+		_, err := sdk.New(badPlatformEndpoint,
+			idpCfg,
+			sdk.WithClientCredentials("myid", "mysecret", nil),
+			sdk.WithDPoPDisabled(),
+			sdk.WithDPoPAlgorithm(sdk.ES256),
+		)
+		require.Error(t, err)
+	})
+}
+
 func TestSDK_IsHealthy_NotServing(t *testing.T) {
 	ts := newHealthTestServer(t, grpchealth.StatusNotServing)
 	defer ts.Close()

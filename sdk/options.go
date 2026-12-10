@@ -55,6 +55,7 @@ type config struct {
 	dpopJWK                            jwk.Key
 	dpopAlgorithm                      SigningAlgorithm
 	dpopKeyPEM                         []byte
+	dpopDisabled                       bool
 	ipc                                bool
 	tdfFeatures                        tdfFeatures
 	customAccessTokenSource            auth.AccessTokenSource
@@ -99,6 +100,17 @@ func WithClientCredentials(clientID, clientSecret string, scopes []string) Optio
 	return func(c *config) {
 		c.clientCredentials = &oauth.ClientCredentials{ClientID: clientID, ClientAuth: clientSecret}
 		c.scopes = scopes
+	}
+}
+
+// WithDPoPDisabled disables DPoP proof generation on both OAuth2 token requests
+// and OpenTDF resource requests, using standard Bearer tokens instead.
+// Use this when integrating with an IdP that does not support or rejects DPoP headers
+// and the platform is configured with server.auth.dpop.enforce: false.
+// Cannot be combined with WithDPoP* options.
+func WithDPoPDisabled() Option {
+	return func(c *config) {
+		c.dpopDisabled = true
 	}
 }
 

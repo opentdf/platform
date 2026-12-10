@@ -254,4 +254,21 @@ func TestGetAccessTokenRequest_ClientAuthMethod(t *testing.T) {
 			t.Fatalf("got error %v, want %v", err, ErrUnsupportedClientAuthMethod)
 		}
 	})
+
+	t.Run("nil DPoP key omits DPoP header", func(t *testing.T) {
+		var nilKey jwk.Key
+		req, err := getAccessTokenRequest(
+			"https://idp.example.com/token",
+			"",
+			[]string{"openid"},
+			ClientCredentials{ClientID: "my-client", ClientAuth: "my-secret"},
+			&nilKey,
+		)
+		if err != nil {
+			t.Fatalf("getAccessTokenRequest: %v", err)
+		}
+		if got := req.Header.Get("DPoP"); got != "" {
+			t.Fatalf("expected empty DPoP header when key is nil, got %q", got)
+		}
+	})
 }

@@ -24,6 +24,7 @@ import (
 	"github.com/opentdf/platform/protocol/go/wellknownconfiguration/wellknownconfigurationconnect"
 	"github.com/opentdf/platform/sdk/audit"
 	"github.com/opentdf/platform/sdk/auth"
+	"github.com/opentdf/platform/sdk/auth/oauth"
 	"github.com/opentdf/platform/sdk/httputil"
 	"github.com/opentdf/platform/sdk/internal/zipstream"
 	"github.com/opentdf/platform/sdk/sdkconnect"
@@ -380,15 +381,28 @@ func buildIDPTokenSource(c *config) (auth.AccessTokenSource, jwk.Key, error) {
 }
 
 func buildIDPTokenSourceFromJWK(c *config, key jwk.Key) (auth.AccessTokenSource, error) {
+	if c.clientAuthMethod != "" &&
+		c.clientAuthMethod != oauth.ClientAuthMethodBasic &&
+		c.clientAuthMethod != oauth.ClientAuthMethodPost {
+		return nil, fmt.Errorf("unsupported client auth method: %q", c.clientAuthMethod)
+	}
+	var creds oauth.ClientCredentials
+	if c.clientCredentials != nil {
+		creds = *c.clientCredentials
+		if c.clientAuthMethod != "" {
+			creds.AuthMethod = c.clientAuthMethod
+		}
+	}
+
 	switch {
 	case c.oauthAccessTokenSource != nil:
 		return newOAuthAccessTokenSourceFromJWK(c.oauthAccessTokenSource, c.scopes, key), nil
 	case c.certExchange != nil:
-		return newCertExchangeTokenSourceFromJWK(c.logger, *c.certExchange, *c.clientCredentials, c.tokenEndpoint, key, c.tokenExpirationBuffer)
+		return newCertExchangeTokenSourceFromJWK(c.logger, *c.certExchange, creds, c.tokenEndpoint, key, c.tokenExpirationBuffer)
 	case c.tokenExchange != nil:
-		return newIDPTokenExchangeTokenSourceFromJWK(c.logger, *c.tokenExchange, *c.clientCredentials, c.tokenEndpoint, c.scopes, key, c.tokenExpirationBuffer)
+		return newIDPTokenExchangeTokenSourceFromJWK(c.logger, *c.tokenExchange, creds, c.tokenEndpoint, c.scopes, key, c.tokenExpirationBuffer)
 	default:
-		return newIDPAccessTokenSourceFromJWK(*c.clientCredentials, c.tokenEndpoint, c.scopes, key, c.tokenExpirationBuffer)
+		return newIDPAccessTokenSourceFromJWK(creds, c.tokenEndpoint, c.scopes, key, c.tokenExpirationBuffer)
 	}
 }
 

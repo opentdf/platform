@@ -44,6 +44,7 @@ type config struct {
 	extraClientOptions                 []connect.ClientOption
 	httpClient                         *http.Client
 	clientCredentials                  *oauth.ClientCredentials
+	clientAuthMethod                   oauth.ClientAuthMethod
 	tokenExchange                      *oauth.TokenExchangeInfo
 	tokenEndpoint                      string
 	tokenExpirationBuffer              time.Duration
@@ -98,6 +99,15 @@ func WithClientCredentials(clientID, clientSecret string, scopes []string) Optio
 	return func(c *config) {
 		c.clientCredentials = &oauth.ClientCredentials{ClientID: clientID, ClientAuth: clientSecret}
 		c.scopes = scopes
+	}
+}
+
+// WithClientAuthMethod selects how client_id and client_secret are transmitted
+// to the OAuth2 token endpoint (oauth.ClientAuthMethodBasic or oauth.ClientAuthMethodPost).
+// Defaults to oauth.ClientAuthMethodBasic when not set.
+func WithClientAuthMethod(method oauth.ClientAuthMethod) Option {
+	return func(c *config) {
+		c.clientAuthMethod = method
 	}
 }
 

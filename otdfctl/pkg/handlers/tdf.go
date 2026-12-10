@@ -115,13 +115,15 @@ func (h Handler) Encrypt(ctx context.Context, out io.Writer, in io.Reader, o Enc
 
 // DecryptOptions carries the non-stream inputs to Decrypt.
 //
-// Every field is optional; the zero value means "use the SDK default". That
-// holds for SessionKeyAlgorithm in particular: the empty string is not a valid
-// ocrypto.KeyType, so it is left unset rather than forwarded. A nil RangeLimit
-// reads to the end; a pointer to zero requests no plaintext bytes.
+// Every field is optional. With no assertion verification keys, assertions
+// are unchecked unless EnableAssertionCheck is set. DisableAssertionCheck
+// takes precedence over EnableAssertionCheck. An unset
+// SessionKeyAlgorithm uses the SDK default. A nil RangeLimit reads to the end;
+// a pointer to zero requests no plaintext bytes.
 type DecryptOptions struct {
 	AssertionVerificationKeysFile string
 	DisableAssertionCheck         bool
+	EnableAssertionCheck          bool
 	SessionKeyAlgorithm           ocrypto.KeyType
 	KASAllowList                  []string
 	IgnoreAllowlist               bool
@@ -174,9 +176,13 @@ func (h Handler) Decrypt(ctx context.Context, out io.Writer, in io.ReadSeeker, o
 	if o.RangeOffset < 0 {
 		return errors.New("offset must not be negative")
 	}
+	assertionKeys, disableAssertionVerification, err := resolveAssertionVerification(o)
+	if err != nil {
+		return err
+	}
 
 	opts := []sdk.TDFReaderOption{
-		sdk.WithDisableAssertionVerification(o.DisableAssertionCheck),
+		sdk.WithDisableAssertionVerification(disableAssertionVerification),
 		sdk.WithIgnoreAllowlist(o.IgnoreAllowlist),
 		sdk.WithTDFFulfillableObligationFQNs(o.FulfillableObligations),
 	}
@@ -189,16 +195,11 @@ func (h Handler) Decrypt(ctx context.Context, out io.Writer, in io.ReadSeeker, o
 	if o.KASAllowList != nil {
 		opts = append(opts, sdk.WithKasAllowlist(o.KASAllowList))
 	}
-	if o.AssertionVerificationKeysFile != "" {
-		assertionVerificationKeys, err := readAssertionVerificationKeys(o.AssertionVerificationKeysFile)
-		if err != nil {
-			return err
-		}
-		opts = append(opts, sdk.WithAssertionVerificationKeys(assertionVerificationKeys))
+	if !assertionKeys.IsEmpty() {
+		opts = append(opts, sdk.WithAssertionVerificationKeys(assertionKeys))
 	}
 
 	var r *sdk.Reader
-	var err error
 	switch sdk.GetTdfType(in) {
 	case sdk.Standard:
 		r, err = h.sdk.LoadTDF(in, opts...)
@@ -210,14 +211,17 @@ func (h Handler) Decrypt(ctx context.Context, out io.Writer, in io.ReadSeeker, o
 	if err != nil {
 		return err
 	}
+	if disableAssertionVerification && !o.DisableAssertionCheck && len(r.Manifest().Assertions) > 0 {
+		slog.WarnContext(ctx, "assertion verification skipped: no verification keys configured; assertion contents are untrusted")
+	}
 
 	if _, err := r.Seek(o.RangeOffset, io.SeekStart); err != nil {
 		return fmt.Errorf("offset %d is beyond the end of the payload: %w", o.RangeOffset, err)
 	}
-	// Authorize before anything is written: unwrap the key and verify
-	// assertions with the caller's ctx (WriteTo would otherwise unwrap with
-	// context.Background()). Every decrypt, including one that produces no
-	// bytes, therefore succeeds only when the caller may read the TDF.
+	// Authorize before anything is written: unwrap the key and, when enabled,
+	// verify assertions with the caller's ctx (WriteTo would otherwise unwrap
+	// with context.Background()). Every decrypt, including one that produces
+	// no bytes, therefore succeeds only when the caller may read the TDF.
 	if err := r.Init(ctx); err != nil {
 		return formatDecryptError(ctx, r.Obligations, err)
 	}
@@ -234,6 +238,21 @@ func (h Handler) Decrypt(ctx context.Context, out io.Writer, in io.ReadSeeker, o
 		return formatDecryptError(ctx, r.Obligations, err)
 	}
 	return nil
+}
+
+// resolveAssertionVerification applies the CLI's default to a fully parsed
+// keys file. A named file is always read, so a missing or malformed file is an
+// error rather than a request to disable verification.
+func resolveAssertionVerification(o DecryptOptions) (sdk.AssertionVerificationKeys, bool, error) {
+	var keys sdk.AssertionVerificationKeys
+	if o.AssertionVerificationKeysFile != "" {
+		var err error
+		keys, err = readAssertionVerificationKeys(o.AssertionVerificationKeysFile)
+		if err != nil {
+			return keys, false, err
+		}
+	}
+	return keys, o.DisableAssertionCheck || (keys.IsEmpty() && !o.EnableAssertionCheck), nil
 }
 
 // InspectTDF reads the manifest and attributes of a TDF.

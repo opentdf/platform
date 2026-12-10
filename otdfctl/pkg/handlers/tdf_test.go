@@ -46,6 +46,9 @@ func TestDecryptRejectsEmptyInput(t *testing.T) {
 func TestDecryptAssertionVerificationKeyErrors(t *testing.T) {
 	dir := t.TempDir()
 
+	empty := filepath.Join(dir, "empty.json")
+	require.NoError(t, os.WriteFile(empty, nil, 0o600))
+
 	malformed := filepath.Join(dir, "malformed.json")
 	require.NoError(t, os.WriteFile(malformed, []byte("{not json"), 0o600))
 
@@ -58,6 +61,11 @@ func TestDecryptAssertionVerificationKeyErrors(t *testing.T) {
 		file    string
 		wantMsg string
 	}{
+		{
+			name:    "zero-byte file",
+			file:    empty,
+			wantMsg: "unable to unmarshal assertion verification keys json",
+		},
 		{
 			name:    "missing file",
 			file:    filepath.Join(dir, "does-not-exist.json"),
@@ -83,6 +91,13 @@ func TestDecryptAssertionVerificationKeyErrors(t *testing.T) {
 
 			require.ErrorContains(t, err, tc.wantMsg)
 			assert.Empty(t, out.Bytes(), "an option failure must not produce output")
+
+			err = Handler{}.Decrypt(t.Context(), &out, bytes.NewReader(zipPrefix), DecryptOptions{
+				AssertionVerificationKeysFile: tc.file,
+				DisableAssertionCheck:         true,
+			})
+			require.ErrorContains(t, err, tc.wantMsg, "explicit disable must not hide an invalid configuration")
+			assert.Empty(t, out.Bytes())
 		})
 	}
 }

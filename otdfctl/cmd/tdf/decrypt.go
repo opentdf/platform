@@ -33,6 +33,7 @@ func decryptRun(cmd *cobra.Command, args []string) {
 
 	output := c.Flags.GetOptionalString("out")
 	disableAssertionVerification := c.Flags.GetOptionalBool("no-verify-assertions")
+	enableAssertionVerification := cmd.Flags().Changed("no-verify-assertions") && !disableAssertionVerification
 	sessionKeyAlgStr := c.Flags.GetOptionalString("session-key-algorithm")
 	var sessionKeyAlgorithm ocrypto.KeyType
 	switch sessionKeyAlgStr {
@@ -97,6 +98,7 @@ func decryptRun(cmd *cobra.Command, args []string) {
 	err = h.Decrypt(c.Context(), dest, in, handlers.DecryptOptions{
 		AssertionVerificationKeysFile: assertionVerification,
 		DisableAssertionCheck:         disableAssertionVerification,
+		EnableAssertionCheck:          enableAssertionVerification,
 		SessionKeyAlgorithm:           sessionKeyAlgorithm,
 		KASAllowList:                  kasAllowList,
 		IgnoreAllowlist:               ignoreAllowlist,

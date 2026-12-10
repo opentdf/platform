@@ -484,6 +484,7 @@ func (s SDK) getPublicKey(ctx context.Context, kasurl, algorithm, kidToFind stri
 	if s.tdfFeatures.noKID {
 		req.V = "1"
 	}
+	//nolint:staticcheck // PublicKey remains supported during the deprecation period.
 	resp, err := serviceClient.PublicKey(ctx, connect.NewRequest(&req))
 	if err != nil {
 		return nil, fmt.Errorf("error making request to KAS: %w", err)

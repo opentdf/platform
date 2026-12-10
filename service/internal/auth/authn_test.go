@@ -911,6 +911,7 @@ func (s *AuthSuite) Test_ConnectAuthNInterceptor_SetsPublicRouteContextForChaine
 	}), grpc.WithTransportCredentials(insecure.NewCredentials()))
 
 	client := kas.NewAccessServiceClient(conn)
+	//nolint:staticcheck // PublicKey remains supported during the deprecation period.
 	_, err := client.PublicKey(s.T().Context(), &kas.PublicKeyRequest{})
 	s.Require().NoError(err)
 

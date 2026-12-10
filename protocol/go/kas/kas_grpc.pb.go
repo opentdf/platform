@@ -29,11 +29,15 @@ const (
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type AccessServiceClient interface {
+	// Deprecated: Do not use.
+	// Deprecated: Use attribute key mappings or the platform Base Key to select encryption keys.
+	// This endpoint will be removed in a future release.
 	PublicKey(ctx context.Context, in *PublicKeyRequest, opts ...grpc.CallOption) (*PublicKeyResponse, error)
 	// Deprecated: Do not use.
 	// Endpoint intended for gRPC Gateway's REST endpoint to provide v1 compatibility with older TDF clients
 	//
-	// This endpoint is not recommended for use in new applications, prefer the v2 endpoint ('PublicKey') instead.
+	// Deprecated: Use attribute key mappings or the platform Base Key to select encryption keys.
+	// This endpoint will be removed alongside PublicKey in a future release.
 	//
 	// buf:lint:ignore RPC_RESPONSE_STANDARD_NAME
 	LegacyPublicKey(ctx context.Context, in *LegacyPublicKeyRequest, opts ...grpc.CallOption) (*wrapperspb.StringValue, error)
@@ -48,6 +52,7 @@ func NewAccessServiceClient(cc grpc.ClientConnInterface) AccessServiceClient {
 	return &accessServiceClient{cc}
 }
 
+// Deprecated: Do not use.
 func (c *accessServiceClient) PublicKey(ctx context.Context, in *PublicKeyRequest, opts ...grpc.CallOption) (*PublicKeyResponse, error) {
 	out := new(PublicKeyResponse)
 	err := c.cc.Invoke(ctx, AccessService_PublicKey_FullMethodName, in, out, opts...)
@@ -80,11 +85,15 @@ func (c *accessServiceClient) Rewrap(ctx context.Context, in *RewrapRequest, opt
 // All implementations must embed UnimplementedAccessServiceServer
 // for forward compatibility
 type AccessServiceServer interface {
+	// Deprecated: Do not use.
+	// Deprecated: Use attribute key mappings or the platform Base Key to select encryption keys.
+	// This endpoint will be removed in a future release.
 	PublicKey(context.Context, *PublicKeyRequest) (*PublicKeyResponse, error)
 	// Deprecated: Do not use.
 	// Endpoint intended for gRPC Gateway's REST endpoint to provide v1 compatibility with older TDF clients
 	//
-	// This endpoint is not recommended for use in new applications, prefer the v2 endpoint ('PublicKey') instead.
+	// Deprecated: Use attribute key mappings or the platform Base Key to select encryption keys.
+	// This endpoint will be removed alongside PublicKey in a future release.
 	//
 	// buf:lint:ignore RPC_RESPONSE_STANDARD_NAME
 	LegacyPublicKey(context.Context, *LegacyPublicKeyRequest) (*wrapperspb.StringValue, error)

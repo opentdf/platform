@@ -7,6 +7,9 @@ paths:
       tags:
         - kas.AccessService
       summary: PublicKey
+      description: |-
+        Deprecated: Use attribute key mappings or the platform Base Key to select encryption keys.
+         This endpoint will be removed in a future release.
       operationId: kas.AccessService.PublicKey
       parameters:
         - name: Connect-Protocol-Version
@@ -37,6 +40,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/kas.PublicKeyResponse'
+      deprecated: true
   /kas.AccessService/LegacyPublicKey:
     post:
       tags:
@@ -45,7 +49,8 @@ paths:
       description: |-
         Endpoint intended for gRPC Gateway's REST endpoint to provide v1 compatibility with older TDF clients
 
-         This endpoint is not recommended for use in new applications, prefer the v2 endpoint ('PublicKey') instead.
+         Deprecated: Use attribute key mappings or the platform Base Key to select encryption keys.
+         This endpoint will be removed alongside PublicKey in a future release.
 
          buf:lint:ignore RPC_RESPONSE_STANDARD_NAME
       operationId: kas.AccessService.LegacyPublicKey

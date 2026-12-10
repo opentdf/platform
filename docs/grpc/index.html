@@ -5507,7 +5507,7 @@ string</p></td>
                   <td><p>category of the entity these entitlements belong to; unspecified for registered resources
 and entities whose category was not provided </p></td>
                 </tr>
-
+              
             </tbody>
           </table>
 
@@ -7295,7 +7295,8 @@ Example: &#34;ec:secp256r1&#34; </p></td>
                 <td>PublicKey</td>
                 <td><a href="#kas.PublicKeyRequest">PublicKeyRequest</a></td>
                 <td><a href="#kas.PublicKeyResponse">PublicKeyResponse</a></td>
-                <td><p></p></td>
+                <td><p>Deprecated: Use attribute key mappings or the platform Base Key to select encryption keys.
+This endpoint will be removed in a future release.</p></td>
               </tr>
             
               <tr>
@@ -7304,7 +7305,8 @@ Example: &#34;ec:secp256r1&#34; </p></td>
                 <td><a href="#google.protobuf.StringValue">.google.protobuf.StringValue</a></td>
                 <td><p>Endpoint intended for gRPC Gateway&#39;s REST endpoint to provide v1 compatibility with older TDF clients
 
-This endpoint is not recommended for use in new applications, prefer the v2 endpoint (&#39;PublicKey&#39;) instead.
+Deprecated: Use attribute key mappings or the platform Base Key to select encryption keys.
+This endpoint will be removed alongside PublicKey in a future release.
 
 buf:lint:ignore RPC_RESPONSE_STANDARD_NAME</p></td>
               </tr>
@@ -7331,6 +7333,11 @@ buf:lint:ignore RPC_RESPONSE_STANDARD_NAME</p></td>
               </tr>
             </thead>
             <tbody>
+            
+              <tr>
+                <td>PublicKey</td>
+                <td><p>true</p></td>
+              </tr>
             
               <tr>
                 <td>LegacyPublicKey</td>
@@ -10323,7 +10330,7 @@ identity is populated; grants, keys, and metadata are not. </p></td>
                   <td>repeated</td>
                   <td><p>Dynamic mappings for this definition, for evaluation by the PDP. </p></td>
                 </tr>
-
+              
             </tbody>
           </table>
 
@@ -10368,7 +10375,7 @@ identity is populated; grants, keys, and metadata are not. </p></td>
                   <td></td>
                   <td><p>Present for persisted values. Missing policy values have no active state. </p></td>
                 </tr>
-
+              
             </tbody>
           </table>
 

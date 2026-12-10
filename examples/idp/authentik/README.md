@@ -1,105 +1,61 @@
-# OpenTDF Platform with authentik
+# Running OpenTDF Platform with authentik
 
 > [!WARNING]
-> This example is for local development and integration testing only. Do not reuse the static keys, passwords, or HTTP endpoints in production.
+> This quickstart guide is intended for development and testing purposes only. The OpenTDF platform team does not
+> provide recommendations for production deployments.
 
-This worked example runs OpenTDF Platform against [authentik](https://goauthentik.io/) instead of Keycloak, using the provider-independent **Claims Entity Resolution Service** (`services.entityresolution.mode: claims`). It demonstrates full end-to-end authentication, endpoint RBAC, ABAC policy evaluation, TDF encryption, authorized decryption, and unauthorized denial without any Keycloak dependency.
-
-## What this example provisions
-
-The declarative authentik blueprint in [`blueprints/opentdf-blueprint.yaml`](./blueprints/opentdf-blueprint.yaml) creates:
-
-- **OAuth2/OIDC provider and application (`opentdf`)**
-  - Issuer: `http://localhost:9000/application/o/opentdf/`
-  - Audience (`client_id`): `opentdf`
-  - Asymmetric RSA signing key (`authentik Self-signed Certificate`) so OpenTDF verifies access tokens via JWKS
-- **Groups**: `opentdf-admin`, `opentdf-standard`, `mygroup` (mirrors `service/cmd/keycloak_data.yaml`)
-- **Custom scope mapping (`opentdf`)** emitting `groups`, `attributes` (`superhero_name`, `superhero_group`), `clientId`, and `department` claims so both `go run ./service provision fixtures` and the smoke test work identically to Keycloak
-- **Principals** (with app-password tokens for `client_credentials` M2M authentication):
-
-| Principal | Groups | Fixture / demo claims | Expected result |
-| --- | --- | --- | --- |
-| `opentdf` | `opentdf-admin`, `opentdf-standard` | `clientId: opentdf`, `department: finance` | Admin service account (matches Keycloak `opentdf` client) |
-| `opentdf-sdk` | `opentdf-standard` | `clientId: opentdf-sdk` | Standard service account (matches `policy_fixtures.yaml` `subject_condition_sdk_client`) |
-| `sample-user` | `opentdf-admin`, `mygroup` | `attributes.superhero_name: [thor]`, `attributes.superhero_group: [avengers]` | Mirrors Keycloak `sample-user` (matches `policy_fixtures.yaml` `subject_condition_set1`) |
-| `alice` | `opentdf-standard` | `department: finance` | **Allowed** to decrypt finance TDF in `smoke-test.sh` |
-| `bob` | `opentdf-standard` | `department: marketing` | **Denied** decrypt of finance TDF in `smoke-test.sh` |
-
-In authentik, per-principal `client_credentials` authentication encodes `<username>:<app_password>` in Base64 as the `client_secret` (see [authentik M2M docs](https://docs.goauthentik.io/add-secure-apps/providers/oauth2/machine_to_machine/)).
-
-## Prerequisites
-
-- Docker Compose v2
-- Go (matching `service/go.mod`)
-- `curl`, `jq`, and `base64` (for `smoke-test.sh`)
+This example runs the OpenTDF platform locally with [authentik](https://goauthentik.io/) as the external OIDC provider and `claims` mode for Entity Resolution (no Keycloak dependency). See [OpenTDF and OpenID Connect (OIDC)](../../../docs/OIDC.md) for how OpenTDF integrates with external IdPs.
 
 ## Quickstart
 
 From the repository root:
 
-1. **Start authentik and PostgreSQL**
+1. **Start Background Services**
+
+   Starts PostgreSQL for OpenTDF (`localhost:5432`) and authentik (`http://localhost:9000`). The worker automatically applies [`blueprints/opentdf-blueprint.yaml`](./blueprints/opentdf-blueprint.yaml), which mirrors the test identities from [`service/cmd/keycloak_data.yaml`](../../../service/cmd/keycloak_data.yaml) plus an allow/deny pair (`alice` / `bob`).
 
    ```shell
    docker compose -f examples/idp/authentik/docker-compose.yaml up -d --wait
    ```
 
-   Wait until the `authentik-worker` has applied `blueprints/opentdf-blueprint.yaml` and `http://localhost:9000/application/o/opentdf/.well-known/openid-configuration` returns `200 OK`.
-
-2. **Run database migrations and start OpenTDF Platform**
+2. **Initialize the Database (and Optional Sample Fixtures)**
 
    ```shell
    go run ./service migrate --config-file examples/idp/authentik/opentdf-authentik.yaml
+   ```
+
+   To load the same sample attributes and subject mappings used by the Keycloak quickstart:
+
+   ```shell
+   go run ./service provision fixtures --config-file examples/idp/authentik/opentdf-authentik.yaml
+   ```
+
+3. **Start Server**
+
+   ```shell
    go run ./service start --config-file examples/idp/authentik/opentdf-authentik.yaml
    ```
 
-3. **Run the end-to-end smoke test**
+   You can now access platform services at `http://localhost:8080/` and authentik at `http://localhost:9000/` (admin login: `akadmin` / `changeme`).
 
-   In a second terminal from the repository root:
+4. **Run the Smoke Test**
 
    ```shell
    ./examples/idp/authentik/smoke-test.sh
    ```
 
-   The script will:
-   - Verify OIDC discovery and JWKS from authentik and `/.well-known/opentdf-configuration` from OpenTDF
-   - Fetch and display signed JWT claims for `alice` and `bob`
-   - Provision namespace `demo.opentdf.io`, attribute `department=finance`, and a subject mapping (`.department IN ["finance"] -> read`)
-   - Encrypt a sample payload with `https://demo.opentdf.io/attr/department/value/finance`
-   - Confirm `alice` decrypts the TDF and recovers the plaintext
-   - Confirm `bob` is denied decryption
+   Verifies OIDC discovery/JWKS, provisions a `department=finance` policy, encrypts a TDF, confirms `alice` (`department: finance`) can decrypt it, and confirms `bob` (`department: marketing`) is denied.
 
-4. **Tear down**
+5. **Tear Down**
 
    ```shell
    docker compose -f examples/idp/authentik/docker-compose.yaml down -v
    ```
 
-## Key configuration differences from Keycloak
+## Provisioning Custom authentik Data
 
-In [`opentdf-authentik.yaml`](./opentdf-authentik.yaml), only standard OIDC and claims-ERS settings change:
+To customize users, groups, or claims, edit [`blueprints/opentdf-blueprint.yaml`](./blueprints/opentdf-blueprint.yaml) (mounted into the authentik containers at `/blueprints/custom`).
 
-```yaml
-services:
-  entityresolution:
-    mode: claims
-
-server:
-  auth:
-    enabled: true
-    dpop:
-      enforce: false
-    audience: "opentdf"
-    issuer: "http://localhost:9000/application/o/opentdf/"
-    policy:
-      username_claim: preferred_username
-      groups_claim: groups
-      client_id_claim: aud
-      extension: |
-        g, opentdf-admin, role:admin
-        g, opentdf-standard, role:standard
-```
-
-- **Trailing slash on `issuer`**: authentik's per-provider OIDC issuer includes a trailing `/`.
-- **Asymmetric signing key**: authentik defaults to HS256 when no signing key is selected; always configure an RSA/EC signing key so JWKS validation works.
-- **Claims ERS**: using `mode: claims` avoids any Keycloak Admin API dependency and evaluates Subject Mappings directly against verified JWT claims.
-- **DPoP**: this example runs with `dpop.enforce: false` (bearer tokens). Treat DPoP compatibility as a separate verification step if your deployment enforces sender-constrained tokens.
+- Platform settings live in [`opentdf-authentik.yaml`](./opentdf-authentik.yaml) (`services.entityresolution.mode: claims`, `server.auth.issuer`, `server.auth.audience`, `server.auth.policy.groups_claim`, `server.auth.policy.client_id_claim`).
+- `server.auth.dpop.enforce` is `false` in this example; verify DPoP support separately if your deployment enforces sender-constrained tokens.
+- For full configuration options, see [Platform Configuration](../../../docs/Configuring.md).

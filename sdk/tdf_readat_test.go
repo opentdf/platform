@@ -355,7 +355,7 @@ func (s *TDFSuite) newMultiSegmentTDF() (*Reader, []byte) {
 		// Deliberately no PublicKey, so loading has to fetch the key from the
 		// fake KAS. That covers LoadTDF -> doPayloadKeyUnwrap -> ReadAt, which
 		// the hand-assembled readers above cannot reach.
-		WithKasInformation(KASInfo{URL: s.kasTestURLLookup["http://localhost:65432/"]}),
+		WithKasInformation(s.kasInfoFor("http://localhost:65432/")),
 		WithSegmentSize(readAtSegSize),
 	)
 	s.Require().NoError(err)
@@ -459,7 +459,7 @@ func (s *TDFSuite) Test_TDFReaderWriteToSkipsSegmentBeforeBoundary() {
 	plain := readAtSweepPayload()
 	var tdfBuf bytes.Buffer
 	_, err := s.sdk.CreateTDF(&tdfBuf, bytes.NewReader(plain),
-		WithKasInformation(KASInfo{URL: s.kasTestURLLookup["http://localhost:65432/"]}),
+		WithKasInformation(s.kasInfoFor("http://localhost:65432/")),
 		WithSegmentSize(readAtSegSize),
 	)
 	s.Require().NoError(err)

@@ -8,7 +8,6 @@ import (
 	connect "connectrpc.com/connect/v2"
 	context "context"
 	kas "github.com/opentdf/platform/protocol/go/kas"
-	wrapperspb "google.golang.org/protobuf/types/known/wrapperspb"
 	sync "sync"
 )
 
@@ -25,32 +24,11 @@ const (
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
-	// AccessServicePublicKeyProcedure is the procedure name of the AccessService's PublicKey RPC.
-	AccessServicePublicKeyProcedure = "/kas.AccessService/PublicKey"
-	// AccessServiceLegacyPublicKeyProcedure is the procedure name of the AccessService's
-	// LegacyPublicKey RPC.
-	AccessServiceLegacyPublicKeyProcedure = "/kas.AccessService/LegacyPublicKey"
 	// AccessServiceRewrapProcedure is the procedure name of the AccessService's Rewrap RPC.
 	AccessServiceRewrapProcedure = "/kas.AccessService/Rewrap"
 )
 
 var (
-	accessServicePublicKeySpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType:       connect.StreamTypeUnary,
-			Schema:           kas.File_kas_kas_proto.Services().ByName("AccessService").Methods().ByName("PublicKey"),
-			Procedure:        AccessServicePublicKeyProcedure,
-			IdempotencyLevel: connect.IdempotencyNoSideEffects,
-		}
-	})
-	accessServiceLegacyPublicKeySpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType:       connect.StreamTypeUnary,
-			Schema:           kas.File_kas_kas_proto.Services().ByName("AccessService").Methods().ByName("LegacyPublicKey"),
-			Procedure:        AccessServiceLegacyPublicKeyProcedure,
-			IdempotencyLevel: connect.IdempotencyNoSideEffects,
-		}
-	})
 	accessServiceRewrapSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
@@ -62,20 +40,6 @@ var (
 
 // AccessServiceClient is a client for the kas.AccessService service.
 type AccessServiceClient interface {
-	// Deprecated: Use attribute key mappings or the platform Base Key to select encryption keys.
-	// This endpoint will be removed in a future release.
-	//
-	// Deprecated: do not use.
-	PublicKey(context.Context, *kas.PublicKeyRequest) (*kas.PublicKeyResponse, error)
-	// Endpoint intended for gRPC Gateway's REST endpoint to provide v1 compatibility with older TDF clients
-	//
-	// Deprecated: Use attribute key mappings or the platform Base Key to select encryption keys.
-	// This endpoint will be removed alongside PublicKey in a future release.
-	//
-	// buf:lint:ignore RPC_RESPONSE_STANDARD_NAME
-	//
-	// Deprecated: do not use.
-	LegacyPublicKey(context.Context, *kas.LegacyPublicKeyRequest) (*wrapperspb.StringValue, error)
 	Rewrap(context.Context, *kas.RewrapRequest) (*kas.RewrapResponse, error)
 }
 
@@ -87,20 +51,6 @@ func NewAccessServiceClient(client *connect.Client) AccessServiceClient {
 
 // AccessServiceHandler is an implementation of the kas.AccessService service.
 type AccessServiceHandler interface {
-	// Deprecated: Use attribute key mappings or the platform Base Key to select encryption keys.
-	// This endpoint will be removed in a future release.
-	//
-	// Deprecated: do not use.
-	PublicKey(context.Context, *kas.PublicKeyRequest) (*kas.PublicKeyResponse, error)
-	// Endpoint intended for gRPC Gateway's REST endpoint to provide v1 compatibility with older TDF clients
-	//
-	// Deprecated: Use attribute key mappings or the platform Base Key to select encryption keys.
-	// This endpoint will be removed alongside PublicKey in a future release.
-	//
-	// buf:lint:ignore RPC_RESPONSE_STANDARD_NAME
-	//
-	// Deprecated: do not use.
-	LegacyPublicKey(context.Context, *kas.LegacyPublicKeyRequest) (*wrapperspb.StringValue, error)
 	Rewrap(context.Context, *kas.RewrapRequest) (*kas.RewrapResponse, error)
 }
 
@@ -108,8 +58,6 @@ type AccessServiceHandler interface {
 func RegisterAccessServiceHandler(server *connect.Server, svc AccessServiceHandler) {
 	adapter := accessServiceHandler{svc: svc}
 	server.Register(
-		connect.Method{Spec: accessServicePublicKeySpec(), Handler: adapter.publicKey},
-		connect.Method{Spec: accessServiceLegacyPublicKeySpec(), Handler: adapter.legacyPublicKey},
 		connect.Method{Spec: accessServiceRewrapSpec(), Handler: adapter.rewrap},
 	)
 }
@@ -117,36 +65,12 @@ func RegisterAccessServiceHandler(server *connect.Server, svc AccessServiceHandl
 // UnimplementedAccessServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedAccessServiceHandler struct{}
 
-func (UnimplementedAccessServiceHandler) PublicKey(context.Context, *kas.PublicKeyRequest) (*kas.PublicKeyResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "kas.AccessService.PublicKey is not implemented")
-}
-
-func (UnimplementedAccessServiceHandler) LegacyPublicKey(context.Context, *kas.LegacyPublicKeyRequest) (*wrapperspb.StringValue, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "kas.AccessService.LegacyPublicKey is not implemented")
-}
-
 func (UnimplementedAccessServiceHandler) Rewrap(context.Context, *kas.RewrapRequest) (*kas.RewrapResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "kas.AccessService.Rewrap is not implemented")
 }
 
 type accessServiceClient struct {
 	client *connect.Client
-}
-
-func (c *accessServiceClient) PublicKey(ctx context.Context, req *kas.PublicKeyRequest) (*kas.PublicKeyResponse, error) {
-	var res kas.PublicKeyResponse
-	if err := c.client.CallUnary(ctx, accessServicePublicKeySpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-func (c *accessServiceClient) LegacyPublicKey(ctx context.Context, req *kas.LegacyPublicKeyRequest) (*wrapperspb.StringValue, error) {
-	var res wrapperspb.StringValue
-	if err := c.client.CallUnary(ctx, accessServiceLegacyPublicKeySpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
 }
 
 func (c *accessServiceClient) Rewrap(ctx context.Context, req *kas.RewrapRequest) (*kas.RewrapResponse, error) {
@@ -158,30 +82,6 @@ func (c *accessServiceClient) Rewrap(ctx context.Context, req *kas.RewrapRequest
 }
 
 type accessServiceHandler struct{ svc AccessServiceHandler }
-
-func (h accessServiceHandler) publicKey(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req kas.PublicKeyRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.PublicKey(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
-func (h accessServiceHandler) legacyPublicKey(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req kas.LegacyPublicKeyRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.LegacyPublicKey(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
 
 func (h accessServiceHandler) rewrap(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
 	var req kas.RewrapRequest

@@ -9,26 +9,13 @@
   [ $(jq -r .status <<<"${output}") = SERVING ]
 }
 
-@test "gRPC: reports a public key" {
-  run grpcurl "localhost:8080" "kas.AccessService/PublicKey"
-  echo "$output"
-
-  # Is public key
-  p=$(jq -r .publicKey <<<"${output}")
-  [[ "$p" = "-----BEGIN PUBLIC KEY"-----* ]]
-
-  # Is an RSA key
-  printf '%s\n' "$p" | openssl asn1parse | grep rsaEncryption
-
-  # Has expected kid
-  [ $(jq -r .kid <<<"${output}") = r1 ]
-}
-
-
-@test "gRPC: public key endpoint (unknown algorithm)" {
-  run grpcurl -d '{"algorithm":"invalid"}' "localhost:8080" "kas.AccessService/PublicKey" 
-  echo "$output"
-  [[ $output = *NotFound* ]]
+@test "gRPC: public key endpoints are removed" {
+  for method in PublicKey LegacyPublicKey; do
+    run grpcurl "localhost:8080" "kas.AccessService/$method"
+    echo "$output"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"does not include a method"* || "$output" == *Unimplemented* ]]
+  done
 }
 
 @test "REST: health check endpoint" {

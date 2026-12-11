@@ -125,8 +125,8 @@ func (a SegmentIntegrityAlg) String() string {
 type KASInfo struct {
 	// URL of the KAS server
 	URL string
-	// Public key can be empty.
-	// If it is empty, the public key will be fetched from the KAS server.
+	// Public key material for encryption. If empty, the key must already be
+	// cached with StoreKASKeys or supplied by attribute mappings or the Base Key.
 	PublicKey string
 	// Key identifier associated with the given key, if present.
 	KID string
@@ -220,7 +220,8 @@ func WithDataAttributeValues(attributes ...*policy.Value) TDFOption {
 // that is required to create and read the tdf.
 // For writing TDFs, this is optional, but adding it can bypass key lookup.
 //
-// During creation, if the public key is set, the kas will not be contacted for the latest key.
+// During creation, provide public key material explicitly or cache it with StoreKASKeys.
+// KAS PublicKey lookup is no longer supported.
 // Please make sure to set the KID if the PublicKey is set to include a KID in any key wrappers.
 func WithKasInformation(kasInfoList ...KASInfo) TDFOption {
 	return func(c *TDFConfig) error {
@@ -315,8 +316,8 @@ func WithAssertions(assertionList ...AssertionConfig) TDFOption {
 }
 
 // WithAutoconfigure toggles inferring KAS info for encrypt from data attributes.
-// This will use the Attributes service to look up key access grants.
-// These are KAS URLs associated with attributes.
+// This uses the Attributes service to look up encryption key mappings.
+// When no attribute keys apply, a platform Base Key is required unless explicit keys are supplied.
 // Defaults to enabled.
 func WithAutoconfigure(enable bool) TDFOption {
 	return func(c *TDFConfig) error {
@@ -555,4 +556,16 @@ func withSessionKey(k ocrypto.KeyPair) TDFReaderOption {
 		c.kasSessionKey = k
 		return nil
 	}
+}
+
+func (c *TDFConfig) hasExplicitKASKeys() bool {
+	if len(c.kasInfoList) == 0 {
+		return false
+	}
+	for _, key := range c.kasInfoList {
+		if key.PublicKey == "" {
+			return false
+		}
+	}
+	return true
 }

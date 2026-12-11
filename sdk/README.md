@@ -233,7 +233,9 @@ sdk.WithTokenExchange("subject-token", []string{"audience1", "audience2"})
 
 ## Base key
 
-The platform may publish a base KAS public key in its well-known configuration. Retrieve it via:
+Encryption uses public keys mapped to attributes, or the platform Base Key when no attribute keys are available. Configure one of these sources unless supplying explicit public key material; encryption fails when no key is available.
+
+Retrieve the Base Key from the platform well-known configuration via:
 
 ```go
 baseKey, err := s.GetBaseKey(ctx)

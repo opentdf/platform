@@ -700,23 +700,11 @@
                 </li>
               
                 <li>
-                  <a href="#kas.LegacyPublicKeyRequest"><span class="badge">M</span>LegacyPublicKeyRequest</a>
-                </li>
-              
-                <li>
                   <a href="#kas.PolicyBinding"><span class="badge">M</span>PolicyBinding</a>
                 </li>
               
                 <li>
                   <a href="#kas.PolicyRewrapResult"><span class="badge">M</span>PolicyRewrapResult</a>
-                </li>
-              
-                <li>
-                  <a href="#kas.PublicKeyRequest"><span class="badge">M</span>PublicKeyRequest</a>
-                </li>
-              
-                <li>
-                  <a href="#kas.PublicKeyResponse"><span class="badge">M</span>PublicKeyResponse</a>
                 </li>
               
                 <li>
@@ -6756,30 +6744,6 @@ Human-readable description of the failure reason </p></td>
 
         
       
-        <h3 id="kas.LegacyPublicKeyRequest">LegacyPublicKeyRequest</h3>
-        <p></p>
-
-        
-          <table class="field-table">
-            <thead>
-              <tr><td>Field</td><td>Type</td><td>Label</td><td>Description</td></tr>
-            </thead>
-            <tbody>
-              
-                <tr>
-                  <td>algorithm</td>
-                  <td><a href="#string">string</a></td>
-                  <td></td>
-                  <td><p> </p></td>
-                </tr>
-              
-            </tbody>
-          </table>
-
-          
-
-        
-      
         <h3 id="kas.PolicyBinding">PolicyBinding</h3>
         <p>Policy binding ensures cryptographic integrity between policy and wrapped key</p><p>Prevents policy tampering by binding the policy hash to the encrypted key</p>
 
@@ -6842,75 +6806,6 @@ Required: Always matches the ID from UnsignedRewrapRequest_WithPolicy </p></td>
                   <td>repeated</td>
                   <td><p>Results for each KAO under this policy
 Required: One result per KAO in the original request </p></td>
-                </tr>
-              
-            </tbody>
-          </table>
-
-          
-
-        
-      
-        <h3 id="kas.PublicKeyRequest">PublicKeyRequest</h3>
-        <p></p>
-
-        
-          <table class="field-table">
-            <thead>
-              <tr><td>Field</td><td>Type</td><td>Label</td><td>Description</td></tr>
-            </thead>
-            <tbody>
-              
-                <tr>
-                  <td>algorithm</td>
-                  <td><a href="#string">string</a></td>
-                  <td></td>
-                  <td><p> </p></td>
-                </tr>
-              
-                <tr>
-                  <td>fmt</td>
-                  <td><a href="#string">string</a></td>
-                  <td></td>
-                  <td><p> </p></td>
-                </tr>
-              
-                <tr>
-                  <td>v</td>
-                  <td><a href="#string">string</a></td>
-                  <td></td>
-                  <td><p> </p></td>
-                </tr>
-              
-            </tbody>
-          </table>
-
-          
-
-        
-      
-        <h3 id="kas.PublicKeyResponse">PublicKeyResponse</h3>
-        <p></p>
-
-        
-          <table class="field-table">
-            <thead>
-              <tr><td>Field</td><td>Type</td><td>Label</td><td>Description</td></tr>
-            </thead>
-            <tbody>
-              
-                <tr>
-                  <td>public_key</td>
-                  <td><a href="#string">string</a></td>
-                  <td></td>
-                  <td><p> </p></td>
-                </tr>
-              
-                <tr>
-                  <td>kid</td>
-                  <td><a href="#string">string</a></td>
-                  <td></td>
-                  <td><p> </p></td>
                 </tr>
               
             </tbody>
@@ -7292,26 +7187,6 @@ Example: &#34;ec:secp256r1&#34; </p></td>
           <tbody>
             
               <tr>
-                <td>PublicKey</td>
-                <td><a href="#kas.PublicKeyRequest">PublicKeyRequest</a></td>
-                <td><a href="#kas.PublicKeyResponse">PublicKeyResponse</a></td>
-                <td><p>Deprecated: Use attribute key mappings or the platform Base Key to select encryption keys.
-This endpoint will be removed in a future release.</p></td>
-              </tr>
-            
-              <tr>
-                <td>LegacyPublicKey</td>
-                <td><a href="#kas.LegacyPublicKeyRequest">LegacyPublicKeyRequest</a></td>
-                <td><a href="#google.protobuf.StringValue">.google.protobuf.StringValue</a></td>
-                <td><p>Endpoint intended for gRPC Gateway&#39;s REST endpoint to provide v1 compatibility with older TDF clients
-
-Deprecated: Use attribute key mappings or the platform Base Key to select encryption keys.
-This endpoint will be removed alongside PublicKey in a future release.
-
-buf:lint:ignore RPC_RESPONSE_STANDARD_NAME</p></td>
-              </tr>
-            
-              <tr>
                 <td>Rewrap</td>
                 <td><a href="#kas.RewrapRequest">RewrapRequest</a></td>
                 <td><a href="#kas.RewrapResponse">RewrapResponse</a></td>
@@ -7321,58 +7196,6 @@ buf:lint:ignore RPC_RESPONSE_STANDARD_NAME</p></td>
           </tbody>
         </table>
 
-        
-          
-          
-          <h4>Methods with deprecated option</h4>
-          <table>
-            <thead>
-              <tr>
-                <td>Method Name</td>
-                <td>Option</td>
-              </tr>
-            </thead>
-            <tbody>
-            
-              <tr>
-                <td>PublicKey</td>
-                <td><p>true</p></td>
-              </tr>
-            
-              <tr>
-                <td>LegacyPublicKey</td>
-                <td><p>true</p></td>
-              </tr>
-            
-            </tbody>
-          </table>
-          
-        
-          
-          
-          <h4>Methods with idempotency_level option</h4>
-          <table>
-            <thead>
-              <tr>
-                <td>Method Name</td>
-                <td>Option</td>
-              </tr>
-            </thead>
-            <tbody>
-            
-              <tr>
-                <td>PublicKey</td>
-                <td><p>NO_SIDE_EFFECTS</p></td>
-              </tr>
-            
-              <tr>
-                <td>LegacyPublicKey</td>
-                <td><p>NO_SIDE_EFFECTS</p></td>
-              </tr>
-            
-            </tbody>
-          </table>
-          
         
     
       

@@ -5,8 +5,6 @@ import (
 	"testing"
 
 	"connectrpc.com/connect/v2"
-	"github.com/opentdf/platform/service/internal/security"
-	"github.com/opentdf/platform/service/logger"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -35,13 +33,4 @@ func TestErrorHelpersKeepSentinels(t *testing.T) {
 			assert.Equal(t, errors.Join(tt.sentinel, tt.status).Error(), connectErr.Message())
 		})
 	}
-}
-
-func TestLookupKidKeepsConfigSentinel(t *testing.T) {
-	p := &Provider{Logger: logger.CreateTestLogger()}
-
-	_, err := p.lookupKid(t.Context(), security.AlgorithmRSA2048)
-
-	require.ErrorIs(t, err, ErrConfig)
-	assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err))
 }

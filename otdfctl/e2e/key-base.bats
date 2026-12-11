@@ -40,10 +40,10 @@ teardown_file() {
 
 # --- get base key tests ---
 
-@test "base-key: get (initially no base key should be set for a new KAS)" {
-  run_otdfctl_base_key get
-  assert_failure                              # Expecting failure or specific message indicating no base key
-  assert_output --partial "No base key found" # Or similar error message
+@test "base-key: get configured encryption fixture key" {
+  run_otdfctl_base_key get --json
+  assert_success
+  assert_equal "$(echo "$output" | jq -r .public_key.kid)" "r1"
 }
 
 # --- set base key tests ---
@@ -57,8 +57,8 @@ teardown_file() {
   assert_not_equal "$(echo "$output" | jq -r .new_base_key.public_key.pem)" ""
   assert_not_equal "$(echo "$output" | jq -r .new_base_key.public_key.pem)" "null"
   assert_equal "$(echo "$output" | jq -r .new_base_key.public_key.algorithm)" 1
-  # Verify previous base key is null or not present if this is the first set
-  assert_equal "$(echo "$output" | jq -r .previous_base_key)" "null"
+  # The encryption suite installed the initial Base Key.
+  assert_equal "$(echo "$output" | jq -r .previous_base_key.public_key.kid)" "r1"
 }
 
 @test "base-key: set by --key(id) and --kas(id)" {

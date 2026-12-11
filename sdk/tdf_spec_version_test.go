@@ -93,12 +93,7 @@ func (s *TDFSuite) Test_OffSpecSpecVersionIsReadFromContainer() {
 		plaintext[i] = byte(i % 251)
 	}
 
-	kasInfoList := make([]KASInfo, len(s.kases))
-	for i, ki := range s.kases {
-		kasInfoList[i] = ki.KASInfo
-		kasInfoList[i].PublicKey = ""
-	}
-	kasInfoList[0].Default = true
+	kasInfoList := []KASInfo{s.kases[0].KASInfo}
 
 	original := &bytes.Buffer{}
 	_, err := s.sdk.CreateTDF(original, bytes.NewReader(plaintext),

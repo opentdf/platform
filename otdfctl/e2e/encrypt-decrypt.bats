@@ -29,6 +29,9 @@ setup_file() {
   openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$PLATFORM_DIR/kas-e2-private.pem"
   openssl ec -in "$PLATFORM_DIR/kas-e2-private.pem" -pubout -out "$PLATFORM_DIR/kas-e2-cert.pem"
 
+  export ENCRYPTION_KAS_ID=$(./otdfctl --host "$HOST" $WITH_CREDS policy kas-registry create --name "encryption-roundtrip" --uri "$HOST/kas" --json | jq -er '.id')
+  configure_base_key r1 "rsa:2048" "$PLATFORM_DIR/kas-cert.pem"
+
   export INFILE_GO_MOD=go.mod
   export OUTFILE_GO_MOD=go.mod.tdf
   export RESULTFILE_GO_MOD=result.mod
@@ -90,45 +93,67 @@ setup() {
 }
 
 teardown() {
+    configure_base_key r1 "rsa:2048" "$PLATFORM_DIR/kas-cert.pem"
     rm -f $OUTFILE_GO_MOD $RESULTFILE_GO_MOD $OUTFILE_TXT algorithm-*.txt algorithm-*.txt.tdf legacy-*.txt legacy-*.txt.tdf partial.txt partial.txt.tdf partial.out expected.out
 }
 
 teardown_file(){
     cp "$PLATFORM_CONFIG_BACKUP" "$PLATFORM_CONFIG"
-    wait_for_platform_reload r1 ec1
+    configure_base_key r1 "rsa:2048" "$PLATFORM_DIR/kas-cert.pem"
+    wait_for_platform_reload
     ./otdfctl --host "$HOST" $WITH_CREDS $DEBUG_LEVEL policy attributes namespaces unsafe delete --id "$NS_ID" --force
     rm -f $SIGNED_ASSERTIONS_HS256 $SIGNED_ASSERTION_VERIFICATON_HS256 $SIGNED_ASSERTIONS_RS256 $SIGNED_ASSERTION_VERIFICATON_RS256 $RS_PRIVATE_KEY $RS_PUBLIC_KEY "$PLATFORM_CONFIG_BACKUP" "$PLATFORM_DIR/kas-r2-private.pem" "$PLATFORM_DIR/kas-r2-cert.pem" "$PLATFORM_DIR/kas-e2-private.pem" "$PLATFORM_DIR/kas-e2-cert.pem"
 }
 
-wait_for_platform_reload() {
-  local expected_rsa_kid=$1
-  local expected_ec_kid=$2
-  local rsa_kid=""
-  local ec_kid=""
+# Register the same public material as the local crypto provider. Encryption
+# reads this Base Key from well-known configuration instead of querying KAS.
+configure_base_key() {
+  local kid=$1
+  local algorithm=$2
+  local pem_path=$3
+  local key_uuid
+  key_uuid=$(./otdfctl --host "$HOST" $WITH_CREDS policy kas-registry key list --kas "$ENCRYPTION_KAS_ID" --limit 500 --json | jq -r --arg kid "$kid" '.kas_keys[] | select(.key.key_id == $kid) | .key.id') || return 1
+  if [[ -z "$key_uuid" ]]; then
+    local pem_b64
+    pem_b64=$(base64 < "$pem_path" | tr -d '\n')
+    key_uuid=$(./otdfctl --host "$HOST" $WITH_CREDS policy kas-registry key create --kas "$ENCRYPTION_KAS_ID" --key-id "$kid" --algorithm "$algorithm" --mode public_key --public-key-pem "$pem_b64" --json | jq -er '.key.id') || return 1
+  fi
+  ./otdfctl --host "$HOST" $WITH_CREDS policy kas-registry key base set --key "$key_uuid" --json >/dev/null
+}
 
+wait_for_platform_reload() {
+  local probe
+  probe=$(mktemp -d) || return 1
+  printf '%s' "reload probe" > "$probe/plaintext"
+  if ! ./otdfctl encrypt --host "$HOST" $WITH_CREDS --out "$probe/probe.tdf" "$probe/plaintext"; then
+    rm -r "$probe"
+    return 1
+  fi
   for _ in $(seq 1 20); do
-    rsa_kid=$(curl -fsS -H 'Content-Type: application/json' -d '{"algorithm":"rsa:2048"}' \
-      "$HOST/kas.AccessService/PublicKey" | jq -r '.kid // empty') || rsa_kid=""
-    ec_kid=$(curl -fsS -H 'Content-Type: application/json' -d '{"algorithm":"ec:secp256r1"}' \
-      "$HOST/kas.AccessService/PublicKey" | jq -r '.kid // empty') || ec_kid=""
-    if [[ "$rsa_kid" == "$expected_rsa_kid" && "$ec_kid" == "$expected_ec_kid" ]]; then
+    if [[ "$(./otdfctl decrypt --host "$HOST" $WITH_CREDS "$probe/probe.tdf" 2>/dev/null)" == "reload probe" ]]; then
+      rm -r "$probe"
       return 0
     fi
     sleep 2
   done
-  echo "KAS configuration did not reload: expected RSA/EC KIDs $expected_rsa_kid/$expected_ec_kid, got $rsa_kid/$ec_kid" >&2
+  rm -r "$probe"
+  echo "KAS configuration did not reload with the configured Base Key" >&2
   return 1
 }
 
 apply_kas_fixture() {
   local fixture=$1
   local expected_rsa_kid=$2
-  local expected_ec_kid=$3
   FIXTURE="$fixture" yq eval '
     .services.kas = load(strenv(FIXTURE)).services.kas |
     .server.cryptoProvider = load(strenv(FIXTURE)).server.cryptoProvider
   ' -i "$PLATFORM_CONFIG"
-  wait_for_platform_reload "$expected_rsa_kid" "$expected_ec_kid"
+  local pem_path="$PLATFORM_DIR/kas-cert.pem"
+  if [[ "$expected_rsa_kid" == r2 ]]; then
+    pem_path="$PLATFORM_DIR/kas-r2-cert.pem"
+  fi
+  configure_base_key "$expected_rsa_kid" "rsa:2048" "$pem_path"
+  wait_for_platform_reload
 }
 
 restore_platform_config() {
@@ -136,7 +161,8 @@ restore_platform_config() {
     return 0
   fi
   cp "$PLATFORM_CONFIG_BACKUP" "$PLATFORM_CONFIG"
-  wait_for_platform_reload r1 ec1
+  configure_base_key r1 "rsa:2048" "$PLATFORM_DIR/kas-cert.pem"
+  wait_for_platform_reload
 }
 
 # Produce the legacy KAO shape without exposing legacy-writing behavior through
@@ -193,6 +219,17 @@ assert_algorithm_roundtrip() {
   local plaintext="algorithm-$slug.txt"
   local ciphertext="$plaintext.tdf"
   local expected="Hello $algorithm wrappers!"
+  local pem_path
+  case "$kid" in
+    ec1) pem_path="$PLATFORM_DIR/kas-ec-cert.pem" ;;
+    x1) pem_path="$PLATFORM_DIR/kas-xwing-public.pem" ;;
+    h1) pem_path="$PLATFORM_DIR/kas-p256mlkem768-public.pem" ;;
+    h2) pem_path="$PLATFORM_DIR/kas-p384mlkem1024-public.pem" ;;
+    m1) pem_path="$PLATFORM_DIR/kas-mlkem768-public.pem" ;;
+    m2) pem_path="$PLATFORM_DIR/kas-mlkem1024-public.pem" ;;
+    *) echo "Unknown fixture key: $kid" >&2; return 1 ;;
+  esac
+  configure_base_key "$kid" "$algorithm" "$pem_path"
 
   printf '%s' "$expected" > "$plaintext"
   ./otdfctl encrypt --host "$HOST" $DEBUG_LEVEL $WITH_CREDS \
@@ -212,6 +249,7 @@ assert_algorithm_roundtrip() {
 }
 
 @test "roundtrip TDF3, no attributes, ec-wrapping, file" {
+  configure_base_key ec1 "ec:secp256r1" "$PLATFORM_DIR/kas-ec-cert.pem"
   ./otdfctl encrypt -o $OUTFILE_GO_MOD --host $HOST $DEBUG_LEVEL $WITH_CREDS --tdf-type tdf3 --wrapping-key-algorithm $WRAPPING_KEY_ALGORITHM $INFILE_GO_MOD
   ./otdfctl decrypt -o $RESULTFILE_GO_MOD --host $HOST $DEBUG_LEVEL $WITH_CREDS --tdf-type tdf3 --session-key-algorithm $SESSION_KEY_ALGORITHM $OUTFILE_GO_MOD
   diff $INFILE_GO_MOD $RESULTFILE_GO_MOD
@@ -513,7 +551,7 @@ assert_algorithm_roundtrip() {
   assert_equal "$no_kid" ""
   assert_equal "$with_kid" "r1"
 
-  apply_kas_fixture "$MODERN_ROTATION_FIXTURE" r2 e2
+  apply_kas_fixture "$MODERN_ROTATION_FIXTURE" r2
 
   printf '%s' "rotated" > legacy-rotated.txt
   ./otdfctl encrypt --host "$HOST" $DEBUG_LEVEL $WITH_CREDS --out legacy-rotated.txt.tdf legacy-rotated.txt
@@ -532,7 +570,7 @@ assert_algorithm_roundtrip() {
   make_kid_free_tdf legacy-config-no-kid-source.txt.tdf legacy-config-no-kid.txt.tdf
   ./otdfctl encrypt --host "$HOST" $DEBUG_LEVEL $WITH_CREDS --out legacy-config-with-kid.txt.tdf legacy-config-with-kid.txt
 
-  apply_kas_fixture "$LEGACY_KAS_FIXTURE" r1 e1
+  apply_kas_fixture "$LEGACY_KAS_FIXTURE" r1
 
   assert_equal "$(./otdfctl decrypt --host "$HOST" $DEBUG_LEVEL $WITH_CREDS legacy-config-no-kid.txt.tdf)" "Hello Legacy Config"
   assert_equal "$(./otdfctl decrypt --host "$HOST" $DEBUG_LEVEL $WITH_CREDS legacy-config-with-kid.txt.tdf)" "Hello Legacy Config with KID"

@@ -10,6 +10,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -73,19 +75,27 @@ func (s *EncryptionStepDefinitions) userTokenForStoredAs(ctx context.Context, us
 
 // encryptPlaintextStoredAs encrypts the given text using the admin SDK, binds
 // it to the comma-separated attribute FQNs, and stashes the resulting TDF bytes
-// under the given reference key. The platform's own KAS is used as the default;
-// its public key is fetched on demand by the SDK.
+// under the given reference key. Explicit public material from the local KAS
+// fixture keeps these authorization scenarios independent of Base Key setup.
 func (s *EncryptionStepDefinitions) encryptPlaintextStoredAs(ctx context.Context, plaintext, attributeFQNs, ref string) (context.Context, error) {
 	scenarioContext := GetPlatformScenarioContext(ctx)
 	fqns := splitAndTrim(attributeFQNs, ",")
 
+	localPlatformGlue, ok := (*scenarioContext.TestSuiteContext.PlatformGlue).(*LocalDevPlatformGlue)
+	if !ok {
+		return ctx, errors.New("failed to load local platform glue")
+	}
+	publicKey, err := os.ReadFile(filepath.Join(localPlatformGlue.Options.KeysDir, "kas-cert.pem"))
+	if err != nil {
+		return ctx, fmt.Errorf("read KAS fixture public key: %w", err)
+	}
 	kasURL := scenarioContext.ScenarioOptions.PlatformEndpoint
 	var tdfBuf bytes.Buffer
-	_, err := scenarioContext.SDK.CreateTDFContext(
+	_, err = scenarioContext.SDK.CreateTDFContext(
 		ctx,
 		&tdfBuf,
 		strings.NewReader(plaintext),
-		otdf.WithKasInformation(otdf.KASInfo{URL: kasURL, Default: true}),
+		otdf.WithKasInformation(otdf.KASInfo{URL: kasURL, KID: "r1", PublicKey: string(publicKey), Algorithm: "rsa:2048", Default: true}),
 		otdf.WithDataAttributes(fqns...),
 	)
 	if err != nil {

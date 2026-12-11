@@ -165,7 +165,7 @@ func Test_StoreKASKeys(t *testing.T) {
 	require.NotNil(t, rsaKey)
 	require.Equal(t, "r1", rsaKey.KID)
 
-	k1, err := s.getPublicKey(t.Context(), "https://localhost:8080", "ec:secp256r1", "e1")
+	k1, err := s.cachedKASKey("https://localhost:8080", "ec:secp256r1", "e1")
 	require.NoError(t, err)
 	assert.Equal(t, &KASInfo{
 		URL:       "https://localhost:8080",
@@ -176,9 +176,9 @@ func Test_StoreKASKeys(t *testing.T) {
 	}, k1)
 
 	s.kasKeyCache = nil
-	k2, err := s.getPublicKey(t.Context(), "https://localhost:54321", "ec:secp256r1", "")
+	k2, err := s.cachedKASKey("https://localhost:54321", "ec:secp256r1", "")
 	assert.Nil(t, k2)
-	require.ErrorContains(t, err, "error making request")
+	require.ErrorIs(t, err, errKasPubKeyMissing)
 }
 
 type TestUpgradeRewrapRequestV1Suite struct {

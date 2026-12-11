@@ -402,7 +402,7 @@ func TestDPoPTransport_NonceRetryReplaysConnectUnaryBody(t *testing.T) {
 	)
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("/kas.AccessService/PublicKey", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/kas.AccessService/Rewrap", func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
 		if !assert.NoError(t, err, "read body") {
 			w.WriteHeader(http.StatusInternalServerError)
@@ -435,10 +435,8 @@ func TestDPoPTransport_NonceRetryReplaysConnectUnaryBody(t *testing.T) {
 
 	// A non-trivial body — mirrors what otdfctl sends for any unary RPC with
 	// payload (e.g. policy attributes value key assign, KAS Rewrap).
-	//nolint:staticcheck // PublicKey remains supported during the deprecation period.
-	resp, err := client.PublicKey(t.Context(), connect.NewRequest(&kas.PublicKeyRequest{
-		Algorithm: "rsa:2048",
-		Fmt:       "pem",
+	resp, err := client.Rewrap(t.Context(), connect.NewRequest(&kas.RewrapRequest{
+		SignedRequestToken: "test-request-token",
 	}))
 	require.NoError(t, err, "unary call failed")
 	require.NotNil(t, resp, "nil response")

@@ -27,11 +27,6 @@ type fakeAccessServiceV2 struct {
 	record *kasRecord
 }
 
-func (f fakeAccessServiceV2) PublicKey(ctx context.Context, _ *kas.PublicKeyRequest) (*kas.PublicKeyResponse, error) {
-	f.record.recordPublicKey(ctx)
-	return &kas.PublicKeyResponse{}, nil
-}
-
 func (f fakeAccessServiceV2) Rewrap(ctx context.Context, _ *kas.RewrapRequest) (*kas.RewrapResponse, error) {
 	if f.record.recordRewrap(ctx) {
 		return nil, connectv2.NewError(connectv2.CodeFailedPrecondition, "rewrap failed")

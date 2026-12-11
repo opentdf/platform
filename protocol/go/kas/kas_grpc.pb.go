@@ -11,7 +11,6 @@ import (
 	grpc "google.golang.org/grpc"
 	codes "google.golang.org/grpc/codes"
 	status "google.golang.org/grpc/status"
-	wrapperspb "google.golang.org/protobuf/types/known/wrapperspb"
 )
 
 // This is a compile-time assertion to ensure that this generated file
@@ -20,27 +19,13 @@ import (
 const _ = grpc.SupportPackageIsVersion7
 
 const (
-	AccessService_PublicKey_FullMethodName       = "/kas.AccessService/PublicKey"
-	AccessService_LegacyPublicKey_FullMethodName = "/kas.AccessService/LegacyPublicKey"
-	AccessService_Rewrap_FullMethodName          = "/kas.AccessService/Rewrap"
+	AccessService_Rewrap_FullMethodName = "/kas.AccessService/Rewrap"
 )
 
 // AccessServiceClient is the client API for AccessService service.
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type AccessServiceClient interface {
-	// Deprecated: Do not use.
-	// Deprecated: Use attribute key mappings or the platform Base Key to select encryption keys.
-	// This endpoint will be removed in a future release.
-	PublicKey(ctx context.Context, in *PublicKeyRequest, opts ...grpc.CallOption) (*PublicKeyResponse, error)
-	// Deprecated: Do not use.
-	// Endpoint intended for gRPC Gateway's REST endpoint to provide v1 compatibility with older TDF clients
-	//
-	// Deprecated: Use attribute key mappings or the platform Base Key to select encryption keys.
-	// This endpoint will be removed alongside PublicKey in a future release.
-	//
-	// buf:lint:ignore RPC_RESPONSE_STANDARD_NAME
-	LegacyPublicKey(ctx context.Context, in *LegacyPublicKeyRequest, opts ...grpc.CallOption) (*wrapperspb.StringValue, error)
 	Rewrap(ctx context.Context, in *RewrapRequest, opts ...grpc.CallOption) (*RewrapResponse, error)
 }
 
@@ -50,26 +35,6 @@ type accessServiceClient struct {
 
 func NewAccessServiceClient(cc grpc.ClientConnInterface) AccessServiceClient {
 	return &accessServiceClient{cc}
-}
-
-// Deprecated: Do not use.
-func (c *accessServiceClient) PublicKey(ctx context.Context, in *PublicKeyRequest, opts ...grpc.CallOption) (*PublicKeyResponse, error) {
-	out := new(PublicKeyResponse)
-	err := c.cc.Invoke(ctx, AccessService_PublicKey_FullMethodName, in, out, opts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-// Deprecated: Do not use.
-func (c *accessServiceClient) LegacyPublicKey(ctx context.Context, in *LegacyPublicKeyRequest, opts ...grpc.CallOption) (*wrapperspb.StringValue, error) {
-	out := new(wrapperspb.StringValue)
-	err := c.cc.Invoke(ctx, AccessService_LegacyPublicKey_FullMethodName, in, out, opts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
 }
 
 func (c *accessServiceClient) Rewrap(ctx context.Context, in *RewrapRequest, opts ...grpc.CallOption) (*RewrapResponse, error) {
@@ -85,18 +50,6 @@ func (c *accessServiceClient) Rewrap(ctx context.Context, in *RewrapRequest, opt
 // All implementations must embed UnimplementedAccessServiceServer
 // for forward compatibility
 type AccessServiceServer interface {
-	// Deprecated: Do not use.
-	// Deprecated: Use attribute key mappings or the platform Base Key to select encryption keys.
-	// This endpoint will be removed in a future release.
-	PublicKey(context.Context, *PublicKeyRequest) (*PublicKeyResponse, error)
-	// Deprecated: Do not use.
-	// Endpoint intended for gRPC Gateway's REST endpoint to provide v1 compatibility with older TDF clients
-	//
-	// Deprecated: Use attribute key mappings or the platform Base Key to select encryption keys.
-	// This endpoint will be removed alongside PublicKey in a future release.
-	//
-	// buf:lint:ignore RPC_RESPONSE_STANDARD_NAME
-	LegacyPublicKey(context.Context, *LegacyPublicKeyRequest) (*wrapperspb.StringValue, error)
 	Rewrap(context.Context, *RewrapRequest) (*RewrapResponse, error)
 	mustEmbedUnimplementedAccessServiceServer()
 }
@@ -105,12 +58,6 @@ type AccessServiceServer interface {
 type UnimplementedAccessServiceServer struct {
 }
 
-func (UnimplementedAccessServiceServer) PublicKey(context.Context, *PublicKeyRequest) (*PublicKeyResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method PublicKey not implemented")
-}
-func (UnimplementedAccessServiceServer) LegacyPublicKey(context.Context, *LegacyPublicKeyRequest) (*wrapperspb.StringValue, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method LegacyPublicKey not implemented")
-}
 func (UnimplementedAccessServiceServer) Rewrap(context.Context, *RewrapRequest) (*RewrapResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Rewrap not implemented")
 }
@@ -125,42 +72,6 @@ type UnsafeAccessServiceServer interface {
 
 func RegisterAccessServiceServer(s grpc.ServiceRegistrar, srv AccessServiceServer) {
 	s.RegisterService(&AccessService_ServiceDesc, srv)
-}
-
-func _AccessService_PublicKey_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(PublicKeyRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(AccessServiceServer).PublicKey(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: AccessService_PublicKey_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(AccessServiceServer).PublicKey(ctx, req.(*PublicKeyRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _AccessService_LegacyPublicKey_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(LegacyPublicKeyRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(AccessServiceServer).LegacyPublicKey(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: AccessService_LegacyPublicKey_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(AccessServiceServer).LegacyPublicKey(ctx, req.(*LegacyPublicKeyRequest))
-	}
-	return interceptor(ctx, in, info, handler)
 }
 
 func _AccessService_Rewrap_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
@@ -188,14 +99,6 @@ var AccessService_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "kas.AccessService",
 	HandlerType: (*AccessServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
-		{
-			MethodName: "PublicKey",
-			Handler:    _AccessService_PublicKey_Handler,
-		},
-		{
-			MethodName: "LegacyPublicKey",
-			Handler:    _AccessService_LegacyPublicKey_Handler,
-		},
 		{
 			MethodName: "Rewrap",
 			Handler:    _AccessService_Rewrap_Handler,

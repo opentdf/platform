@@ -234,7 +234,13 @@ runs:
           if [ "${KEY_MANAGEMENT}" == "true" ]; then
             yq e -i '.services.kas.root_key = env(ROOT_KEY)' opentdf-${KAS_NAME}.yaml
           fi
-          .github/scripts/watch.sh --tee-err-to logs/kas-${KAS_NAME}.log opentdf-${KAS_NAME}.yaml ./opentdf --config-file ./opentdf-${KAS_NAME}.yaml start
+          # Pre-v0.12.0 platforms (before #2989) only support stdout logging;
+          # tee whichever stream opentdf-${KAS_NAME}.yaml configures so audit logs are captured.
+          tee_flag="--tee-err-to"
+          if [ "$(yq e '.logger.output // "stdout"' "opentdf-${KAS_NAME}.yaml")" = "stdout" ]; then
+            tee_flag="--tee-out-to"
+          fi
+          .github/scripts/watch.sh "${tee_flag}" "logs/kas-${KAS_NAME}.log" "opentdf-${KAS_NAME}.yaml" ./opentdf --config-file "./opentdf-${KAS_NAME}.yaml" start
         wait-on: |
           tcp:localhost:${{ inputs.kas-port }}
         log-output-if: true

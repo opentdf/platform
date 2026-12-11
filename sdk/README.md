@@ -195,6 +195,26 @@ The SDK supports multiple authentication methods:
 sdk.WithClientCredentials("client-id", "client-secret", []string{"scope1", "scope2"})
 ```
 
+**Client Authentication Method:**
+
+By default, the SDK sends `client_id` and `client_secret` using HTTP Basic Auth
+(`oauth.ClientAuthMethodBasic`, `client_secret_basic`). For OIDC providers that
+require form-body credentials (`client_secret_post`, such as PingOne, Microsoft
+Entra ID, Dex, or authentik), pass `sdk.WithClientAuthMethod`:
+
+```go
+import "github.com/opentdf/platform/sdk/auth/oauth"
+
+sdk.WithClientCredentials("client-id", "client-secret", []string{"scope1", "scope2"})
+sdk.WithClientAuthMethod(oauth.ClientAuthMethodPost)
+```
+
+`sdk.WithClientAuthMethod` can be passed in any order relative to
+`sdk.WithClientCredentials`. It applies to client credentials, token exchange,
+and certificate exchange when authenticating with a client secret, and does not
+apply to custom token sources. Unsupported values cause `sdk.New` to return
+`oauth.ErrUnsupportedClientAuthMethod`.
+
 **Early Token Renewal:**
 
 Use `sdk.WithTokenExpirationBuffer(90 * time.Second)` to renew SDK-managed tokens

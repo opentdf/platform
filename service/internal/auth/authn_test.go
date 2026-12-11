@@ -1334,7 +1334,7 @@ func (s *AuthSuite) Test_CheckToken_RejectsReplayedDPoP() {
 
 // Test_CheckToken_DPoPIssuedAtWindow covers the DPoP proof `iat` acceptance
 // window: a proof from a client whose clock runs ahead is accepted up to
-// server.auth.skew (DSPX-5486), beyond that it is rejected as clock skew, and
+// server.auth.skew, beyond that it is rejected as clock skew, and
 // the age bound (server.auth.dpopskew) is unchanged.
 func (s *AuthSuite) Test_CheckToken_DPoPIssuedAtWindow() {
 	// Whole-second server time so the proof's `iat` (whole seconds) lands exactly

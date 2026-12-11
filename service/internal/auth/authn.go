@@ -337,7 +337,7 @@ func NewAuthenticator(ctx context.Context, cfg Config, logger *logger.Logger, we
 		logger.Warn("failed to register dpop nonce required", slog.Any("error", err))
 	}
 
-	// DPoP capabilities block (DSPX-5635). A key's presence means the server
+	// DPoP capabilities block. A key's presence means the server
 	// implements that behavior; its value is the effective setting.
 	// htu_origins lists only configured origins, never request-derived ones;
 	// an empty list means the origin comes from the request.

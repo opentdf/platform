@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// DSPX-4388: a TDF the SDK writes must pass its own manifest schemas, whatever
+// A TDF the SDK writes must pass its own manifest schemas, whatever
 // key access type the KAS key gives it. The schemas once left mlkem-wrapped out
 // of the key access type enum, so IsValidTdf rejected every ML-KEM TDF that
 // CreateTDF produced.

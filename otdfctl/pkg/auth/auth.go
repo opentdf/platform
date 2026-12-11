@@ -226,7 +226,7 @@ func GetTokenWithProfile(ctx context.Context, profile *profiles.OtdfctlProfileSt
 	switch c.AuthType {
 	case profiles.AuthTypeClientCredentials:
 		// print or reuse path: return a plain bearer token (not DPoP sender-constrained)
-		// so it stays usable outside otdfctl. See DSPX-3998.
+		// so it stays usable outside otdfctl.
 		return GetTokenWithClientCreds(ctx, profile.GetEndpoint(), c.ClientID, c.ClientSecret, profile.GetTLSNoVerify(), c.Scopes)
 	case profiles.AuthTypeAccessToken:
 		if !buildToken(&c).Valid() {

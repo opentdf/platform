@@ -62,8 +62,7 @@ const (
 	//
 	// This bounds only a payload whose length resolves, declared through
 	// [WithInputSize] or recovered from a seekable reader. A stream that can be
-	// measured neither way is read to EOF with no segment ceiling; DSPX-4905 tracks
-	// giving it one.
+	// measured neither way is read to EOF with no segment ceiling.
 	maxPayloadSegments = math.MaxInt32
 
 	// maxAESGCMSegmentsPerDEK is the most payload segment encryptions a writer

@@ -668,11 +668,18 @@ OpenTDF uses Casbin to manage authorization policies. This document provides an 
 
 1. **Username Claim**: The claim in the OIDC token used to extract a username.
 2. **Group Claim**: The claim in the OIDC token used to find group claims.
-3. **Client ID Claim** (`client_id_claim`, default `azp`): The claim in the OIDC token used to extract the IdP client ID (supports dot notation for nested claims). Accepts a string or a single-element string array, such as a single-valued `aud` claim on providers that omit `azp`. Empty arrays, multi-element arrays, and non-string values do not produce a client ID. Standard HTTP and Connect requests still authenticate with a warning logged and no client ID in context (so Casbin v2 `client:<id>` policies do not match), while paths that require a client ID (such as in-process KAS reauth and authorization v2 decision requests) fail. Because `server.auth.audience` validates `aud`, multi-audience tokens do not extract a client ID under `client_id_claim: aud`, and clients that share one `aud` resolve to the same client ID. Use a dedicated per-client claim when you need distinct client IDs for Casbin v2 `client:<id>` policies or PEP-scoped obligation triggers.
+3. **Client ID Claim**: The claim in the OIDC token used to extract the IdP client ID (default `azp`; see [Client ID Claim Extraction](#client-id-claim-extraction)).
 4. **Map (Deprecated)**: Mapping between policy roles and IdP roles.
 5. **Extension**: Policy that will extend the builtin policy.
 6. **CSV**: The authorization policy in CSV format. This will override the builtin policy.
 7. **Model**: The Casbin policy model. This should only be set if you have a deep understanding of how casbin works.
+
+#### Client ID Claim Extraction
+
+`server.auth.policy.client_id_claim` (default `azp`) supports dot notation for nested claims and accepts either a string or a single-element string array (such as a single-valued `aud` claim on providers that omit `azp`).
+
+- **Invalid or missing values**: Empty arrays, multi-element arrays, and non-string values do not produce a client ID. Standard HTTP and Connect requests still authenticate with a warning logged and no client ID in context (so Casbin v2 `client:<id>` policies do not match), while paths that require a client ID (such as in-process KAS reauth and authorization v2 decision requests) fail.
+- **Using `aud`**: Because `server.auth.audience` validates `aud`, multi-audience tokens do not extract a client ID under `client_id_claim: aud`, and clients sharing one `aud` resolve to the same client ID. Use a dedicated per-client claim when you need distinct client IDs for Casbin v2 `client:<id>` policies or PEP-scoped obligation triggers.
 
 #### Configuration in opentdf-example.yaml
 

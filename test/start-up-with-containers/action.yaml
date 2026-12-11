@@ -376,9 +376,15 @@ runs:
     - name: Start platform server in background
       uses: JarvusInnovations/background-action@2428e7b970a846423095c79d43f759abf979a635 # v1.0.7
       with:
-        run: >
-          go build -o opentdf -v service/main.go
-          && .github/scripts/watch.sh --tee-err-to logs/kas-main.log opentdf.yaml ./opentdf start
+        run: |
+          # Pre-v0.12.0 platforms (before #2989) only support stdout logging;
+          # tee whichever stream opentdf.yaml configures so audit logs are captured.
+          tee_flag="--tee-err-to"
+          if [ "$(yq e '.logger.output // "stdout"' opentdf.yaml)" = "stdout" ]; then
+            tee_flag="--tee-out-to"
+          fi
+          go build -o opentdf -v service/main.go \
+            && .github/scripts/watch.sh "${tee_flag}" logs/kas-main.log opentdf.yaml ./opentdf start
         wait-on: |
           tcp:localhost:8080
         log-output-if: true

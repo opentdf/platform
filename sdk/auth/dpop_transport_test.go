@@ -453,8 +453,9 @@ func TestDPoPTransport_NonceRetryReplaysConnectUnaryBody(t *testing.T) {
 // aliasedRewindCloser mirrors connectrpc.com/connect v1.20.0's payloadCloser:
 // GetBody rewinds and returns the exact same io.ReadCloser instance as Body.
 type aliasedRewindCloser struct {
-	mu     sync.Mutex
-	reader *bytes.Reader
+	mu         sync.Mutex
+	reader     *bytes.Reader
+	closeCount int
 }
 
 func (a *aliasedRewindCloser) Read(p []byte) (int, error) {
@@ -463,7 +464,12 @@ func (a *aliasedRewindCloser) Read(p []byte) (int, error) {
 	return a.reader.Read(p)
 }
 
-func (a *aliasedRewindCloser) Close() error { return nil }
+func (a *aliasedRewindCloser) Close() error {
+	a.mu.Lock()
+	a.closeCount++
+	a.mu.Unlock()
+	return nil
+}
 
 func (a *aliasedRewindCloser) Rewind() {
 	a.mu.Lock()
@@ -530,6 +536,7 @@ func TestDPoPTransport_NonceRetryReplaysAliasedGetBody(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	require.Equal(t, 2, calls)
 	assert.Equal(t, payload, string(retryBody), "retry must receive full payload even when first attempt drains its body after GetBody")
+	assert.Equal(t, 1, shared.closeCount, "identical aliased body must be closed once, not double-closed")
 }
 
 // gatedBody lets the first chunk of a request body flow (flushing the HTTP
@@ -723,7 +730,32 @@ func (r comparablePlainReader) Read(p []byte) (int, error) {
 	return r.r.Read(p)
 }
 
-func TestBodiesAlias(t *testing.T) {
+// uncomparableReadCloser is a value-type io.ReadCloser holding a slice and
+// close callback (both uncomparable) so tests can verify probe closure when
+// uncomparable bodies are conservatively buffered.
+type uncomparableReadCloser struct {
+	data    []byte
+	off     *int
+	closeFn func() error
+}
+
+func (r uncomparableReadCloser) Read(p []byte) (int, error) {
+	if *r.off >= len(r.data) {
+		return 0, io.EOF
+	}
+	n := copy(p, r.data[*r.off:])
+	*r.off += n
+	return n, nil
+}
+
+func (r uncomparableReadCloser) Close() error {
+	if r.closeFn != nil {
+		return r.closeFn()
+	}
+	return nil
+}
+
+func TestCheckBodyAlias(t *testing.T) {
 	off1, off2 := 0, 0
 	uncompA := io.NopCloser(uncomparableSliceReader{data: []byte("abc"), off: &off1})
 	uncompB := io.NopCloser(uncomparableSliceReader{data: []byte("abc"), off: &off2})
@@ -736,66 +768,152 @@ func TestBodiesAlias(t *testing.T) {
 
 	shared := &aliasedRewindCloser{reader: bytes.NewReader([]byte("abc"))}
 
-	assert.False(t, bodiesAlias(nil, compA))
-	assert.False(t, bodiesAlias(compA, nil))
-	assert.True(t, bodiesAlias(shared, shared))
-	assert.True(t, bodiesAlias(compA, compASame))
-	assert.False(t, bodiesAlias(compA, compB))
+	aliased, identical := checkBodyAlias(nil, compA)
+	assert.False(t, aliased)
+	assert.False(t, identical)
+
+	aliased, identical = checkBodyAlias(compA, nil)
+	assert.False(t, aliased)
+	assert.False(t, identical)
+
+	aliased, identical = checkBodyAlias(shared, shared)
+	assert.True(t, aliased)
+	assert.True(t, identical)
+
+	aliased, identical = checkBodyAlias(compA, compASame)
+	assert.True(t, aliased)
+	assert.True(t, identical)
+
+	aliased, identical = checkBodyAlias(compA, compB)
+	assert.False(t, aliased)
+	assert.False(t, identical)
+
 	assert.NotPanics(t, func() {
-		assert.True(t, bodiesAlias(uncompA, uncompB), "two uncomparable wrapped readers should conservatively report aliased without panicking")
+		a, id := checkBodyAlias(uncompA, uncompB)
+		assert.True(t, a, "two uncomparable wrapped readers should conservatively report aliased without panicking")
+		assert.False(t, id, "uncomparable wrapped readers are not proven identical")
 	})
 	assert.NotPanics(t, func() {
-		assert.False(t, bodiesAlias(uncompA, compA), "comparable vs uncomparable wrapped readers cannot be identical")
+		a, id := checkBodyAlias(uncompA, compA)
+		assert.False(t, a, "comparable vs uncomparable wrapped readers cannot be identical")
+		assert.False(t, id)
 	})
 }
 
 func TestDPoPTransport_UncomparableWrappedGetBodyDoesNotPanic(t *testing.T) {
-	key := generateTestKey(t)
 	const payload = "wrapped-uncomparable-body"
 
-	var (
-		calls     int
-		retryBody []byte
-	)
-	base := roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		calls++
-		body, err := io.ReadAll(r.Body)
-		require.NoError(t, err)
-		require.NoError(t, r.Body.Close())
-		if calls == 1 {
-			resp := emptyResponse(r, http.StatusUnauthorized)
-			resp.Header.Set("DPoP-Nonce", "challenge-nonce")
-			return resp, nil
+	t.Run("nopCloser wrapping uncomparable reader", func(t *testing.T) {
+		key := generateTestKey(t)
+		var (
+			calls     int
+			retryBody []byte
+		)
+		base := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			calls++
+			body, err := io.ReadAll(r.Body)
+			require.NoError(t, err)
+			require.NoError(t, r.Body.Close())
+			if calls == 1 {
+				resp := emptyResponse(r, http.StatusUnauthorized)
+				resp.Header.Set("DPoP-Nonce", "challenge-nonce")
+				return resp, nil
+			}
+			retryBody = body
+			return emptyResponse(r, http.StatusOK), nil
+		})
+
+		transport := &DPoPTransport{
+			Base:        base,
+			DPoPKey:     key,
+			TokenSource: &mockTokenSource{token: "dpop-token"},
 		}
-		retryBody = body
-		return emptyResponse(r, http.StatusOK), nil
+
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://platform.example/resource", nil)
+		require.NoError(t, err)
+		off := 0
+		req.Body = io.NopCloser(uncomparableSliceReader{data: []byte(payload), off: &off})
+		req.ContentLength = int64(len(payload))
+		req.GetBody = func() (io.ReadCloser, error) {
+			o := 0
+			return io.NopCloser(uncomparableSliceReader{data: []byte(payload), off: &o}), nil
+		}
+
+		var resp *http.Response
+		require.NotPanics(t, func() {
+			resp, err = transport.RoundTrip(req)
+		})
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		require.Equal(t, 2, calls)
+		assert.Equal(t, payload, string(retryBody))
 	})
 
-	transport := &DPoPTransport{
-		Base:        base,
-		DPoPKey:     key,
-		TokenSource: &mockTokenSource{token: "dpop-token"},
-	}
+	t.Run("distinct uncomparable probe is closed after buffering", func(t *testing.T) {
+		key := generateTestKey(t)
+		var (
+			calls       int
+			retryBody   []byte
+			origClosed  int
+			probeClosed int
+		)
+		base := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			calls++
+			body, err := io.ReadAll(r.Body)
+			require.NoError(t, err)
+			require.NoError(t, r.Body.Close())
+			if calls == 1 {
+				resp := emptyResponse(r, http.StatusUnauthorized)
+				resp.Header.Set("DPoP-Nonce", "challenge-nonce")
+				return resp, nil
+			}
+			retryBody = body
+			return emptyResponse(r, http.StatusOK), nil
+		})
 
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://platform.example/resource", nil)
-	require.NoError(t, err)
-	off := 0
-	req.Body = io.NopCloser(uncomparableSliceReader{data: []byte(payload), off: &off})
-	req.ContentLength = int64(len(payload))
-	req.GetBody = func() (io.ReadCloser, error) {
-		o := 0
-		return io.NopCloser(uncomparableSliceReader{data: []byte(payload), off: &o}), nil
-	}
+		transport := &DPoPTransport{
+			Base:        base,
+			DPoPKey:     key,
+			TokenSource: &mockTokenSource{token: "dpop-token"},
+		}
 
-	var resp *http.Response
-	require.NotPanics(t, func() {
-		resp, err = transport.RoundTrip(req)
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://platform.example/resource", nil)
+		require.NoError(t, err)
+		off := 0
+		req.Body = uncomparableReadCloser{
+			data: []byte(payload),
+			off:  &off,
+			closeFn: func() error {
+				origClosed++
+				return nil
+			},
+		}
+		req.ContentLength = int64(len(payload))
+		req.GetBody = func() (io.ReadCloser, error) {
+			o := 0
+			return uncomparableReadCloser{
+				data: []byte(payload),
+				off:  &o,
+				closeFn: func() error {
+					probeClosed++
+					return nil
+				},
+			}, nil
+		}
+
+		var resp *http.Response
+		require.NotPanics(t, func() {
+			resp, err = transport.RoundTrip(req)
+		})
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		require.Equal(t, 2, calls)
+		assert.Equal(t, payload, string(retryBody))
+		assert.Equal(t, 1, origClosed, "original uncomparable body must be closed after buffering")
+		assert.Equal(t, 1, probeClosed, "distinct uncomparable probe must be closed after buffering")
 	})
-	require.NoError(t, err)
-	defer resp.Body.Close()
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-	require.Equal(t, 2, calls)
-	assert.Equal(t, payload, string(retryBody))
 }
 
 func TestDPoPTransport_GetBodyProbeErrorDoesNotBuffer(t *testing.T) {

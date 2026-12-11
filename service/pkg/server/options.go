@@ -15,6 +15,7 @@ import (
 	"github.com/opentdf/platform/service/logger/audit"
 	"github.com/opentdf/platform/service/pkg/authz"
 	"github.com/opentdf/platform/service/pkg/config"
+	pkgers "github.com/opentdf/platform/service/pkg/entityresolution"
 	"github.com/opentdf/platform/service/pkg/serviceregistry"
 	"github.com/opentdf/platform/service/trust"
 )
@@ -59,6 +60,9 @@ type StartConfig struct {
 	externalInterceptorFactories []InterceptorFactory
 
 	trustKeyManagerCtxs []trust.NamedKeyManagerCtxFactory
+
+	ersProviders         []pkgers.NamedProviderFactory
+	ersChainTransformers []pkgers.ChainTransformer
 
 	authzRoleProvider          authz.RoleProvider
 	authzRoleProviderFactories map[string]authz.RoleProviderFactory
@@ -324,6 +328,25 @@ func WithTrustKeyManagerFactories(factories ...trust.NamedKeyManagerFactory) Sta
 func WithTrustKeyManagerCtxFactories(factories ...trust.NamedKeyManagerCtxFactory) StartOptions {
 	return func(c StartConfig) StartConfig {
 		c.trustKeyManagerCtxs = append(c.trustKeyManagerCtxs, factories...)
+		return c
+	}
+}
+
+// WithEntityResolutionProviders registers additional named v2 ERS provider factories
+// scoped to this server instance. Server-scoped providers take precedence over the
+// package-level registry in service/pkg/entityresolution.
+func WithEntityResolutionProviders(providers ...pkgers.NamedProviderFactory) StartOptions {
+	return func(c StartConfig) StartConfig {
+		c.ersProviders = append(c.ersProviders, providers...)
+		return c
+	}
+}
+
+// WithEntityChainTransformers appends programmatic v2 ERS chain transformers applied
+// after any YAML-configured chain_transformers during CreateEntityChainsFromTokens.
+func WithEntityChainTransformers(transformers ...pkgers.ChainTransformer) StartOptions {
+	return func(c StartConfig) StartConfig {
+		c.ersChainTransformers = append(c.ersChainTransformers, transformers...)
 		return c
 	}
 }

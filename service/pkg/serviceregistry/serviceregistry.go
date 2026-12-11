@@ -25,6 +25,7 @@ import (
 	"github.com/opentdf/platform/service/pkg/cache"
 	"github.com/opentdf/platform/service/pkg/config"
 	"github.com/opentdf/platform/service/pkg/db"
+	pkgers "github.com/opentdf/platform/service/pkg/entityresolution"
 	"github.com/opentdf/platform/service/trust"
 )
 
@@ -60,6 +61,14 @@ type RegistrationParams struct {
 	// key managers for the service to use.
 	// EXPERIMENTAL
 	KeyManagerCtxFactories []trust.NamedKeyManagerCtxFactory
+
+	// ERSProviders holds server-scoped v2 entity resolution provider factories.
+	// Entries take precedence over the package-level registry in pkg/entityresolution.
+	ERSProviders []pkgers.NamedProviderFactory
+
+	// ERSChainTransformers holds server-scoped v2 entity chain transformers applied
+	// after any YAML-configured chain_transformers during CreateEntityChainsFromTokens.
+	ERSChainTransformers []pkgers.ChainTransformer
 
 	////// The following functions are optional and intended to be called by the service //////
 

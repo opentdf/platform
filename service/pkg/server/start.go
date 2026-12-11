@@ -327,6 +327,8 @@ func Start(f ...StartOptions) error {
 		otdf:                   otdf,
 		client:                 client,
 		keyManagerCtxFactories: startConfig.trustKeyManagerCtxs,
+		ersProviders:           startConfig.ersProviders,
+		ersChainTransformers:   startConfig.ersChainTransformers,
 		logger:                 logger,
 		reg:                    svcRegistry,
 		cacheManager:           cacheManager,

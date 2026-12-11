@@ -906,6 +906,8 @@ func (s SDK) LoadTDF(reader io.ReadSeeker, opts ...TDFReaderOption) (*Reader, er
 	if err != nil {
 		return nil, fmt.Errorf("zipstream.NewTDFReader failed: %w", err)
 	}
+	config.preserveKASPath = s.kasPathPrefixPreservation
+
 	useGlobalFulfillableObligations := len(config.fulfillableObligationFQNs) == 0 && len(s.fulfillableObligationFQNs) > 0
 	if useGlobalFulfillableObligations {
 		config.fulfillableObligationFQNs = s.fulfillableObligationFQNs
@@ -1579,6 +1581,9 @@ func (r *Reader) doPayloadKeyUnwrap(ctx context.Context) error { //nolint:gocogn
 	}
 
 	kasClient := newKASClient(r.httpClient, r.connectOptions, r.tokenSource, r.kasSessionKey, r.config.fulfillableObligationFQNs)
+	kasClient.kasResolver = r.config.kasResolver
+	kasClient.preserveKASPath = r.config.preserveKASPath
+	pathAwareAllowlist := r.config.preserveKASPath || r.config.kasResolver != nil
 
 	var kaoResults []kaoResult
 	reqFail := func(err error, req *kas.UnsignedRewrapRequest_WithPolicyRequest) {
@@ -1599,7 +1604,7 @@ func (r *Reader) doPayloadKeyUnwrap(ctx context.Context) error { //nolint:gocogn
 		// if kas url is not allowed then return error
 		if r.config.ignoreAllowList {
 			getLogger().WarnContext(ctx, "kasAllowlist is ignored, kas url is allowed", slog.String("kas_url", kasurl))
-		} else if !r.config.kasAllowlist.IsAllowed(kasurl) {
+		} else if !r.config.kasAllowlist.allows(kasurl, pathAwareAllowlist) {
 			reqFail(fmt.Errorf("KasAllowlist: kas url %s is not allowed", kasurl), req)
 			continue
 		}

@@ -41,6 +41,12 @@ type EncryptionStepDefinitions struct{}
 // the BDD fixture user. Stashes the resulting SDK under the given reference
 // key.
 func (s *EncryptionStepDefinitions) userTokenForStoredAs(ctx context.Context, username, ref string) (context.Context, error) {
+	return userSDKStoredAs(ctx, username, ref)
+}
+
+// userSDKStoredAs builds a user-scoped SDK with any extra SDK options and
+// stashes it under ref.
+func userSDKStoredAs(ctx context.Context, username, ref string, extra ...otdf.Option) (context.Context, error) {
 	scenarioContext := GetPlatformScenarioContext(ctx)
 	localPlatformGlue, ok := (*scenarioContext.TestSuiteContext.PlatformGlue).(*LocalDevPlatformGlue)
 	if !ok {
@@ -59,11 +65,11 @@ func (s *EncryptionStepDefinitions) userTokenForStoredAs(ctx context.Context, us
 		return ctx, fmt.Errorf("fetch access token for user %q: %w", username, err)
 	}
 
-	userSDK, err := otdf.New(
-		scenarioContext.ScenarioOptions.PlatformEndpoint,
+	opts := append([]otdf.Option{
 		otdf.WithInsecureSkipVerifyConn(),
 		otdf.WithOAuthAccessTokenSource(oauth2.StaticTokenSource(token)),
-	)
+	}, extra...)
+	userSDK, err := otdf.New(scenarioContext.ScenarioOptions.PlatformEndpoint, opts...)
 	if err != nil {
 		return ctx, fmt.Errorf("build user SDK for %q: %w", username, err)
 	}

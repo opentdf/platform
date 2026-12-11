@@ -26,7 +26,7 @@ type KeyPair interface {
 
 func NewKeyPair(kt KeyType) (KeyPair, error) {
 	switch kt {
-	case RSA2048Key, RSA4096Key:
+	case RSA2048Key, RSA3072Key, RSA4096Key:
 		bits, err := RSAKeyTypeToBits(kt)
 		if err != nil {
 			return nil, err
@@ -397,8 +397,16 @@ func GetECKeySize(pemData []byte) (int, error) {
 	}
 }
 
-// GetKeyType returns the key type (ECKey)
+// GetKeyType returns the key type corresponding to the EC key's curve.
 func (keyPair ECKeyPair) GetKeyType() KeyType {
+	if keyPair.PrivateKey != nil {
+		switch keyPair.PrivateKey.Curve {
+		case elliptic.P384():
+			return EC384Key
+		case elliptic.P521():
+			return EC521Key
+		}
+	}
 	return EC256Key
 }
 

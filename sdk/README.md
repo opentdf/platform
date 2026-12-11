@@ -212,7 +212,8 @@ sdk.WithClientAuthMethod(oauth.ClientAuthMethodPost)
 `sdk.WithClientAuthMethod` can be passed in any order relative to
 `sdk.WithClientCredentials`. It applies to client credentials, token exchange,
 and certificate exchange when authenticating with a client secret, and does not
-apply to custom token sources. Unsupported values cause `sdk.New` to return
+apply to custom token sources. When client credentials or an OAuth2 token source
+are configured, unsupported values cause `sdk.New` to return
 `oauth.ErrUnsupportedClientAuthMethod`.
 
 **Early Token Renewal:**

@@ -13,7 +13,9 @@ command:
       shorthand: t
       description: Deprecated. TDF type is now auto-detected.
     - name: no-verify-assertions
-      description: disable verification of assertions
+      description: >
+        Skip assertion signature, hash, and payload-binding checks. Set explicitly to false
+        to enable verification even without configured keys, using the payload key as fallback.
       default: false
     - name: session-key-algorithm
       description: >
@@ -28,7 +30,7 @@ command:
       default: rsa:2048
     - name: with-assertion-verification-keys
       description: >
-        EXPERIMENTAL: path to JSON file of keys to verify signed assertions. See examples for more information.
+        EXPERIMENTAL: path to JSON file of keys to verify signed assertions. An empty key set skips assertion verification. See examples for more information.
     - name: kas-allowlist
       description: A custom allowlist of comma-separated KAS Urls, e.g. `https://example.com/kas,http://localhost:8080`. If none specified, the platform will use the list of KASes in the KAS registry. To ignore the allowlist, use a quoted wildcard e.g. `--kas-allowlist '*'` **WARNING:** Bypassing the allowlist may expose you to potential security risks, as untrusted KAS URLs could be used.
     - name: offset
@@ -117,4 +119,18 @@ Where my_assertion_verification_keys.json looks like:
 {"keys":{"assertion1":{ "alg":"HS256","key":"k0cn4xBcY+49z5gs4OHUs/kbQ3/T8p+uUW9pIQ/9aqE="},"assertion2":{ "alg":"RS256","key":"-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCsgKCAQEAmr0wRsdXN0O9NiltxoGy\nC6ZYwHbdiPVzvOnm9ven5g7Fpm3HOmygdi021WX1OlSua+OSrXGPjM2xbY3LTrFH\nQXQEITjraXQRp5vlKDbBnOrtjYDaKazBXgTYVdelE4AIAuQaGoTudMasHBGiLPEW\niTL4ySec0NzHn2s72Q4hn5/KJpIJOGqj0SlNViufdNylkjrJ3apoYFv1Mhwi3EF/\niFZQ5encDDJmcG/UYF3msbuHRzArJJQ733BNRvicWF/nqixKxprvm8Ts8a54tr8N\nZ7cEu1u5G6AY/pZFGk4ml8q3v5o1ja7xw2dgpJlS8Tl88tUzs+7GG8Ib8n7mHqeP\nTQIDAQAB\n-----END PUBLIC KEY-----\n"}}}
 ```
 
-If no verification keys are provided, the SDK will default to verifying using the payload key. If the assertions were not signed with the payload key, the decrypt call will fail.
+Each entry under `keys` verifies only the assertion whose `id` is exactly that name. To verify every other assertion with one key, add a `defaultKey` of the same form:
+
+```json
+{"keys":{"assertion1":{"alg":"HS256","key":"k0cn4xBcY+49z5gs4OHUs/kbQ3/T8p+uUW9pIQ/9aqE="}},"defaultKey":{"alg":"RS256","key":"-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----\n"}}
+```
+
+A `defaultKey` applies to every assertion without its own entry, including assertions bound with the payload key, such as the `system-metadata` assertion that Java writers add, so such files fail verification. To check only specific assertions with a configured key, list them under `keys` instead.
+
+When the file contains at least one key, each assertion is verified with its entry under `keys`, otherwise `defaultKey`, otherwise the payload key. Any other top-level member is an error. A key that cannot be used, including an HS256 key given as PEM text, is reported with `reason=configuration-error`. A missing, unreadable, zero-byte, or malformed file is also an error.
+
+If no verification keys file is provided, or its `keys` map is empty and it has no `defaultKey`, assertion verification is skipped. For a TDF containing assertions, `decrypt` warns on stderr that their contents are untrusted. This also skips assertion hash and payload-binding checks; payload integrity checks still run.
+
+To explicitly request verification even without configured keys, use `--no-verify-assertions=false`. This restores the previous payload-key verification behavior when the keys file is absent or its key set is empty. With a nonempty key set, verification uses the configured keys and the fallback order above.
+
+`--no-verify-assertions` (or `--no-verify-assertions=true`) skips assertion checks even when a nonempty keys file is supplied; a supplied file must still be readable and valid. Explicitly skipping checks does not produce the automatic-skip warning. These defaults apply to the CLI; Go SDK defaults are unchanged.

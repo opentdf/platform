@@ -115,13 +115,15 @@ func (h Handler) Encrypt(ctx context.Context, out io.Writer, in io.Reader, o Enc
 
 // DecryptOptions carries the non-stream inputs to Decrypt.
 //
-// Every field is optional; the zero value means "use the SDK default". That
-// holds for SessionKeyAlgorithm in particular: the empty string is not a valid
-// ocrypto.KeyType, so it is left unset rather than forwarded. A nil RangeLimit
-// reads to the end; a pointer to zero requests no plaintext bytes.
+// Every field is optional. With no assertion verification keys, assertions
+// are unchecked unless EnableAssertionCheck is set. DisableAssertionCheck
+// takes precedence over EnableAssertionCheck. An unset
+// SessionKeyAlgorithm uses the SDK default. A nil RangeLimit reads to the end;
+// a pointer to zero requests no plaintext bytes.
 type DecryptOptions struct {
 	AssertionVerificationKeysFile string
 	DisableAssertionCheck         bool
+	EnableAssertionCheck          bool
 	SessionKeyAlgorithm           ocrypto.KeyType
 	KASAllowList                  []string
 	IgnoreAllowlist               bool
@@ -174,9 +176,13 @@ func (h Handler) Decrypt(ctx context.Context, out io.Writer, in io.ReadSeeker, o
 	if o.RangeOffset < 0 {
 		return errors.New("offset must not be negative")
 	}
+	assertionKeys, disableAssertionVerification, err := resolveAssertionVerification(o)
+	if err != nil {
+		return err
+	}
 
 	opts := []sdk.TDFReaderOption{
-		sdk.WithDisableAssertionVerification(o.DisableAssertionCheck),
+		sdk.WithDisableAssertionVerification(disableAssertionVerification),
 		sdk.WithIgnoreAllowlist(o.IgnoreAllowlist),
 		sdk.WithTDFFulfillableObligationFQNs(o.FulfillableObligations),
 	}
@@ -189,16 +195,11 @@ func (h Handler) Decrypt(ctx context.Context, out io.Writer, in io.ReadSeeker, o
 	if o.KASAllowList != nil {
 		opts = append(opts, sdk.WithKasAllowlist(o.KASAllowList))
 	}
-	if o.AssertionVerificationKeysFile != "" {
-		assertionVerificationKeys, err := readAssertionVerificationKeys(o.AssertionVerificationKeysFile)
-		if err != nil {
-			return err
-		}
-		opts = append(opts, sdk.WithAssertionVerificationKeys(assertionVerificationKeys))
+	if !assertionKeys.IsEmpty() {
+		opts = append(opts, sdk.WithAssertionVerificationKeys(assertionKeys))
 	}
 
 	var r *sdk.Reader
-	var err error
 	switch sdk.GetTdfType(in) {
 	case sdk.Standard:
 		r, err = h.sdk.LoadTDF(in, opts...)
@@ -210,14 +211,17 @@ func (h Handler) Decrypt(ctx context.Context, out io.Writer, in io.ReadSeeker, o
 	if err != nil {
 		return err
 	}
+	if disableAssertionVerification && !o.DisableAssertionCheck && len(r.Manifest().Assertions) > 0 {
+		slog.WarnContext(ctx, "assertion verification skipped: no verification keys configured; assertion contents are untrusted")
+	}
 
 	if _, err := r.Seek(o.RangeOffset, io.SeekStart); err != nil {
 		return fmt.Errorf("offset %d is beyond the end of the payload: %w", o.RangeOffset, err)
 	}
-	// Authorize before anything is written: unwrap the key and verify
-	// assertions with the caller's ctx (WriteTo would otherwise unwrap with
-	// context.Background()). Every decrypt, including one that produces no
-	// bytes, therefore succeeds only when the caller may read the TDF.
+	// Authorize before anything is written: unwrap the key and, when enabled,
+	// verify assertions with the caller's ctx (WriteTo would otherwise unwrap
+	// with context.Background()). Every decrypt, including one that produces
+	// no bytes, therefore succeeds only when the caller may read the TDF.
 	if err := r.Init(ctx); err != nil {
 		return formatDecryptError(ctx, r.Obligations, err)
 	}
@@ -236,23 +240,19 @@ func (h Handler) Decrypt(ctx context.Context, out io.Writer, in io.ReadSeeker, o
 	return nil
 }
 
-func readAssertionVerificationKeys(path string) (sdk.AssertionVerificationKeys, error) {
+// resolveAssertionVerification applies the CLI's default to a fully parsed
+// keys file. A named file is always read, so a missing or malformed file is an
+// error rather than a request to disable verification.
+func resolveAssertionVerification(o DecryptOptions) (sdk.AssertionVerificationKeys, bool, error) {
 	var keys sdk.AssertionVerificationKeys
-	b, err := utils.ReadBytesFromFile(path, MaxAssertionsFileSize)
-	if err != nil {
-		return keys, fmt.Errorf("unable to read assertions verification keys file: %w", err)
-	}
-	if err := json.Unmarshal(b, &keys); err != nil {
-		return keys, fmt.Errorf("unable to unmarshal assertion verification keys json: %w", err)
-	}
-	for assertionName, key := range keys.Keys {
-		correctedKey, err := correctKeyType(key, true)
+	if o.AssertionVerificationKeysFile != "" {
+		var err error
+		keys, err = readAssertionVerificationKeys(o.AssertionVerificationKeysFile)
 		if err != nil {
-			return keys, fmt.Errorf("error with assertion signing key: %w", err)
+			return keys, false, err
 		}
-		keys.Keys[assertionName] = sdk.AssertionKey{Alg: key.Alg, Key: correctedKey}
 	}
-	return keys, nil
+	return keys, o.DisableAssertionCheck || (keys.IsEmpty() && !o.EnableAssertionCheck), nil
 }
 
 // InspectTDF reads the manifest and attributes of a TDF.
@@ -298,6 +298,73 @@ func (h Handler) InspectTDF(toInspect io.ReadSeeker) (TDFInspect, []error) {
 	}
 }
 
+// readAssertionVerificationKeys reads an assertion verification keys file:
+//
+//	{"keys": {"<assertion id>": {"alg": "RS256", "key": "<PEM>"}},
+//	 "defaultKey": {"alg": "HS256", "key": "<secret>"}}
+//
+// Keys under "keys" verify the assertion with exactly that id; "defaultKey",
+// if present, verifies assertions with no entry of their own. An RS256 key is
+// a PEM public (or private) key and an HS256 key is the secret's UTF-8 bytes.
+// A key that cannot be used is an error naming reason=configuration-error.
+func readAssertionVerificationKeys(path string) (sdk.AssertionVerificationKeys, error) {
+	var keys sdk.AssertionVerificationKeys
+	data, err := utils.ReadBytesFromFile(path, MaxAssertionsFileSize)
+	if err != nil {
+		return keys, fmt.Errorf("unable to read assertions verification keys file: %w", err)
+	}
+	if err := json.Unmarshal(data, &keys); err != nil {
+		return keys, fmt.Errorf("unable to unmarshal assertion verification keys json: %w", err)
+	}
+	if err := checkVerificationKeysMembers(data); err != nil {
+		return keys, fmt.Errorf("assertion verification keys file, reason=configuration-error: %w", err)
+	}
+	for id, key := range keys.Keys {
+		converted, err := correctKeyType(key, true)
+		if err != nil {
+			return keys, fmt.Errorf("error with assertion verification key for %q, reason=configuration-error: %w", id, err)
+		}
+		keys.Keys[id] = sdk.AssertionKey{Alg: key.Alg, Key: converted}
+	}
+	if !keys.DefaultKey.IsEmpty() {
+		converted, err := correctKeyType(keys.DefaultKey, true)
+		if err != nil {
+			return keys, fmt.Errorf("error with default assertion verification key, reason=configuration-error: %w", err)
+		}
+		keys.DefaultKey = sdk.AssertionKey{Alg: keys.DefaultKey.Alg, Key: converted}
+	}
+	return keys, nil
+}
+
+// checkVerificationKeysMembers refuses top-level members of a keys file other
+// than "keys" and "defaultKey". Their names have always been matched without
+// regard to case, so "DefaultKey" is accepted too, but a misspelling such as
+// "default_key" would otherwise be silently ignored, leaving the payload key
+// to verify assertions the file meant to pin.
+func checkVerificationKeysMembers(data []byte) error {
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(data, &members); err != nil {
+		return fmt.Errorf("not a JSON object: %w", err)
+	}
+	seen := map[string]string{}
+	for name := range members {
+		var field string
+		switch {
+		case strings.EqualFold(name, "keys"):
+			field = "keys"
+		case strings.EqualFold(name, "defaultKey"):
+			field = "defaultKey"
+		default:
+			return fmt.Errorf("unknown member %q; expected \"keys\" and \"defaultKey\"", name)
+		}
+		if other, dup := seen[field]; dup {
+			return fmt.Errorf("members %q and %q both set %q", other, name, field)
+		}
+		seen[field] = name
+	}
+	return nil
+}
+
 func correctKeyType(assertionKey sdk.AssertionKey, public bool) (interface{}, error) {
 	strKey, ok := assertionKey.Key.(string)
 	if !ok {
@@ -306,7 +373,11 @@ func correctKeyType(assertionKey sdk.AssertionKey, public bool) (interface{}, er
 
 	switch assertionKey.Alg {
 	case sdk.AssertionKeyAlgHS256:
-		// convert the hs256 key to []byte
+		// The secret is the string's UTF-8 bytes. PEM text is public-key
+		// material, which must never serve as an HMAC secret.
+		if strings.Contains(strKey, "-----BEGIN") {
+			return nil, errors.New("HS256 key is PEM text, not a shared secret")
+		}
 		return []byte(strKey), nil
 	case sdk.AssertionKeyAlgRS256:
 		// Decode the PEM block
@@ -322,7 +393,9 @@ func correctKeyType(assertionKey sdk.AssertionKey, public bool) (interface{}, er
 		switch block.Type {
 		case "RSA PRIVATE KEY":
 			privateKey, err = x509.ParsePKCS1PrivateKey(block.Bytes)
-			publicKey = &privateKey.PublicKey
+			if err == nil {
+				publicKey = &privateKey.PublicKey
+			}
 		case "PRIVATE KEY":
 			parsedKey, parseErr := x509.ParsePKCS8PrivateKey(block.Bytes)
 			if parseErr != nil {

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.43.0](https://github.com/opentdf/platform/compare/otdfctl/v0.42.0...otdfctl/v0.43.0) (2026-12-11)
+
+
+### Features
+
+* **cli:** support decrypt --offset/--length ([#4362](https://github.com/opentdf/platform/issues/4362)) ([dd27c8b](https://github.com/opentdf/platform/commit/dd27c8bc80fde95df300eca20f44a807ef168901))
+
 ## [0.42.0](https://github.com/opentdf/platform/compare/otdfctl/v0.41.0...otdfctl/v0.42.0) (2026-12-09)
 
 

@@ -172,6 +172,20 @@ func TestSubjectExtractorClientIDFromToken(t *testing.T) {
 			expectError: true,
 		},
 		{
+			name:        "empty string claim rejected",
+			claims:      map[string]any{"azp": ""},
+			claim:       "azp",
+			wantErr:     ErrClientIDClaimNotFound,
+			expectError: true,
+		},
+		{
+			name:        "single-element empty string slice rejected",
+			claims:      map[string]any{"aud": []string{""}},
+			claim:       "aud",
+			wantErr:     ErrClientIDClaimNotFound,
+			expectError: true,
+		},
+		{
 			name:        "empty slice claim rejected",
 			claims:      map[string]any{"client_ids": []string{}},
 			claim:       "client_ids",

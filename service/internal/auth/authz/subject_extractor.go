@@ -152,14 +152,23 @@ func (e SubjectExtractor) ClientIDFromToken(ctx context.Context, token jwt.Token
 	}
 	switch v := found.(type) {
 	case string:
+		if v == "" {
+			return "", fmt.Errorf("%w at [%s]", ErrClientIDClaimNotFound, e.clientIDClaim)
+		}
 		return v, nil
 	case []string:
 		if len(v) == 1 {
+			if v[0] == "" {
+				return "", fmt.Errorf("%w at [%s]", ErrClientIDClaimNotFound, e.clientIDClaim)
+			}
 			return v[0], nil
 		}
 	case []any:
 		if len(v) == 1 {
 			if clientID, ok := v[0].(string); ok {
+				if clientID == "" {
+					return "", fmt.Errorf("%w at [%s]", ErrClientIDClaimNotFound, e.clientIDClaim)
+				}
 				return clientID, nil
 			}
 		}

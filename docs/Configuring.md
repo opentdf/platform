@@ -667,7 +667,7 @@ See [Platform API authorization for PEPs](./Authorization.md) for the built-in p
 | Field under `server.auth.policy` | Purpose |
 | --- | --- |
 | `engine` | Policy engine; defaults to `casbin`. |
-| `version` | `v1` (default) matches a resource and action; `v2` matches a full RPC path and resource dimensions. |
+| `version` | `v1` (default, deprecated) matches a resource and action; `v2` (recommended) matches a full RPC path and resource dimensions. |
 | `username_claim` | Username claim; defaults to `preferred_username`. |
 | `groups_claim` | Role or group claim path; defaults to `realm_access.roles`. |
 | `roles_provider` | Optional named role provider (`name`, `config`) that supplies roles instead of reading `groups_claim` from the token. |

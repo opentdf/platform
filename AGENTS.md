@@ -14,6 +14,19 @@ This repo is a Go workspace (`go.work`) containing multiple Go modules, built us
 
 ## User-facing Documentation
 
+Update user-facing documentation in the same PR whenever a change adds,
+modifies, or deprecates external behavior, even in a stacked PR series:
+
+- **Platform config, defaults, or auth/OIDC behavior** (`service/pkg/config/`,
+  `service/internal/auth/`): update `docs/Configuring.md`, and update
+  `docs/OIDC.md` when OIDC discovery, token validation, or claim-handling
+  behavior changes.
+- **Exported Go SDK options, auth flows, or helpers** (`sdk/options.go`,
+  `sdk/*.go`, `sdk/auth/`): update `sdk/README.md` and run
+  `cd sdk && go test -run TestREADMECodeBlocks`.
+- **CLI commands, flags, or profile behavior** (`otdfctl/`): update
+  `otdfctl/README.md` and regenerate `otdfctl/docs/man/` when CLI help changes.
+
 Load the [writing-opentdf-docs skill](.agents/skills/writing-opentdf-docs/SKILL.md)
 when writing or reviewing guides in `docs/` or READMEs. It covers trust-boundary
 structure, paired Mermaid diagrams, white-label component naming, and

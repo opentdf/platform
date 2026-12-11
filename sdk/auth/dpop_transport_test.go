@@ -450,6 +450,596 @@ func TestDPoPTransport_NonceRetryReplaysConnectUnaryBody(t *testing.T) {
 	assert.Equal(t, receivedBodies[0], receivedBodies[1], "retry body differs from initial body")
 }
 
+// aliasedRewindCloser mirrors connectrpc.com/connect v1.20.0's payloadCloser:
+// GetBody rewinds and returns the exact same io.ReadCloser instance as Body.
+type aliasedRewindCloser struct {
+	mu         sync.Mutex
+	reader     *bytes.Reader
+	closeCount int
+}
+
+func (a *aliasedRewindCloser) Read(p []byte) (int, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.reader.Read(p)
+}
+
+func (a *aliasedRewindCloser) Close() error {
+	a.mu.Lock()
+	a.closeCount++
+	a.mu.Unlock()
+	return nil
+}
+
+func (a *aliasedRewindCloser) Rewind() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	_, _ = a.reader.Seek(0, io.SeekStart)
+}
+
+// TestDPoPTransport_NonceRetryReplaysAliasedGetBody reproduces the body-loss
+// race with connectrpc.com/connect v1.20.0: its unary GetBody rewinds and
+// returns the same *payloadCloser as req.Body. When a server answers 401 with
+// DPoP-Nonce before reading the request body, net/http's first-attempt
+// writeLoop can still read req1.Body after retryWithNonce has called GetBody(),
+// draining the shared reader so the retry sends 0 bytes against a non-zero
+// ContentLength ("http: ContentLength=N with Body length 0").
+func TestDPoPTransport_NonceRetryReplaysAliasedGetBody(t *testing.T) {
+	key := generateTestKey(t)
+	const payload = "connect-unary-request-bytes"
+
+	var (
+		calls     int
+		firstBody io.ReadCloser
+		retryBody []byte
+	)
+	base := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		calls++
+		if calls == 1 {
+			// Return 401 before the first attempt's writeLoop has drained r.Body.
+			firstBody = r.Body
+			resp := emptyResponse(r, http.StatusUnauthorized)
+			resp.Header.Set("DPoP-Nonce", "challenge-nonce")
+			return resp, nil
+		}
+		// Simulate first attempt's writeLoop draining firstBody after
+		// retryWithNonce called GetBody() and before the retry reads r.Body.
+		_, err := io.ReadAll(firstBody)
+		require.NoError(t, err)
+		require.NoError(t, firstBody.Close())
+
+		retryBody, err = io.ReadAll(r.Body)
+		require.NoError(t, err)
+		require.NoError(t, r.Body.Close())
+		return emptyResponse(r, http.StatusOK), nil
+	})
+
+	transport := &DPoPTransport{
+		Base:        base,
+		DPoPKey:     key,
+		TokenSource: &mockTokenSource{token: "dpop-token"},
+	}
+
+	shared := &aliasedRewindCloser{reader: bytes.NewReader([]byte(payload))}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://platform.example/kas.AccessService/PublicKey", nil)
+	require.NoError(t, err)
+	req.Body = shared
+	req.ContentLength = int64(len(payload))
+	req.GetBody = func() (io.ReadCloser, error) {
+		shared.Rewind()
+		return shared, nil
+	}
+
+	resp, err := transport.RoundTrip(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.Equal(t, 2, calls)
+	assert.Equal(t, payload, string(retryBody), "retry must receive full payload even when first attempt drains its body after GetBody")
+	assert.Equal(t, 1, shared.closeCount, "identical aliased body must be closed once, not double-closed")
+}
+
+// gatedBody lets the first chunk of a request body flow (flushing the HTTP
+// request headers onto the wire) and then holds net/http's writeLoop mid-body
+// until release is closed. It intentionally does not implement io.WriterTo so
+// net/http reads through Read.
+type gatedBody struct {
+	inner     io.ReadCloser
+	firstMax  int
+	didFirst  bool
+	blocked   chan struct{}
+	release   <-chan struct{}
+	done      chan struct{}
+	blockOnce sync.Once
+	doneOnce  sync.Once
+}
+
+func (g *gatedBody) Read(p []byte) (int, error) {
+	if !g.didFirst {
+		g.didFirst = true
+		if len(p) > g.firstMax {
+			p = p[:g.firstMax]
+		}
+		return g.inner.Read(p)
+	}
+	g.blockOnce.Do(func() { close(g.blocked) })
+	<-g.release
+	n, err := g.inner.Read(p)
+	if errors.Is(err, io.EOF) {
+		g.markDone()
+	}
+	return n, err
+}
+
+func (g *gatedBody) Close() error {
+	g.markDone()
+	return g.inner.Close()
+}
+
+func (g *gatedBody) markDone() {
+	g.doneOnce.Do(func() { close(g.done) })
+}
+
+// TestDPoPTransport_NonceRetryReplaysConnectUnaryEarly401 exercises a real
+// Connect-go unary client over real HTTP/1.1 against a server that flushes an
+// early 401 + DPoP-Nonce via full-duplex mode without reading r.Body, while
+// coordinating net/http's first-attempt writeLoop so it is demonstrably still
+// active mid-body when the retry begins.
+func TestDPoPTransport_NonceRetryReplaysConnectUnaryEarly401(t *testing.T) {
+	key := generateTestKey(t)
+	pubKey, err := key.PublicKey()
+	require.NoError(t, err)
+	ts := &mockTokenSource{token: "test-token"}
+
+	const nonce = "early-401-nonce"
+	wantAlgo := strings.Repeat("a", 16*1024)
+
+	var (
+		mu        sync.Mutex
+		retryBody []byte
+	)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/kas.AccessService/PublicKey", func(w http.ResponseWriter, r *http.Request) {
+		proof, ok := parseDPoPProof(t, r.Header.Get("DPoP"), pubKey)
+		if !ok {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		gotNonce, _ := proof.Get("nonce")
+		if gotNonce != nonce {
+			// Enable full duplex and flush the 401 immediately WITHOUT reading
+			// or letting net/http drain r.Body.
+			rc := http.NewResponseController(w)
+			assert.NoError(t, rc.EnableFullDuplex())
+			w.Header().Set("DPoP-Nonce", nonce)
+			w.Header().Set("Connection", "close")
+			w.WriteHeader(http.StatusUnauthorized)
+			assert.NoError(t, rc.Flush())
+			return
+		}
+		body, readErr := io.ReadAll(r.Body)
+		if !assert.NoError(t, readErr) || !assert.NotEmpty(t, body) {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		mu.Lock()
+		retryBody = append([]byte(nil), body...)
+		mu.Unlock()
+
+		w.Header().Set("Content-Type", r.Header.Get("Content-Type"))
+		w.WriteHeader(http.StatusOK)
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	baseTransport := &http.Transport{}
+	defer baseTransport.CloseIdleConnections()
+
+	blocked := make(chan struct{})
+	release := make(chan struct{})
+	done := make(chan struct{})
+	var releaseOnce sync.Once
+	unblockFirst := func() { releaseOnce.Do(func() { close(release) }) }
+	defer unblockFirst()
+
+	var calls atomic.Int32
+	coordBase := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		attempt := calls.Add(1)
+		if attempt == 1 {
+			r = r.Clone(r.Context())
+			r.Body = &gatedBody{
+				inner:    r.Body,
+				firstMax: 8 * 1024, // exceeds net/http's 4 KiB bufio.Writer so headers flush immediately
+				blocked:  blocked,
+				release:  release,
+				done:     done,
+			}
+			return baseTransport.RoundTrip(r)
+		}
+
+		// Confirm attempt 1's writeLoop is actively blocked mid-body when the
+		// retry begins, then release it and wait for it to finish draining its
+		// body before forwarding the retry. With an aliased GetBody, attempt 1
+		// would drain the rewound shared payloadCloser here and attempt 2 would
+		// abort with "http: ContentLength=N with Body length 0".
+		select {
+		case <-blocked:
+		case <-time.After(5 * time.Second):
+			return nil, errors.New("timed out waiting for first attempt writeLoop to reach mid-body gate")
+		}
+		select {
+		case <-done:
+			return nil, errors.New("first attempt writeLoop already finished before retry began")
+		default:
+		}
+		unblockFirst()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			return nil, errors.New("timed out waiting for first attempt writeLoop to finish after release")
+		}
+
+		return baseTransport.RoundTrip(r)
+	})
+
+	httpClient := &http.Client{Transport: &DPoPTransport{
+		Base:        coordBase,
+		DPoPKey:     key,
+		TokenSource: ts,
+	}}
+	client := kasconnect.NewAccessServiceClient(httpClient, server.URL)
+	resp, err := client.PublicKey(t.Context(), connect.NewRequest(&kas.PublicKeyRequest{
+		Algorithm: wantAlgo,
+		Fmt:       "pem",
+	}))
+	require.NoError(t, err)
+	require.NotNil(t, resp)
+	require.Equal(t, int32(2), calls.Load(), "expected initial attempt + nonce retry")
+
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Contains(t, string(retryBody), wantAlgo, "retry must deliver the complete request payload")
+}
+
+// uncomparableSliceReader is a value-type io.Reader containing a slice. When
+// wrapped with io.NopCloser, the outer nopCloser struct has a statically
+// comparable type (its field is an interface), but comparing two instances
+// with == panics at runtime unless value-level comparability is checked.
+type uncomparableSliceReader struct {
+	data []byte
+	off  *int
+}
+
+func (r uncomparableSliceReader) Read(p []byte) (int, error) {
+	if *r.off >= len(r.data) {
+		return 0, io.EOF
+	}
+	n := copy(p, r.data[*r.off:])
+	*r.off += n
+	return n, nil
+}
+
+// comparablePlainReader is a comparable value-type io.Reader that does not
+// implement io.WriterTo, so io.NopCloser wraps it in the same concrete
+// nopCloser type as uncomparableSliceReader.
+type comparablePlainReader struct {
+	r *bytes.Reader
+}
+
+func (r comparablePlainReader) Read(p []byte) (int, error) {
+	return r.r.Read(p)
+}
+
+// uncomparableReadCloser is a value-type io.ReadCloser holding a slice and
+// close callback (both uncomparable) so tests can verify probe closure when
+// uncomparable bodies are conservatively buffered.
+type uncomparableReadCloser struct {
+	data    []byte
+	off     *int
+	closeFn func() error
+}
+
+func (r uncomparableReadCloser) Read(p []byte) (int, error) {
+	if *r.off >= len(r.data) {
+		return 0, io.EOF
+	}
+	n := copy(p, r.data[*r.off:])
+	*r.off += n
+	return n, nil
+}
+
+func (r uncomparableReadCloser) Close() error {
+	if r.closeFn != nil {
+		return r.closeFn()
+	}
+	return nil
+}
+
+func TestCheckBodyAlias(t *testing.T) {
+	off1, off2 := 0, 0
+	uncompA := io.NopCloser(uncomparableSliceReader{data: []byte("abc"), off: &off1})
+	uncompB := io.NopCloser(uncomparableSliceReader{data: []byte("abc"), off: &off2})
+
+	r1 := bytes.NewReader([]byte("abc"))
+	r2 := bytes.NewReader([]byte("abc"))
+	compA := io.NopCloser(comparablePlainReader{r: r1})
+	compB := io.NopCloser(comparablePlainReader{r: r2})
+	compASame := io.NopCloser(comparablePlainReader{r: r1})
+
+	shared := &aliasedRewindCloser{reader: bytes.NewReader([]byte("abc"))}
+
+	aliased, identical := checkBodyAlias(nil, compA)
+	assert.False(t, aliased)
+	assert.False(t, identical)
+
+	aliased, identical = checkBodyAlias(compA, nil)
+	assert.False(t, aliased)
+	assert.False(t, identical)
+
+	aliased, identical = checkBodyAlias(shared, shared)
+	assert.True(t, aliased)
+	assert.True(t, identical)
+
+	aliased, identical = checkBodyAlias(compA, compASame)
+	assert.True(t, aliased)
+	assert.True(t, identical)
+
+	aliased, identical = checkBodyAlias(compA, compB)
+	assert.False(t, aliased)
+	assert.False(t, identical)
+
+	assert.NotPanics(t, func() {
+		a, id := checkBodyAlias(uncompA, uncompB)
+		assert.True(t, a, "two uncomparable wrapped readers should conservatively report aliased without panicking")
+		assert.False(t, id, "uncomparable wrapped readers are not proven identical")
+	})
+	assert.NotPanics(t, func() {
+		a, id := checkBodyAlias(uncompA, compA)
+		assert.False(t, a, "comparable vs uncomparable wrapped readers cannot be identical")
+		assert.False(t, id)
+	})
+}
+
+func TestDPoPTransport_UncomparableWrappedGetBodyDoesNotPanic(t *testing.T) {
+	const payload = "wrapped-uncomparable-body"
+
+	t.Run("nopCloser wrapping uncomparable reader", func(t *testing.T) {
+		key := generateTestKey(t)
+		var (
+			calls     int
+			retryBody []byte
+		)
+		base := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			calls++
+			body, err := io.ReadAll(r.Body)
+			require.NoError(t, err)
+			require.NoError(t, r.Body.Close())
+			if calls == 1 {
+				resp := emptyResponse(r, http.StatusUnauthorized)
+				resp.Header.Set("DPoP-Nonce", "challenge-nonce")
+				return resp, nil
+			}
+			retryBody = body
+			return emptyResponse(r, http.StatusOK), nil
+		})
+
+		transport := &DPoPTransport{
+			Base:        base,
+			DPoPKey:     key,
+			TokenSource: &mockTokenSource{token: "dpop-token"},
+		}
+
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://platform.example/resource", nil)
+		require.NoError(t, err)
+		off := 0
+		req.Body = io.NopCloser(uncomparableSliceReader{data: []byte(payload), off: &off})
+		req.ContentLength = int64(len(payload))
+		req.GetBody = func() (io.ReadCloser, error) {
+			o := 0
+			return io.NopCloser(uncomparableSliceReader{data: []byte(payload), off: &o}), nil
+		}
+
+		var resp *http.Response
+		require.NotPanics(t, func() {
+			resp, err = transport.RoundTrip(req)
+		})
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		require.Equal(t, 2, calls)
+		assert.Equal(t, payload, string(retryBody))
+	})
+
+	t.Run("distinct uncomparable probe is closed after buffering", func(t *testing.T) {
+		key := generateTestKey(t)
+		var (
+			calls       int
+			retryBody   []byte
+			origClosed  int
+			probeClosed int
+		)
+		base := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			calls++
+			body, err := io.ReadAll(r.Body)
+			require.NoError(t, err)
+			require.NoError(t, r.Body.Close())
+			if calls == 1 {
+				resp := emptyResponse(r, http.StatusUnauthorized)
+				resp.Header.Set("DPoP-Nonce", "challenge-nonce")
+				return resp, nil
+			}
+			retryBody = body
+			return emptyResponse(r, http.StatusOK), nil
+		})
+
+		transport := &DPoPTransport{
+			Base:        base,
+			DPoPKey:     key,
+			TokenSource: &mockTokenSource{token: "dpop-token"},
+		}
+
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://platform.example/resource", nil)
+		require.NoError(t, err)
+		off := 0
+		req.Body = uncomparableReadCloser{
+			data: []byte(payload),
+			off:  &off,
+			closeFn: func() error {
+				origClosed++
+				return nil
+			},
+		}
+		req.ContentLength = int64(len(payload))
+		req.GetBody = func() (io.ReadCloser, error) {
+			o := 0
+			return uncomparableReadCloser{
+				data: []byte(payload),
+				off:  &o,
+				closeFn: func() error {
+					probeClosed++
+					return nil
+				},
+			}, nil
+		}
+
+		var resp *http.Response
+		require.NotPanics(t, func() {
+			resp, err = transport.RoundTrip(req)
+		})
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		require.Equal(t, 2, calls)
+		assert.Equal(t, payload, string(retryBody))
+		assert.Equal(t, 1, origClosed, "original uncomparable body must be closed after buffering")
+		assert.Equal(t, 1, probeClosed, "distinct uncomparable probe must be closed after buffering")
+	})
+}
+
+func TestDPoPTransport_GetBodyProbeErrorDoesNotBuffer(t *testing.T) {
+	t.Run("no challenge streams original body unbuffered", func(t *testing.T) {
+		key := generateTestKey(t)
+		original := &trackedReadCloser{Reader: strings.NewReader("streaming-payload")}
+		var calls int
+
+		base := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			calls++
+			assert.Same(t, original, r.Body, "original body should be passed through without buffering")
+			assert.Nil(t, r.GetBody, "failed probe should clear GetBody on clone")
+			got, err := io.ReadAll(r.Body)
+			require.NoError(t, err)
+			assert.Equal(t, "streaming-payload", string(got))
+			require.NoError(t, r.Body.Close())
+			return emptyResponse(r, http.StatusOK), nil
+		})
+
+		transport := &DPoPTransport{
+			Base:        base,
+			DPoPKey:     key,
+			TokenSource: &mockTokenSource{token: "dpop-token"},
+		}
+
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPut, "https://storage.invalid/part", nil)
+		require.NoError(t, err)
+		req.Body = original
+		// Large declared ContentLength proves bufferRequestBody was not called
+		// (allocating 1 GiB would be immediately obvious or OOM).
+		req.ContentLength = 1 << 30
+		req.GetBody = func() (io.ReadCloser, error) {
+			return nil, errors.New("file unlinked")
+		}
+
+		resp, err := transport.RoundTrip(req)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.Equal(t, 1, calls)
+		assert.True(t, original.closed)
+		assert.NotNil(t, req.GetBody, "caller's original request must not be mutated")
+	})
+
+	t.Run("nonce challenge declines retry and caches nonce", func(t *testing.T) {
+		key := generateTestKey(t)
+		original := &trackedReadCloser{Reader: strings.NewReader("streaming-payload")}
+		var calls int
+
+		base := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			calls++
+			assert.Same(t, original, r.Body, "original body should be passed through without buffering")
+			assert.Nil(t, r.GetBody, "failed probe should clear GetBody on clone")
+			_, err := io.Copy(io.Discard, r.Body)
+			require.NoError(t, err)
+			require.NoError(t, r.Body.Close())
+			resp := emptyResponse(r, http.StatusUnauthorized)
+			resp.Header.Set("DPoP-Nonce", "fresh-nonce")
+			return resp, nil
+		})
+
+		transport := &DPoPTransport{
+			Base:        base,
+			DPoPKey:     key,
+			TokenSource: &mockTokenSource{token: "dpop-token"},
+		}
+
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPut, "https://storage.invalid/part", nil)
+		require.NoError(t, err)
+		req.Body = original
+		req.ContentLength = 1 << 30
+		req.GetBody = func() (io.ReadCloser, error) {
+			return nil, errors.New("file unlinked")
+		}
+
+		resp, err := transport.RoundTrip(req)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+		assert.Equal(t, 1, calls, "must decline nonce retry when probe failed")
+		assert.Equal(t, "fresh-nonce", transport.getCachedNonce("https://storage.invalid"))
+	})
+
+	t.Run("nil probe body declines retry without panic", func(t *testing.T) {
+		key := generateTestKey(t)
+		original := &trackedReadCloser{Reader: strings.NewReader("streaming-payload")}
+		var calls int
+
+		base := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			calls++
+			assert.Same(t, original, r.Body)
+			assert.Nil(t, r.GetBody)
+			_, err := io.Copy(io.Discard, r.Body)
+			require.NoError(t, err)
+			require.NoError(t, r.Body.Close())
+			resp := emptyResponse(r, http.StatusUnauthorized)
+			resp.Header.Set("DPoP-Nonce", "nil-probe-nonce")
+			return resp, nil
+		})
+
+		transport := &DPoPTransport{
+			Base:        base,
+			DPoPKey:     key,
+			TokenSource: &mockTokenSource{token: "dpop-token"},
+		}
+
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPut, "https://storage.invalid/part", nil)
+		require.NoError(t, err)
+		req.Body = original
+		req.ContentLength = 1 << 30
+		req.GetBody = func() (io.ReadCloser, error) {
+			return nil, nil //nolint:nilnil // intentionally exercises degenerate GetBody returning (nil, nil)
+		}
+
+		var resp *http.Response
+		require.NotPanics(t, func() {
+			resp, err = transport.RoundTrip(req)
+		})
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+		assert.Equal(t, 1, calls)
+		assert.Equal(t, "nil-probe-nonce", transport.getCachedNonce("https://storage.invalid"))
+	})
+}
+
 func TestDPoPTransport_URINormalization(t *testing.T) {
 	tests := []struct {
 		name     string

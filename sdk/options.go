@@ -44,6 +44,7 @@ type config struct {
 	extraClientOptions                 []connect.ClientOption
 	httpClient                         *http.Client
 	clientCredentials                  *oauth.ClientCredentials
+	clientAuthMethod                   oauth.ClientAuthMethod
 	tokenExchange                      *oauth.TokenExchangeInfo
 	tokenEndpoint                      string
 	tokenExpirationBuffer              time.Duration
@@ -98,6 +99,22 @@ func WithClientCredentials(clientID, clientSecret string, scopes []string) Optio
 	return func(c *config) {
 		c.clientCredentials = &oauth.ClientCredentials{ClientID: clientID, ClientAuth: clientSecret}
 		c.scopes = scopes
+	}
+}
+
+// WithClientAuthMethod selects how client_id and client_secret are transmitted
+// to the OAuth2 token endpoint (oauth.ClientAuthMethodBasic or oauth.ClientAuthMethodPost).
+// When not set, the SDK discovers the method from the IdP's well-known
+// token_endpoint_auth_methods_supported metadata, preferring client_secret_basic
+// when both are supported or when the field is omitted (OIDC Discovery 1.0 §3),
+// and selecting client_secret_post when only client_secret_post is advertised.
+//
+// Passing WithClientAuthMethod overrides discovery. This override exists for
+// IdPs that configure a specific authentication method per client application
+// even when the IdP advertises multiple methods in its issuer-level metadata.
+func WithClientAuthMethod(method oauth.ClientAuthMethod) Option {
+	return func(c *config) {
+		c.clientAuthMethod = method
 	}
 }
 

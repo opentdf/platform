@@ -29,9 +29,24 @@ type CertExchangeInfo struct {
 	Audience   []string
 }
 
+// ClientAuthMethod selects how client_id and client_secret are sent to the
+// OAuth2 token endpoint. Defaults to ClientAuthMethodBasic (client_secret_basic).
+type ClientAuthMethod string
+
+const (
+	// ClientAuthMethodBasic sends client credentials via HTTP Basic Auth (RFC 6749 §2.3.1).
+	ClientAuthMethodBasic ClientAuthMethod = "client_secret_basic"
+	// ClientAuthMethodPost sends client_id and client_secret in the form body (RFC 6749 §2.3.1).
+	ClientAuthMethodPost ClientAuthMethod = "client_secret_post"
+)
+
+// ErrUnsupportedClientAuthMethod is returned when a ClientAuthMethod value is not recognized.
+var ErrUnsupportedClientAuthMethod = errors.New("unsupported client auth method")
+
 type ClientCredentials struct {
-	ClientAuth interface{} // the supported types for this are a JWK (implying jwt-bearer auth) or a string (implying client secret auth)
-	ClientID   string
+	ClientAuth interface{}      // the supported types for this are a JWK (implying jwt-bearer auth) or a string (implying client secret auth)
+	ClientID   string           // OAuth2 client identifier
+	AuthMethod ClientAuthMethod // optional; defaults to ClientAuthMethodBasic when ClientAuth is a string
 }
 
 type TokenExchangeInfo struct {
@@ -106,7 +121,15 @@ func getAccessTokenRequest(tokenEndpoint, dpopNonce string, scopes []string, cli
 func setClientAuth(cc ClientCredentials, formData *url.Values, req *http.Request, tokenEndpoint string) error {
 	switch ca := cc.ClientAuth.(type) {
 	case string:
-		req.SetBasicAuth(cc.ClientID, ca)
+		switch cc.AuthMethod {
+		case "", ClientAuthMethodBasic:
+			req.SetBasicAuth(cc.ClientID, ca)
+		case ClientAuthMethodPost:
+			formData.Set("client_id", cc.ClientID)
+			formData.Set("client_secret", ca)
+		default:
+			return fmt.Errorf("%w: %q", ErrUnsupportedClientAuthMethod, cc.AuthMethod)
+		}
 	case jwk.Key:
 		signedToken, err := getSignedToken(cc.ClientID, tokenEndpoint, ca)
 		if err != nil {

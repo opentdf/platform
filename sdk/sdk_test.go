@@ -16,6 +16,7 @@ import (
 	"github.com/opentdf/platform/protocol/go/policy/resourcemapping/resourcemappingconnect"
 	"github.com/opentdf/platform/protocol/go/policy/subjectmapping/subjectmappingconnect"
 	"github.com/opentdf/platform/sdk"
+	"github.com/opentdf/platform/sdk/auth/oauth"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -460,6 +461,35 @@ func TestSDK_IsHealthy_Serving(t *testing.T) {
 	healthy, err := s.IsHealthy(ctx)
 	require.NoError(t, err)
 	assert.True(t, healthy)
+}
+
+func TestSDK_WithClientAuthMethod(t *testing.T) {
+	idpCfg := sdk.WithPlatformConfiguration(sdk.PlatformConfiguration{
+		"idp": map[string]interface{}{
+			"issuer":                 "https://example.org",
+			"authorization_endpoint": "https://example.org/auth",
+			"token_endpoint":         "https://example.org/token",
+		},
+	})
+
+	t.Run("accepts client_secret_post regardless of option order", func(t *testing.T) {
+		s, err := sdk.New(badPlatformEndpoint,
+			idpCfg,
+			sdk.WithClientAuthMethod(oauth.ClientAuthMethodPost),
+			sdk.WithClientCredentials("myid", "mysecret", []string{"openid"}),
+		)
+		require.NoError(t, err)
+		require.NotNil(t, s)
+	})
+
+	t.Run("rejects unsupported client auth method", func(t *testing.T) {
+		_, err := sdk.New(badPlatformEndpoint,
+			idpCfg,
+			sdk.WithClientCredentials("myid", "mysecret", nil),
+			sdk.WithClientAuthMethod(oauth.ClientAuthMethod("bogus")),
+		)
+		require.ErrorIs(t, err, oauth.ErrUnsupportedClientAuthMethod)
+	})
 }
 
 func TestSDK_IsHealthy_NotServing(t *testing.T) {

@@ -195,6 +195,34 @@ The SDK supports multiple authentication methods:
 sdk.WithClientCredentials("client-id", "client-secret", []string{"scope1", "scope2"})
 ```
 
+**Client Authentication Method:**
+
+When `sdk.WithClientAuthMethod` is not set, the SDK inspects
+`token_endpoint_auth_methods_supported` from the IdP's OIDC discovery document
+(`/.well-known/openid-configuration`). Per OIDC Discovery 1.0, it uses HTTP
+Basic Auth (`oauth.ClientAuthMethodBasic`, `client_secret_basic`) when supported
+or when the field is omitted, and automatically selects form-body credentials
+(`oauth.ClientAuthMethodPost`, `client_secret_post`) when the IdP advertises
+`client_secret_post` without `client_secret_basic`.
+
+To override auto-discovery—for example, when an IdP advertises both methods
+globally but a specific client requires `client_secret_post` (such as PingOne,
+Microsoft Entra ID, Dex, or authentik)—pass `sdk.WithClientAuthMethod`:
+
+```go
+import "github.com/opentdf/platform/sdk/auth/oauth"
+
+sdk.WithClientCredentials("client-id", "client-secret", []string{"scope1", "scope2"})
+sdk.WithClientAuthMethod(oauth.ClientAuthMethodPost)
+```
+
+`sdk.WithClientAuthMethod` can be passed in any order relative to
+`sdk.WithClientCredentials`. It applies to client credentials, token exchange,
+and certificate exchange when authenticating with a client secret, and does not
+apply to custom token sources. When client credentials or an OAuth2 token source
+are configured, unsupported values cause `sdk.New` to return
+`oauth.ErrUnsupportedClientAuthMethod`.
+
 **Early Token Renewal:**
 
 Use `sdk.WithTokenExpirationBuffer(90 * time.Second)` to renew SDK-managed tokens

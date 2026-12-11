@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.0](https://github.com/opentdf/platform/compare/lib/ocrypto/v0.15.0...lib/ocrypto/v0.16.0) (2026-12-11)
+
+
+### Bug Fixes
+
+* **core:** DSPX-5816 return accurate KeyTypes for all supported mechanisms ([#4417](https://github.com/opentdf/platform/issues/4417)) ([7ee251d](https://github.com/opentdf/platform/commit/7ee251d6c8a47a86695c330657d2858294ea3e7a))
+
 ## [0.15.0](https://github.com/opentdf/platform/compare/lib/ocrypto/v0.14.0...lib/ocrypto/v0.15.0) (2026-12-08)
 
 

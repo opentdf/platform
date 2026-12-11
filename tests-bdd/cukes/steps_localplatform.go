@@ -34,6 +34,7 @@ import (
 
 const (
 	containerKeyPath                   = "/app/keys"
+	defaultContainerPlatformPort       = 8080
 	debugVersion                       = "DEBUG"
 	platformImageEnvironment           = "PLATFORM_IMAGE"
 	platformImageEnvironmentLocalImage = "platform-cukes:latest"
@@ -149,7 +150,7 @@ func reattachSharedPlatform(ctx context.Context, scenarioContext *PlatformScenar
 func (s *LocalPlatformStepDefinitions) commonLocalPlatform(ctx context.Context, options *platformStartOptions) (context.Context, error) {
 	scenarioContext := GetPlatformScenarioContext(ctx)
 	logger := scenarioContext.TestSuiteContext.Logger
-	if !scenarioContext.FirstScenario && scenarioContext.Stateless {
+	if scenarioContext.Stateless && scenarioContext.ScenarioOptions.PlatformReady {
 		// Platform is already up (shared across @stateless scenarios).
 		return ctx, reattachSharedPlatform(ctx, scenarioContext, options)
 	}
@@ -189,6 +190,9 @@ func (s *LocalPlatformStepDefinitions) commonLocalPlatform(ctx context.Context, 
 
 	platformEndpoint := fmt.Sprintf("http://localhost:%d", scenarioContext.ScenarioOptions.PlatformPort)
 
+	var platformDockerCompose tc.ComposeStack
+	platformReady := false
+
 	if version == "DEBUG" { //nolint:nestif // test code debug path
 		logger.Debug("starting local inline platform for debugging. This should only be used for a single scenario")
 		_, platformCancel := context.WithCancel(context.Background())
@@ -221,34 +225,35 @@ func (s *LocalPlatformStepDefinitions) commonLocalPlatform(ctx context.Context, 
 		}
 		var composeStackFiles tc.ComposeStackFiles = []string{platformComposePath}
 		composeLoggingOption := tc.WithLogger(&DockerComposeLogger{Logger: scenarioContext.TestSuiteContext.ComposeLogger})
-		platformDockerCompose, err := tc.NewDockerComposeWith(composeStackFiles, composeLoggingOption)
+		platformDockerCompose, err = tc.NewDockerComposeWith(composeStackFiles, composeLoggingOption)
 		if err != nil {
 			return ctx, err
 		}
 		if err := platformDockerCompose.WithEnv(map[string]string{
-			"KEYS_DIR":     localPlatformOptions.KeysDir,
-			"IMAGE":        version,
-			"EXPOSED_PORT": strconv.Itoa(scenarioContext.ScenarioOptions.PlatformPort),
-			"CONFIG_PATH":  platformConfigPath,
-			"HOSTNAME":     localPlatformOptions.Hostname,
+			"KEYS_DIR":       localPlatformOptions.KeysDir,
+			"IMAGE":          version,
+			"EXPOSED_PORT":   strconv.Itoa(scenarioContext.ScenarioOptions.PlatformPort),
+			"CONTAINER_PORT": strconv.Itoa(defaultContainerPlatformPort),
+			"CONFIG_PATH":    platformConfigPath,
+			"HOSTNAME":       localPlatformOptions.Hostname,
 		}).Up(ctx, tc.Wait(true)); err != nil {
 			logger.Error("error standing up platform container", slog.String("error", err.Error()))
 			LogComposeServices(platformDockerCompose, logger)
-			_ = platformDockerCompose.Down(ctx)
+			_ = platformDockerCompose.Down(context.WithoutCancel(ctx), tc.RemoveOrphans(true))
 			return ctx, err
 		}
-
-		attachPlatformServiceLogs(ctx, scenarioContext, platformDockerCompose)
+		defer func() {
+			if !platformReady {
+				capturePlatformServiceLogs(ctx, scenarioContext, platformDockerCompose)
+				_ = platformDockerCompose.Down(context.WithoutCancel(ctx), tc.RemoveOrphans(true))
+			}
+		}()
 
 		// Wait for platform to be ready
 		logger.Debug("waiting for platform to start")
 		if err := waitForPlatform(ctx, platformEndpoint); err != nil {
 			return ctx, err
 		}
-
-		scenarioContext.RegisterPlatformShutdownHook(func() error {
-			return platformDockerCompose.Down(context.WithoutCancel(ctx), tc.RemoveOrphans(true))
-		})
 	}
 
 	platformSDK, err := otdf.New(
@@ -272,24 +277,40 @@ func (s *LocalPlatformStepDefinitions) commonLocalPlatform(ctx context.Context, 
 		scenarioContext.TestSuiteContext.defaultPolicyDBs[scenarioContext.ScenarioOptions.DatabaseName] = true
 	}
 
+	platformReady = true
+	scenarioContext.ScenarioOptions.PlatformReady = true
+	if platformDockerCompose != nil {
+		attachPlatformServiceLogs(ctx, scenarioContext, platformDockerCompose)
+		scenarioContext.RegisterPlatformShutdownHook(func() error {
+			return platformDockerCompose.Down(context.WithoutCancel(ctx), tc.RemoveOrphans(true))
+		})
+	}
+
 	return ctx, nil
 }
 
-func attachPlatformServiceLogs(ctx context.Context, scenarioContext *PlatformScenarioContext, platformDockerCompose tc.ComposeStack) {
+func capturePlatformServiceLogs(ctx context.Context, scenarioContext *PlatformScenarioContext, platformDockerCompose tc.ComposeStack) {
 	platformLogger := scenarioContext.TestSuiteContext.PlatformLogger
 	if platformLogger == nil {
 		return
 	}
+	logCtx := context.WithoutCancel(ctx)
+	platformLogger.Info("capturing platform service logs", slog.String("service", "otdf"))
+	container, err := platformDockerCompose.ServiceContainer(logCtx, "otdf")
+	if err != nil {
+		platformLogger.Warn("failed to get platform service container for log capture", slog.String("error", err.Error()))
+		return
+	}
+	LogComposeService(logCtx, container, platformLogger, "otdf")
+}
+
+func attachPlatformServiceLogs(ctx context.Context, scenarioContext *PlatformScenarioContext, platformDockerCompose tc.ComposeStack) {
+	if scenarioContext.TestSuiteContext.PlatformLogger == nil {
+		return
+	}
 
 	scenarioContext.RegisterPlatformShutdownHook(func() error {
-		logCtx := context.WithoutCancel(ctx)
-		platformLogger.Info("capturing platform service logs", slog.String("service", "otdf"))
-		container, err := platformDockerCompose.ServiceContainer(logCtx, "otdf")
-		if err != nil {
-			platformLogger.Warn("failed to get platform service container for log capture", slog.String("error", err.Error()))
-			return nil
-		}
-		LogComposeService(logCtx, container, platformLogger, "otdf")
+		capturePlatformServiceLogs(ctx, scenarioContext, platformDockerCompose)
 		return nil
 	})
 }
@@ -574,9 +595,11 @@ func createPlatformConfiguration(options *LocalDevOptions, scenarioOptions *Loca
 	tempFileName := path.Join(options.CukesDir, "opentdf.yaml")
 	platformKeysDir := options.KeysDir
 	pgHost := "localhost"
+	serverPort := scenarioOptions.PlatformPort
 	if !devMode {
 		platformKeysDir = containerKeyPath
 		pgHost = options.Hostname
+		serverPort = defaultContainerPlatformPort
 	}
 	templateSource := platformTemplate
 	if platformTemplatePath != nil && *platformTemplatePath != "" {
@@ -592,6 +615,7 @@ func createPlatformConfiguration(options *LocalDevOptions, scenarioOptions *Loca
 		"hostname":         options.Hostname,
 		"kcPort":           options.keycloakPort,
 		"platformPort":     scenarioOptions.PlatformPort,
+		"serverPort":       serverPort,
 		"pgPort":           options.postgresPort,
 		"pgDatabase":       scenarioOptions.DatabaseName,
 		"pgHost":           pgHost,

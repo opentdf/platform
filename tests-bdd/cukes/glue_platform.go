@@ -72,6 +72,7 @@ type LocalDevScenarioOptions struct {
 	DatabaseName           string
 	PlatformPort           int
 	LDAPPort               int
+	PlatformReady          bool
 }
 
 func (d *DockerComposeLogger) Printf(format string, v ...interface{}) {
@@ -107,41 +108,7 @@ func (c *PlatformTestSuiteContext) InitializeScenario(scenarioContext *godog.Sce
 		if !ok {
 			return ctx, errors.New("platform glue is not of expected type LocalDevPlatformGlue")
 		}
-		scenarioID := uuid.New().String()
-		if !featureTracked || !statelessFeature {
-			platformPort := openPort(ctx)
-			platformDBName := strings.ReplaceAll("opentdf"+scenarioID, "-", "_")
-			platformScenarioContext = &PlatformScenarioContext{
-				ID:            scenarioID,
-				FirstScenario: !featureTracked,
-				Stateless:     statelessFeature,
-				objects:       make(map[string]interface{}),
-				ScenarioOptions: &LocalDevScenarioOptions{
-					DatabaseName:           platformDBName,
-					PlatformPort:           platformPort,
-					KeycloakRealm:          scenarioID,
-					PlatformEndpoint:       fmt.Sprintf("http://localhost:%d", platformPort),
-					InsecureSkipVerifyConn: true,
-				},
-				TestSuiteContext: c,
-			}
-		} else {
-			platformScenarioContext = &PlatformScenarioContext{
-				ID:            scenarioID,
-				FirstScenario: !featureTracked,
-				Stateless:     statelessFeature,
-				objects:       make(map[string]interface{}),
-				ScenarioOptions: &LocalDevScenarioOptions{
-					DatabaseName:           trackedScenarioContext.ScenarioOptions.DatabaseName,
-					PlatformPort:           trackedScenarioContext.ScenarioOptions.PlatformPort,
-					KeycloakRealm:          trackedScenarioContext.ScenarioOptions.KeycloakRealm,
-					PlatformEndpoint:       trackedScenarioContext.ScenarioOptions.PlatformEndpoint,
-					InsecureSkipVerifyConn: trackedScenarioContext.ScenarioOptions.InsecureSkipVerifyConn,
-					LDAPPort:               trackedScenarioContext.ScenarioOptions.LDAPPort,
-				},
-				TestSuiteContext: c,
-			}
-		}
+		platformScenarioContext = c.newScenarioContext(ctx, trackedScenarioContext, featureTracked, statelessFeature)
 
 		c.FeatureTracker[sc.Uri] = platformScenarioContext
 		return context.WithValue(ctx, platformScenarioContextKey{}, platformScenarioContext), nil
@@ -187,6 +154,59 @@ func (c *PlatformTestSuiteContext) InitializeTestSuite(ctx *godog.TestSuiteConte
 			c.Logger.Error("error in platform glue shutdown", slog.String("error", err.Error()))
 		}
 	})
+}
+
+func (c *PlatformTestSuiteContext) newScenarioContext(
+	ctx context.Context,
+	trackedScenarioContext *PlatformScenarioContext,
+	featureTracked bool,
+	statelessFeature bool,
+) *PlatformScenarioContext {
+	scenarioID := uuid.New().String()
+	// In @stateless mode, reuse the shared platform only if the previous
+	// scenario finished bringing it up. If startup failed, allocate a fresh
+	// port/DB/realm while preserving any already-started LDAP container.
+	if featureTracked && statelessFeature && trackedScenarioContext != nil && trackedScenarioContext.ScenarioOptions.PlatformReady {
+		return &PlatformScenarioContext{
+			ID:            scenarioID,
+			FirstScenario: false,
+			Stateless:     statelessFeature,
+			objects:       make(map[string]interface{}),
+			ScenarioOptions: &LocalDevScenarioOptions{
+				DatabaseName:           trackedScenarioContext.ScenarioOptions.DatabaseName,
+				PlatformPort:           trackedScenarioContext.ScenarioOptions.PlatformPort,
+				KeycloakRealm:          trackedScenarioContext.ScenarioOptions.KeycloakRealm,
+				PlatformEndpoint:       trackedScenarioContext.ScenarioOptions.PlatformEndpoint,
+				InsecureSkipVerifyConn: trackedScenarioContext.ScenarioOptions.InsecureSkipVerifyConn,
+				LDAPPort:               trackedScenarioContext.ScenarioOptions.LDAPPort,
+				PlatformReady:          true,
+			},
+			TestSuiteContext: c,
+		}
+	}
+
+	var ldapPort int
+	if featureTracked && statelessFeature && trackedScenarioContext != nil {
+		ldapPort = trackedScenarioContext.ScenarioOptions.LDAPPort
+	}
+	platformPort := openPort(ctx)
+	platformDBName := strings.ReplaceAll("opentdf"+scenarioID, "-", "_")
+	return &PlatformScenarioContext{
+		ID:            scenarioID,
+		FirstScenario: true,
+		Stateless:     statelessFeature,
+		objects:       make(map[string]interface{}),
+		ScenarioOptions: &LocalDevScenarioOptions{
+			DatabaseName:           platformDBName,
+			PlatformPort:           platformPort,
+			KeycloakRealm:          scenarioID,
+			PlatformEndpoint:       fmt.Sprintf("http://localhost:%d", platformPort),
+			InsecureSkipVerifyConn: true,
+			LDAPPort:               ldapPort,
+			PlatformReady:          false,
+		},
+		TestSuiteContext: c,
+	}
 }
 
 type PlatformScenarioContext struct {

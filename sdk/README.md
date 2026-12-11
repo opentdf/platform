@@ -231,6 +231,25 @@ sdk.WithOAuthAccessTokenSource(tokenSource)
 sdk.WithTokenExchange("subject-token", []string{"audience1", "audience2"})
 ```
 
+**Disabling DPoP:**
+
+By default, credentialed SDK clients generate an ephemeral ES256 DPoP key and
+send `DPoP` proofs on OAuth2 token requests and OpenTDF API requests. If your
+IdP does not support or rejects `DPoP` headers and the platform has
+`server.auth.dpop.enforce: false`, pass `sdk.WithDPoPDisabled()` to use
+standard `Bearer` tokens instead:
+
+```go
+sdk.WithClientCredentials("client-id", "client-secret", []string{"scope1", "scope2"})
+sdk.WithDPoPDisabled()
+```
+
+Disabling DPoP removes proof-of-possession binding from access tokens. Keep
+DPoP enabled when your IdP supports it. When client credentials or an OAuth2
+token source are configured, combining `sdk.WithDPoPDisabled()` with any
+`WithDPoP*` option (`WithDPoPAlgorithm`, `WithDPoPKeyPEM`, or `WithDPoPJWK`)
+causes `sdk.New` to return an error.
+
 ## Base key
 
 The platform may publish a base KAS public key in its well-known configuration. Retrieve it via:

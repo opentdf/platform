@@ -511,6 +511,7 @@ func (s *AuthSuite) Test_ConnectAuthN_PublicRouteWithoutToken() {
 			server, record := stack.kas(s.auth, 0)
 			client := kasconnect.NewAccessServiceClient(server.Client(), memhttpBaseURL(server))
 
+			//nolint:staticcheck // PublicKey remains supported during the deprecation period.
 			_, err := client.PublicKey(s.T().Context(), connect.NewRequest(&kas.PublicKeyRequest{}))
 
 			s.Require().NoError(err)

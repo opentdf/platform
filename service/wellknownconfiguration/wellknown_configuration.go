@@ -26,6 +26,10 @@ var (
 	baseKeyWellKnown       = "base_key"
 )
 
+// RegisterConfiguration adds a top-level entry to the well-known configuration.
+// New capability advertisements should be grouped under a domain namespace
+// (for example, "auth" -> {"dpop": ...}) rather than adding flat
+// underscore-prefixed top-level keys.
 func RegisterConfiguration(namespace string, config any) error {
 	rwMutex.Lock()
 	defer rwMutex.Unlock()

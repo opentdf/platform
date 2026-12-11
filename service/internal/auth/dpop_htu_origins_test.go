@@ -101,9 +101,9 @@ func (s *AuthSuite) newAuthWithDPoPConfigRegistering(dpop DPoPConfig, wellknownR
 	return a
 }
 
-// The well-known dpop block advertises the normalized configured origins, or
-// an empty list when origins come from the request (DSPX-5635). The value must
-// survive structpb conversion, which the well-known service applies.
+// The well-known auth.dpop block advertises the normalized configured origins,
+// or an empty list when origins come from the request (DSPX-5635). The value
+// must survive structpb conversion, which the well-known service applies.
 func (s *AuthSuite) Test_DPoP_HTUOriginsAdvertisedInWellKnown() {
 	for _, tc := range []struct {
 		name    string
@@ -119,10 +119,12 @@ func (s *AuthSuite) Test_DPoP_HTUOriginsAdvertisedInWellKnown() {
 				registered[namespace] = config
 				return nil
 			})
-			block, ok := registered["dpop"].(map[string]any)
-			s.Require().True(ok, "dpop block registered as a map, got %T", registered["dpop"])
+			authBlock, ok := registered["auth"].(map[string]any)
+			s.Require().True(ok, "auth block registered as a map, got %T", registered["auth"])
+			block, ok := authBlock["dpop"].(map[string]any)
+			s.Require().True(ok, "auth.dpop block registered as a map, got %T", authBlock["dpop"])
 			s.Equal(tc.want, block["htu_origins"])
-			_, err := structpb.NewStruct(block)
+			_, err := structpb.NewStruct(authBlock)
 			s.Require().NoError(err)
 		})
 	}

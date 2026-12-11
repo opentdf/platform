@@ -63,6 +63,8 @@ jobs:
       - name: Compile BDD test suite
         run: go test -c -tags=cukes -o "$RUNNER_TEMP/bdd-tests" ./tests-bdd
 
+      - name: Pre-pull buildkit image
+        run: '"$GITHUB_WORKSPACE"/.github/scripts/retry.sh docker pull moby/buildkit:buildx-stable-1'
       - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
         with:
           cache-binary: false
@@ -77,6 +79,13 @@ jobs:
           cache-from: type=gha,scope=platform-bdd
           # Only functional BDD on trusted main pushes populates the shared cache.
           cache-to: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.scale && 'type=gha,mode=max,scope=platform-bdd,ignore-error=true' || '' }}
+
+      - name: Pre-pull BDD container images
+        run: |
+          "$GITHUB_WORKSPACE"/.github/scripts/retry.sh docker compose pull
+          "$GITHUB_WORKSPACE"/.github/scripts/retry.sh docker pull osixia/openldap:1.5.0
+          # Matches testcontainers-go v0.42.0 default reaper image.
+          "$GITHUB_WORKSPACE"/.github/scripts/retry.sh docker pull testcontainers/ryuk:0.13.0
 
       - name: Run BDD Tests
         id: bdd

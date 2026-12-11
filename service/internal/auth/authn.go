@@ -44,9 +44,6 @@ var (
 		// Well Known Configuration Endpoints
 		"/wellknownconfiguration.WellKnownService/GetWellKnownConfiguration",
 		"/.well-known/opentdf-configuration",
-		// KAS Public Key Endpoints
-		"/kas.AccessService/PublicKey",
-		"/kas.AccessService/LegacyPublicKey",
 		// HealthZ
 		"/healthz",
 		"/grpc.health.v1.Health/Check",

@@ -643,7 +643,7 @@ func (s *InterceptorAuthzSuite) TestStreaming_PublicRouteBypassesAuthz() {
 		called = true
 		return nil
 	}
-	conn := newFakeStreamingHandlerConn("/kas.AccessService/PublicKey")
+	conn := newFakeStreamingHandlerConn("/public")
 	ctx := ctxAuth.ContextWithPublicRoute(s.T().Context(), true)
 
 	err := authn.ConnectAuthZInterceptor().WrapStreamingHandler(next)(ctx, conn)

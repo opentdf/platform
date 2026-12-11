@@ -218,9 +218,6 @@ type granter struct {
 
 	// The key cache to store KAS keys.
 	keyCache *rlKeyCache
-
-	// Key lookup for keys without a KID.
-	keyInfoFetcher KASKeyFetcher
 }
 
 type keyAccessGrant struct {
@@ -753,7 +750,7 @@ func (r granter) plan(defaultKas []string, genSplitID func() string) ([]keySplit
 	return p, nil
 }
 
-func (r granter) resolveTemplate(ctx context.Context, kaoKeyAlg string, genSplitID func() string) ([]kaoTpl, error) {
+func (r granter) resolveTemplate(genSplitID func() string) ([]kaoTpl, error) {
 	b := r.constructAttributeBoolean()
 	k, err := r.assignKeysTo(*b)
 	if err != nil {
@@ -772,27 +769,6 @@ func (r granter) resolveTemplate(ctx context.Context, kaoKeyAlg string, genSplit
 			splitID = genSplitID()
 		}
 		for _, o := range v.values {
-			if o.ID() == "" && r.keyInfoFetcher != nil {
-				// No Key ID, guess what it should be.
-				kpub, err := r.keyInfoFetcher.getPublicKey(ctx, o.KASURI(), kaoKeyAlg, "")
-				if err != nil {
-					return nil, fmt.Errorf("failed to fetch public key for resource locator [%s]: %w", o, err)
-				}
-				o.identifier = kpub.KID
-				// Convert the string algorithm to the appropriate enum
-				algEnum, err := getKasKeyAlg(strings.ToLower(kpub.Algorithm))
-				if err != nil {
-					return nil, fmt.Errorf("unsupported algorithm for kas [%s#%s]: %w", o.KASURI(), kpub.KID, err)
-				}
-				r.keyCache.c[*o] = &policy.SimpleKasKey{
-					KasUri: o.KASURI(),
-					PublicKey: &policy.SimpleKasPublicKey{
-						Algorithm: algEnum,
-						Pem:       kpub.PublicKey,
-						Kid:       kpub.KID,
-					},
-				}
-			}
 			kpub, ok := r.keyCache.c[*o]
 			if !ok || kpub.GetPublicKey() == nil || kpub.GetPublicKey().GetPem() == "" {
 				return nil, fmt.Errorf("no key found for resource locator [%s]", o)

@@ -116,12 +116,7 @@ func (s *TDFSuite) Test_SegmentSizesOmittedFallBackToDefaults() {
 		plaintext[i] = byte(i % 251)
 	}
 
-	kasInfoList := make([]KASInfo, len(s.kases))
-	for i, ki := range s.kases {
-		kasInfoList[i] = ki.KASInfo
-		kasInfoList[i].PublicKey = ""
-	}
-	kasInfoList[0].Default = true
+	kasInfoList := []KASInfo{s.kases[0].KASInfo}
 
 	original := &bytes.Buffer{}
 	_, err := s.sdk.CreateTDF(original, bytes.NewReader(plaintext),
@@ -170,12 +165,7 @@ func (s *TDFSuite) Test_SegmentSizesOmittedFallBackToDefaults() {
 // covers tampering (or a buggy writer) that targets the defaults themselves
 // rather than any individual segment's fields.
 func (s *TDFSuite) Test_TamperedManifestDefaultsRejected() {
-	kasInfoList := make([]KASInfo, len(s.kases))
-	for i, ki := range s.kases {
-		kasInfoList[i] = ki.KASInfo
-		kasInfoList[i].PublicKey = ""
-	}
-	kasInfoList[0].Default = true
+	kasInfoList := []KASInfo{s.kases[0].KASInfo}
 
 	plaintext := make([]byte, webSDKSegmentSize)
 	for i := range plaintext {
@@ -231,12 +221,7 @@ func (r zeroLenOKReader) Read(p []byte) (int, error) {
 // inherit a non-zero manifest-level default -- round-trips to a payloadSize
 // of 0, not the default segment size.
 func (s *TDFSuite) Test_EmptyPayloadRoundTrip() {
-	kasInfoList := make([]KASInfo, len(s.kases))
-	for i, ki := range s.kases {
-		kasInfoList[i] = ki.KASInfo
-		kasInfoList[i].PublicKey = ""
-	}
-	kasInfoList[0].Default = true
+	kasInfoList := []KASInfo{s.kases[0].KASInfo}
 
 	tdfBuf := &bytes.Buffer{}
 	_, err := s.sdk.CreateTDF(tdfBuf, zeroLenOKReader{bytes.NewReader(nil)}, WithKasInformation(kasInfoList...))

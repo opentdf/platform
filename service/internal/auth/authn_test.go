@@ -42,7 +42,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
-	"google.golang.org/protobuf/types/known/wrapperspb"
+	"google.golang.org/protobuf/types/known/emptypb"
 )
 
 type AuthSuite struct {
@@ -96,22 +96,11 @@ func (a *recordingAuthorizer) SupportsResourceAuthorization() bool {
 }
 
 type FakeAccessServiceServer struct {
-	clientID       string
-	authzClientID  string
-	accessToken    []string
-	dpopKey        jwk.Key
-	publicRoute    bool
-	publicRouteSet bool
+	clientID      string
+	authzClientID string
+	accessToken   []string
+	dpopKey       jwk.Key
 	kas.UnimplementedAccessServiceServer
-}
-
-func (f *FakeAccessServiceServer) PublicKey(ctx context.Context, _ *connect.Request[kas.PublicKeyRequest]) (*connect.Response[kas.PublicKeyResponse], error) {
-	f.publicRoute, f.publicRouteSet = ctxAuth.PublicRouteFromContext(ctx)
-	return &connect.Response[kas.PublicKeyResponse]{Msg: &kas.PublicKeyResponse{}}, nil
-}
-
-func (f *FakeAccessServiceServer) LegacyPublicKey(_ context.Context, _ *connect.Request[kas.LegacyPublicKeyRequest]) (*connect.Response[wrapperspb.StringValue], error) {
-	return &connect.Response[wrapperspb.StringValue]{Msg: &wrapperspb.StringValue{}}, nil
 }
 
 func (f *FakeAccessServiceServer) Rewrap(ctx context.Context, req *connect.Request[kas.RewrapRequest]) (*connect.Response[kas.RewrapResponse], error) {
@@ -430,7 +419,7 @@ func (s *AuthSuite) Test_IPCUnaryServerInterceptor() {
 	s.Equal("mockClientID", authzClientID)
 
 	// Test with a route not requiring reauthorization
-	nextCtx, err = s.auth.ipcReauthCheck(s.T().Context(), "/kas.AccessService/PublicKey", nil)
+	nextCtx, err = s.auth.ipcReauthCheck(s.T().Context(), "/public", nil)
 	s.Require().NoError(err)
 	s.Require().NotNil(nextCtx)
 	s.Nil(nextCtx.Value(contextKey("mockKey")))
@@ -881,6 +870,7 @@ func (s *AuthSuite) Test_ConnectAuthNInterceptor_Streaming_PublicRouteBypassesAu
 }
 
 func (s *AuthSuite) Test_ConnectAuthNInterceptor_SetsPublicRouteContextForChainedMiddleware() {
+	s.auth.publicRoutes = append(s.auth.publicRoutes, gateTestGetProc)
 	var (
 		middlewarePublicRoute    bool
 		middlewarePublicRouteSet bool
@@ -898,27 +888,20 @@ func (s *AuthSuite) Test_ConnectAuthNInterceptor_SetsPublicRouteContextForChaine
 		s.auth.ConnectAuthZInterceptor(),
 	)
 
-	fakeServer := &FakeAccessServiceServer{}
-	mux := http.NewServeMux()
-	path, handler := kasconnect.NewAccessServiceHandler(fakeServer, interceptor)
-	mux.Handle(path, handler)
-
-	server := memhttp.New(mux)
+	var handlerPublicRoute, handlerPublicRouteSet bool
+	handler := connect.NewUnaryHandler(gateTestGetProc, func(ctx context.Context, _ *connect.Request[emptypb.Empty]) (*connect.Response[emptypb.Empty], error) {
+		handlerPublicRoute, handlerPublicRouteSet = ctxAuth.PublicRouteFromContext(ctx)
+		return connect.NewResponse(&emptypb.Empty{}), nil
+	}, interceptor)
+	server := memhttp.New(handler)
 	defer server.Close()
-
-	conn, _ := grpc.NewClient("passthrough://bufconn", grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
-		return server.Listener.DialContext(ctx, "tcp", "http://localhost:8080")
-	}), grpc.WithTransportCredentials(insecure.NewCredentials()))
-
-	client := kas.NewAccessServiceClient(conn)
-	//nolint:staticcheck // PublicKey remains supported during the deprecation period.
-	_, err := client.PublicKey(s.T().Context(), &kas.PublicKeyRequest{})
+	client := connect.NewClient[emptypb.Empty, emptypb.Empty](server.Client(), memhttpBaseURL(server)+gateTestGetProc)
+	_, err := client.CallUnary(s.T().Context(), connect.NewRequest(&emptypb.Empty{}))
 	s.Require().NoError(err)
-
 	s.True(middlewarePublicRouteSet)
 	s.True(middlewarePublicRoute)
-	s.True(fakeServer.publicRouteSet)
-	s.True(fakeServer.publicRoute)
+	s.True(handlerPublicRouteSet)
+	s.True(handlerPublicRoute)
 }
 
 func (s *AuthSuite) Test_CheckToken_When_JWT_Expired_Expect_Error() {
@@ -1269,7 +1252,7 @@ func (s *AuthSuite) Test_CheckToken_AcceptsDPoP_GET() {
 		alg:              jwa.RS256,
 		typ:              "dpop+jwt",
 		htm:              http.MethodGet,
-		htu:              "https://localhost:8080/kas.AccessService/PublicKey",
+		htu:              "https://localhost:8080/public",
 		iat:              time.Now(),
 	})
 
@@ -1278,8 +1261,8 @@ func (s *AuthSuite) Test_CheckToken_AcceptsDPoP_GET() {
 		[]string{"DPoP " + string(signedTok)},
 		receiverInfo{
 			u: []string{
-				"http://localhost:8080/kas.AccessService/PublicKey",
-				"https://localhost:8080/kas.AccessService/PublicKey",
+				"http://localhost:8080/public",
+				"https://localhost:8080/public",
 			},
 			m: []string{http.MethodGet},
 		},

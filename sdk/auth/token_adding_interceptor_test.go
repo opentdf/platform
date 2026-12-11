@@ -80,7 +80,7 @@ func checkAccessAndDpopTokens(t *testing.T, accessToken []string, dpopToken []st
 
 	path, ok := parsedToken.Get("htu")
 	require.True(t, ok, "error getting htu claim")
-	assert.Equal(t, "/kas.AccessService/PublicKey", path, "got a bad path")
+	assert.Equal(t, "/kas.AccessService/Rewrap", path, "got a bad path")
 
 	h := sha256.New()
 	h.Write([]byte("thisisafakeaccesstoken"))
@@ -97,8 +97,7 @@ func TestAddingTokensToOutgoingRequest_Connect(t *testing.T) {
 	serverConnect := FakeAccessServiceServerConnect{}
 	clientConnect, stopC := runConnectServer(&serverConnect, oo)
 	defer stopC()
-	//nolint:staticcheck // PublicKey remains supported during the deprecation period.
-	_, err := clientConnect.PublicKey(t.Context(), connect.NewRequest(&kas.PublicKeyRequest{}))
+	_, err := clientConnect.Rewrap(t.Context(), connect.NewRequest(&kas.RewrapRequest{}))
 	require.NoError(t, err, "error making call")
 
 	checkAccessAndDpopTokens(t, serverConnect.accessToken, serverConnect.dpopToken, key)
@@ -116,8 +115,7 @@ func TestAddingTokensToOutgoingRequest_Connect_BearerToken(t *testing.T) {
 	clientConnect, stopC := runConnectServer(&serverConnect, interceptor)
 	defer stopC()
 
-	//nolint:staticcheck // PublicKey remains supported during the deprecation period.
-	_, err := clientConnect.PublicKey(t.Context(), connect.NewRequest(&kas.PublicKeyRequest{}))
+	_, err := clientConnect.Rewrap(t.Context(), connect.NewRequest(&kas.RewrapRequest{}))
 	require.NoError(t, err, "error making call")
 
 	assert.Equal(t, []string{"Bearer thisisafakeaccesstoken"}, serverConnect.accessToken)
@@ -167,8 +165,7 @@ func TestAddingTokensToOutgoingRequest_Connect_UsesAtomicCredential(t *testing.T
 			clientConnect, stopC := runConnectServer(&serverConnect, interceptor)
 			defer stopC()
 
-			//nolint:staticcheck // PublicKey remains supported during the deprecation period.
-			_, err := clientConnect.PublicKey(t.Context(), connect.NewRequest(&kas.PublicKeyRequest{}))
+			_, err := clientConnect.Rewrap(t.Context(), connect.NewRequest(&kas.RewrapRequest{}))
 			require.NoError(t, err)
 
 			assert.Equal(t, []string{tc.wantAuthorization}, serverConnect.accessToken)
@@ -192,8 +189,7 @@ func Test_InvalidCredentials_DoesNotSendMessage_Connect(t *testing.T) {
 	clientConnect, stopC := runConnectServer(&serverConnect, oo)
 	defer stopC()
 
-	//nolint:staticcheck // PublicKey remains supported during the deprecation period.
-	_, err := clientConnect.PublicKey(t.Context(), connect.NewRequest(&kas.PublicKeyRequest{}))
+	_, err := clientConnect.Rewrap(t.Context(), connect.NewRequest(&kas.RewrapRequest{}))
 	require.Error(t, err, "should not have sent message because the token source returned an error")
 }
 
@@ -204,7 +200,7 @@ type FakeAccessServiceServerConnect struct {
 	kasconnect.UnimplementedAccessServiceHandler
 }
 
-func (f *FakeAccessServiceServerConnect) PublicKey(ctx context.Context, req *connect.Request[kas.PublicKeyRequest]) (*connect.Response[kas.PublicKeyResponse], error) {
+func (f *FakeAccessServiceServerConnect) Rewrap(ctx context.Context, req *connect.Request[kas.RewrapRequest]) (*connect.Response[kas.RewrapResponse], error) {
 	f.accessToken = []string{req.Header().Get("Authorization")}
 	f.dpopToken = []string{req.Header().Get("DPoP")}
 	var ok bool
@@ -212,7 +208,7 @@ func (f *FakeAccessServiceServerConnect) PublicKey(ctx context.Context, req *con
 	if !ok {
 		f.dpopKey = nil
 	}
-	return connect.NewResponse(&kas.PublicKeyResponse{}), nil
+	return connect.NewResponse(&kas.RewrapResponse{}), nil
 }
 
 type FakeTokenSource struct {

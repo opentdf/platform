@@ -86,7 +86,7 @@ func TestIPCMetadataClientInterceptor(t *testing.T) {
 
 			// Create a mock request
 			ctx := tt.setupContext(t.Context())
-			req := connect.NewRequest(&kas.PublicKeyRequest{})
+			req := connect.NewRequest(&kas.RewrapRequest{})
 
 			// Mock the spec to control IsClient
 			var called bool
@@ -104,7 +104,7 @@ func TestIPCMetadataClientInterceptor(t *testing.T) {
 					assert.Empty(t, r.Header())
 				}
 
-				return connect.NewResponse(&kas.PublicKeyResponse{}), nil
+				return connect.NewResponse(&kas.RewrapResponse{}), nil
 			}
 
 			// Create a wrapper to control IsClient behavior
@@ -142,13 +142,13 @@ func TestIPCMetadataClientInterceptor_Integration(t *testing.T) {
 		var auth *Authentication
 		interceptor := auth.IPCMetadataClientInterceptor(testLogger)
 
-		req := connect.NewRequest(&kas.PublicKeyRequest{})
+		req := connect.NewRequest(&kas.RewrapRequest{})
 
 		var receivedClientID, receivedAccessToken string
 		mockNext := func(_ context.Context, r connect.AnyRequest) (connect.AnyResponse, error) {
 			receivedClientID = r.Header().Get(canonicalIPCHeaderClientID)
 			receivedAccessToken = r.Header().Get(canonicalIPCHeaderAccessToken)
-			return connect.NewResponse(&kas.PublicKeyResponse{}), nil
+			return connect.NewResponse(&kas.RewrapResponse{}), nil
 		}
 
 		wrappedReq := &mockAnyRequest{
@@ -167,7 +167,7 @@ func TestIPCMetadataClientInterceptor_Integration(t *testing.T) {
 
 // mockAnyRequest implements connect.AnyRequest for testing
 type mockAnyRequest struct {
-	*connect.Request[kas.PublicKeyRequest]
+	*connect.Request[kas.RewrapRequest]
 	isClient bool
 }
 
@@ -206,7 +206,7 @@ func TestIPCUnaryServerInterceptor(t *testing.T) {
 		{
 			name: "transfers clientID and access token from headers to incoming metadata",
 			setupRequest: func() connect.AnyRequest {
-				req := connect.NewRequest(&kas.PublicKeyRequest{})
+				req := connect.NewRequest(&kas.RewrapRequest{})
 				req.Header().Set(canonicalIPCHeaderClientID, "test-client-from-header")
 				req.Header().Set(canonicalIPCHeaderAccessToken, string(validRawToken))
 				return &mockAnyRequest{
@@ -219,7 +219,7 @@ func TestIPCUnaryServerInterceptor(t *testing.T) {
 		{
 			name: "does not add metadata when no headers present",
 			setupRequest: func() connect.AnyRequest {
-				req := connect.NewRequest(&kas.PublicKeyRequest{})
+				req := connect.NewRequest(&kas.RewrapRequest{})
 				return &mockAnyRequest{
 					Request:  req,
 					isClient: false,
@@ -230,7 +230,7 @@ func TestIPCUnaryServerInterceptor(t *testing.T) {
 		{
 			name: "merges with existing incoming metadata",
 			setupRequest: func() connect.AnyRequest {
-				req := connect.NewRequest(&kas.PublicKeyRequest{})
+				req := connect.NewRequest(&kas.RewrapRequest{})
 				req.Header().Set(canonicalIPCHeaderClientID, "merged-client-id")
 				req.Header().Set(canonicalIPCHeaderAccessToken, string(validRawToken))
 				return &mockAnyRequest{
@@ -266,7 +266,7 @@ func TestIPCUnaryServerInterceptor(t *testing.T) {
 					assert.Zero(t, md.Len())
 					assert.Nil(t, ctxAuth.GetAccessTokenFromContext(postInterceptorCtx, testLogger))
 				}
-				return connect.NewResponse(&kas.PublicKeyResponse{}), nil
+				return connect.NewResponse(&kas.RewrapResponse{}), nil
 			}
 
 			interceptorFunc := interceptor(mockNext)
@@ -292,7 +292,7 @@ func TestIPCUnaryServerInterceptor_Integration(t *testing.T) {
 	t.Run("clientID and access token from headers available in context metadata and auth context", func(t *testing.T) {
 		clientID := "integration-client-id"
 
-		req := connect.NewRequest(&kas.PublicKeyRequest{})
+		req := connect.NewRequest(&kas.RewrapRequest{})
 		req.Header().Set(canonicalIPCHeaderClientID, clientID)
 		req.Header().Set(canonicalIPCHeaderAccessToken, string(rawToken))
 
@@ -320,7 +320,7 @@ func TestIPCUnaryServerInterceptor_Integration(t *testing.T) {
 			retrievedJWT := ctxAuth.GetAccessTokenFromContext(ctx, testLogger)
 			require.NotNil(t, retrievedJWT)
 			receivedSubject = retrievedJWT.Subject()
-			return connect.NewResponse(&kas.PublicKeyResponse{}), nil
+			return connect.NewResponse(&kas.RewrapResponse{}), nil
 		}
 
 		interceptorFunc := interceptor(mockNext)
@@ -333,7 +333,7 @@ func TestIPCUnaryServerInterceptor_Integration(t *testing.T) {
 	})
 
 	t.Run("invalid access token header fails rehydration", func(t *testing.T) {
-		req := connect.NewRequest(&kas.PublicKeyRequest{})
+		req := connect.NewRequest(&kas.RewrapRequest{})
 		req.Header().Set(canonicalIPCHeaderAccessToken, "not-a-jwt")
 
 		wrappedReq := &mockAnyRequest{

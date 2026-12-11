@@ -9,7 +9,6 @@ import (
 	context "context"
 	errors "errors"
 	kas "github.com/opentdf/platform/protocol/go/kas"
-	wrapperspb "google.golang.org/protobuf/types/known/wrapperspb"
 	http "net/http"
 	strings "strings"
 )
@@ -34,31 +33,12 @@ const (
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
-	// AccessServicePublicKeyProcedure is the fully-qualified name of the AccessService's PublicKey RPC.
-	AccessServicePublicKeyProcedure = "/kas.AccessService/PublicKey"
-	// AccessServiceLegacyPublicKeyProcedure is the fully-qualified name of the AccessService's
-	// LegacyPublicKey RPC.
-	AccessServiceLegacyPublicKeyProcedure = "/kas.AccessService/LegacyPublicKey"
 	// AccessServiceRewrapProcedure is the fully-qualified name of the AccessService's Rewrap RPC.
 	AccessServiceRewrapProcedure = "/kas.AccessService/Rewrap"
 )
 
 // AccessServiceClient is a client for the kas.AccessService service.
 type AccessServiceClient interface {
-	// Deprecated: Use attribute key mappings or the platform Base Key to select encryption keys.
-	// This endpoint will be removed in a future release.
-	//
-	// Deprecated: do not use.
-	PublicKey(context.Context, *connect.Request[kas.PublicKeyRequest]) (*connect.Response[kas.PublicKeyResponse], error)
-	// Endpoint intended for gRPC Gateway's REST endpoint to provide v1 compatibility with older TDF clients
-	//
-	// Deprecated: Use attribute key mappings or the platform Base Key to select encryption keys.
-	// This endpoint will be removed alongside PublicKey in a future release.
-	//
-	// buf:lint:ignore RPC_RESPONSE_STANDARD_NAME
-	//
-	// Deprecated: do not use.
-	LegacyPublicKey(context.Context, *connect.Request[kas.LegacyPublicKeyRequest]) (*connect.Response[wrapperspb.StringValue], error)
 	Rewrap(context.Context, *connect.Request[kas.RewrapRequest]) (*connect.Response[kas.RewrapResponse], error)
 }
 
@@ -73,20 +53,6 @@ func NewAccessServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 	baseURL = strings.TrimRight(baseURL, "/")
 	accessServiceMethods := kas.File_kas_kas_proto.Services().ByName("AccessService").Methods()
 	return &accessServiceClient{
-		publicKey: connect.NewClient[kas.PublicKeyRequest, kas.PublicKeyResponse](
-			httpClient,
-			baseURL+AccessServicePublicKeyProcedure,
-			connect.WithSchema(accessServiceMethods.ByName("PublicKey")),
-			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-			connect.WithClientOptions(opts...),
-		),
-		legacyPublicKey: connect.NewClient[kas.LegacyPublicKeyRequest, wrapperspb.StringValue](
-			httpClient,
-			baseURL+AccessServiceLegacyPublicKeyProcedure,
-			connect.WithSchema(accessServiceMethods.ByName("LegacyPublicKey")),
-			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-			connect.WithClientOptions(opts...),
-		),
 		rewrap: connect.NewClient[kas.RewrapRequest, kas.RewrapResponse](
 			httpClient,
 			baseURL+AccessServiceRewrapProcedure,
@@ -98,23 +64,7 @@ func NewAccessServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 
 // accessServiceClient implements AccessServiceClient.
 type accessServiceClient struct {
-	publicKey       *connect.Client[kas.PublicKeyRequest, kas.PublicKeyResponse]
-	legacyPublicKey *connect.Client[kas.LegacyPublicKeyRequest, wrapperspb.StringValue]
-	rewrap          *connect.Client[kas.RewrapRequest, kas.RewrapResponse]
-}
-
-// PublicKey calls kas.AccessService.PublicKey.
-//
-// Deprecated: do not use.
-func (c *accessServiceClient) PublicKey(ctx context.Context, req *connect.Request[kas.PublicKeyRequest]) (*connect.Response[kas.PublicKeyResponse], error) {
-	return c.publicKey.CallUnary(ctx, req)
-}
-
-// LegacyPublicKey calls kas.AccessService.LegacyPublicKey.
-//
-// Deprecated: do not use.
-func (c *accessServiceClient) LegacyPublicKey(ctx context.Context, req *connect.Request[kas.LegacyPublicKeyRequest]) (*connect.Response[wrapperspb.StringValue], error) {
-	return c.legacyPublicKey.CallUnary(ctx, req)
+	rewrap *connect.Client[kas.RewrapRequest, kas.RewrapResponse]
 }
 
 // Rewrap calls kas.AccessService.Rewrap.
@@ -124,20 +74,6 @@ func (c *accessServiceClient) Rewrap(ctx context.Context, req *connect.Request[k
 
 // AccessServiceHandler is an implementation of the kas.AccessService service.
 type AccessServiceHandler interface {
-	// Deprecated: Use attribute key mappings or the platform Base Key to select encryption keys.
-	// This endpoint will be removed in a future release.
-	//
-	// Deprecated: do not use.
-	PublicKey(context.Context, *connect.Request[kas.PublicKeyRequest]) (*connect.Response[kas.PublicKeyResponse], error)
-	// Endpoint intended for gRPC Gateway's REST endpoint to provide v1 compatibility with older TDF clients
-	//
-	// Deprecated: Use attribute key mappings or the platform Base Key to select encryption keys.
-	// This endpoint will be removed alongside PublicKey in a future release.
-	//
-	// buf:lint:ignore RPC_RESPONSE_STANDARD_NAME
-	//
-	// Deprecated: do not use.
-	LegacyPublicKey(context.Context, *connect.Request[kas.LegacyPublicKeyRequest]) (*connect.Response[wrapperspb.StringValue], error)
 	Rewrap(context.Context, *connect.Request[kas.RewrapRequest]) (*connect.Response[kas.RewrapResponse], error)
 }
 
@@ -148,20 +84,6 @@ type AccessServiceHandler interface {
 // and JSON codecs. They also support gzip compression.
 func NewAccessServiceHandler(svc AccessServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
 	accessServiceMethods := kas.File_kas_kas_proto.Services().ByName("AccessService").Methods()
-	accessServicePublicKeyHandler := connect.NewUnaryHandler(
-		AccessServicePublicKeyProcedure,
-		svc.PublicKey,
-		connect.WithSchema(accessServiceMethods.ByName("PublicKey")),
-		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-		connect.WithHandlerOptions(opts...),
-	)
-	accessServiceLegacyPublicKeyHandler := connect.NewUnaryHandler(
-		AccessServiceLegacyPublicKeyProcedure,
-		svc.LegacyPublicKey,
-		connect.WithSchema(accessServiceMethods.ByName("LegacyPublicKey")),
-		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-		connect.WithHandlerOptions(opts...),
-	)
 	accessServiceRewrapHandler := connect.NewUnaryHandler(
 		AccessServiceRewrapProcedure,
 		svc.Rewrap,
@@ -170,10 +92,6 @@ func NewAccessServiceHandler(svc AccessServiceHandler, opts ...connect.HandlerOp
 	)
 	return "/kas.AccessService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case AccessServicePublicKeyProcedure:
-			accessServicePublicKeyHandler.ServeHTTP(w, r)
-		case AccessServiceLegacyPublicKeyProcedure:
-			accessServiceLegacyPublicKeyHandler.ServeHTTP(w, r)
 		case AccessServiceRewrapProcedure:
 			accessServiceRewrapHandler.ServeHTTP(w, r)
 		default:
@@ -184,14 +102,6 @@ func NewAccessServiceHandler(svc AccessServiceHandler, opts ...connect.HandlerOp
 
 // UnimplementedAccessServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedAccessServiceHandler struct{}
-
-func (UnimplementedAccessServiceHandler) PublicKey(context.Context, *connect.Request[kas.PublicKeyRequest]) (*connect.Response[kas.PublicKeyResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("kas.AccessService.PublicKey is not implemented"))
-}
-
-func (UnimplementedAccessServiceHandler) LegacyPublicKey(context.Context, *connect.Request[kas.LegacyPublicKeyRequest]) (*connect.Response[wrapperspb.StringValue], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("kas.AccessService.LegacyPublicKey is not implemented"))
-}
 
 func (UnimplementedAccessServiceHandler) Rewrap(context.Context, *connect.Request[kas.RewrapRequest]) (*connect.Response[kas.RewrapResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("kas.AccessService.Rewrap is not implemented"))

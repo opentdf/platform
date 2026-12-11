@@ -152,7 +152,7 @@ func mockAttributeFor(fqn AttributeNameFQN) *policy.Attribute {
 		Id:     "h",
 		Name:   "hasgrants.com",
 		Fqn:    "https://hasgrants.com",
-		Grants: []*policy.KeyAccessServer{{Uri: lessSpecificKas}},
+		Grants: []*policy.KeyAccessServer{mockGrant(lessSpecificKas, "r3")},
 	}
 	switch fqn.key {
 	case CLS.key:
@@ -301,37 +301,6 @@ func mockGrant(kas, kid string) *policy.KeyAccessServer {
 			},
 		},
 	}
-}
-
-type fakeKeyInfoFetcher struct{}
-
-func (f *fakeKeyInfoFetcher) getPublicKey(_ context.Context, kasurl, _, _ string) (*KASInfo, error) {
-	if kasurl == "" {
-		return nil, errors.New("kas URI is empty")
-	}
-
-	k := KASInfo{
-		URL: kasurl,
-	}
-
-	switch kasurl {
-	case kasAu, kasCa, kasUk, kasNz, kasUs:
-		k.PublicKey = mockRSAPublicKey1
-		k.KID = "r1"
-		k.Algorithm = "rsa:2048"
-	case kasUsHCS, kasUsSA:
-		k.PublicKey = mockRSAPublicKey2
-		k.KID = "r2"
-		k.Algorithm = "rsa:4096"
-	case lessSpecificKas:
-		k.PublicKey = mockRSAPublicKey3
-		k.KID = "r3"
-		k.Algorithm = "rsa:2048"
-	default:
-		return nil, errors.New("unexpected kas URL: " + kasurl)
-	}
-
-	return &k, nil
 }
 
 func mockSimpleKasKey(kas, kid string) *policy.SimpleKasKey {
@@ -752,8 +721,6 @@ func TestReasonerConstructAttributeBoolean(t *testing.T) {
 			reasoner, err := newGranterFromAttributes(slog.Default(), newKasKeyCache(), valuesToPolicy(tc.policy...)...)
 			require.NoError(t, err)
 
-			reasoner.keyInfoFetcher = &fakeKeyInfoFetcher{}
-
 			actualAB := reasoner.constructAttributeBoolean()
 			assert.Equal(t, strings.ToLower(tc.ats), strings.ToLower(actualAB.String()))
 
@@ -774,8 +741,6 @@ func TestReasonerConstructAttributeBoolean(t *testing.T) {
 
 			j := 0
 			tpl, err := reasoner.resolveTemplate(
-				t.Context(),
-				"",
 				func() string {
 					j++
 					return strconv.Itoa(j)

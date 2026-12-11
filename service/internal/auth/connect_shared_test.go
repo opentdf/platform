@@ -152,14 +152,12 @@ func (s *AuthSuite) newAuthRequiringNonce() *Authentication {
 
 // kasRecord is what a fake KAS server observed, for either connect-go version.
 type kasRecord struct {
-	bodyRead       atomic.Int64 // request body bytes read from the transport
-	rewraps        atomic.Int32
-	failRewrap     atomic.Bool // makes Rewrap return FailedPrecondition
-	clientID       string
-	authzClientID  string
-	dpopKey        jwk.Key
-	publicRoute    bool
-	publicRouteSet bool
+	bodyRead      atomic.Int64 // request body bytes read from the transport
+	rewraps       atomic.Int32
+	failRewrap    atomic.Bool // makes Rewrap return FailedPrecondition
+	clientID      string
+	authzClientID string
+	dpopKey       jwk.Key
 }
 
 // recordRewrap records a Rewrap call and reports whether the call should fail.
@@ -170,10 +168,6 @@ func (r *kasRecord) recordRewrap(ctx context.Context) bool {
 	r.clientID, _ = ctxAuth.GetClientIDFromContext(ctx, inbound)
 	r.authzClientID, _ = authz.ClientIDFromContext(ctx)
 	return r.failRewrap.Load()
-}
-
-func (r *kasRecord) recordPublicKey(ctx context.Context) {
-	r.publicRoute, r.publicRouteSet = ctxAuth.PublicRouteFromContext(ctx)
 }
 
 // countingBody counts the request body bytes a handler reads.
@@ -506,17 +500,13 @@ func (s *AuthSuite) Test_ConnectAuthN_BindsHTTPMethod() {
 }
 
 func (s *AuthSuite) Test_ConnectAuthN_PublicRouteWithoutToken() {
+	s.auth.publicRoutes = append(s.auth.publicRoutes, gateTestGetProc)
 	for _, stack := range s.connectStacks() {
 		s.Run(stack.name, func() {
-			server, record := stack.kas(s.auth, 0)
-			client := kasconnect.NewAccessServiceClient(server.Client(), memhttpBaseURL(server))
-
-			//nolint:staticcheck // PublicKey remains supported during the deprecation period.
-			_, err := client.PublicKey(s.T().Context(), connect.NewRequest(&kas.PublicKeyRequest{}))
-
+			server := stack.get(s.auth)
+			client := connect.NewClient[emptypb.Empty, emptypb.Empty](server.Client(), memhttpBaseURL(server)+gateTestGetProc)
+			_, err := client.CallUnary(s.T().Context(), connect.NewRequest(&emptypb.Empty{}))
 			s.Require().NoError(err)
-			s.True(record.publicRouteSet)
-			s.True(record.publicRoute)
 		})
 	}
 }

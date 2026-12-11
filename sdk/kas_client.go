@@ -461,48 +461,15 @@ func (c *kasKeyCache) store(ki KASInfo) {
 	c.c[cacheKey] = timeStampedKASInfo{ki, time.Now()}
 }
 
-type KASKeyFetcher interface {
-	getPublicKey(ctx context.Context, kasurl, algorithm, kidToFind string) (*KASInfo, error)
-}
-
-func (s SDK) getPublicKey(ctx context.Context, kasurl, algorithm, kidToFind string) (*KASInfo, error) {
+// cachedKASKey returns explicitly cached key material without contacting a KAS.
+func (s SDK) cachedKASKey(kasurl, algorithm, kid string) (*KASInfo, error) {
+	if algorithm == "" {
+		algorithm = string(ocrypto.RSA2048Key)
+	}
 	if s.kasKeyCache != nil {
-		if cachedValue := s.get(kasurl, algorithm, kidToFind); nil != cachedValue {
-			return cachedValue, nil
+		if key := s.get(kasurl, algorithm, kid); key != nil && key.PublicKey != "" {
+			return key, nil
 		}
 	}
-	parsedURL, err := parseBaseURL(kasurl)
-	if err != nil {
-		return nil, fmt.Errorf("cannot parse kas url(%s): %w", kasurl, err)
-	}
-
-	serviceClient := kasconnect.NewAccessServiceClient(s.conn.Client, parsedURL, s.conn.Options...)
-
-	req := kas.PublicKeyRequest{
-		Algorithm: algorithm,
-	}
-	if s.tdfFeatures.noKID {
-		req.V = "1"
-	}
-	//nolint:staticcheck // PublicKey remains supported during the deprecation period.
-	resp, err := serviceClient.PublicKey(ctx, connect.NewRequest(&req))
-	if err != nil {
-		return nil, fmt.Errorf("error making request to KAS: %w", err)
-	}
-
-	kid := resp.Msg.GetKid()
-	if s.tdfFeatures.noKID {
-		kid = ""
-	}
-
-	ki := KASInfo{
-		URL:       kasurl,
-		Algorithm: algorithm,
-		KID:       kid,
-		PublicKey: resp.Msg.GetPublicKey(),
-	}
-	if s.kasKeyCache != nil {
-		s.store(ki)
-	}
-	return &ki, nil
+	return nil, fmt.Errorf("KAS [%s] has no cached encryption key; configure attribute key mappings or a platform Base Key, or supply an explicit key: %w", kasurl, errKasPubKeyMissing)
 }

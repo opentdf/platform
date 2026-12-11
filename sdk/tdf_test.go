@@ -492,10 +492,7 @@ func (s *TDFSuite) Test_SimpleTDF() {
 		{
 			name: "a",
 			tdfOptions: []TDFOption{
-				WithKasInformation(KASInfo{
-					URL:       s.kasTestURLLookup["https://a.kas/"],
-					PublicKey: "",
-				}),
+				WithKasInformation(s.kasInfoFor("https://a.kas/")),
 				WithMetaData(string(metaData)),
 				WithDataAttributes(attributes...),
 			},
@@ -506,10 +503,7 @@ func (s *TDFSuite) Test_SimpleTDF() {
 		{
 			name: "metadata-rsa",
 			tdfOptions: []TDFOption{
-				WithKasInformation(KASInfo{
-					URL:       s.kasTestURLLookup["https://a.kas/"],
-					PublicKey: "",
-				}),
+				WithKasInformation(s.kasInfoFor("https://a.kas/")),
 				WithMetaData(string(metaData)),
 				WithDataAttributes(attributes...),
 				WithTargetMode("0.0.0"),
@@ -522,10 +516,7 @@ func (s *TDFSuite) Test_SimpleTDF() {
 		{
 			name: "metadata-ec",
 			tdfOptions: []TDFOption{
-				WithKasInformation(KASInfo{
-					URL:       s.kasTestURLLookup["https://d.kas/"],
-					PublicKey: "",
-				}),
+				WithKasInformation(s.kasInfoFor("https://d.kas/")),
 				WithMetaData(string(metaData)),
 				WithDataAttributes(attributes...),
 				WithWrappingKeyAlg(ocrypto.EC256Key),
@@ -538,10 +529,7 @@ func (s *TDFSuite) Test_SimpleTDF() {
 		{
 			name: "target-mode-0",
 			tdfOptions: []TDFOption{
-				WithKasInformation(KASInfo{
-					URL:       s.kasTestURLLookup["https://d.kas/"],
-					PublicKey: "",
-				}),
+				WithKasInformation(s.kasInfoFor("https://d.kas/")),
 				WithMetaData(string(metaData)),
 				WithDataAttributes(attributes...),
 				WithWrappingKeyAlg(ocrypto.EC256Key),
@@ -556,10 +544,7 @@ func (s *TDFSuite) Test_SimpleTDF() {
 		{
 			name: "metadata-hybrid-p256-mlkem768",
 			tdfOptions: []TDFOption{
-				WithKasInformation(KASInfo{
-					URL:       s.kasTestURLLookup["https://f.kas/"],
-					PublicKey: "",
-				}),
+				WithKasInformation(s.kasInfoFor("https://f.kas/")),
 				WithMetaData(string(metaData)),
 				WithDataAttributes(attributes...),
 				WithWrappingKeyAlg(ocrypto.HybridSecp256r1MLKEM768Key),
@@ -572,10 +557,7 @@ func (s *TDFSuite) Test_SimpleTDF() {
 		{
 			name: "metadata-hybrid-p384-mlkem1024",
 			tdfOptions: []TDFOption{
-				WithKasInformation(KASInfo{
-					URL:       s.kasTestURLLookup["https://g.kas/"],
-					PublicKey: "",
-				}),
+				WithKasInformation(s.kasInfoFor("https://g.kas/")),
 				WithMetaData(string(metaData)),
 				WithDataAttributes(attributes...),
 				WithWrappingKeyAlg(ocrypto.HybridSecp384r1MLKEM1024Key),
@@ -588,10 +570,7 @@ func (s *TDFSuite) Test_SimpleTDF() {
 		{
 			name: "metadata-hybrid-xwing",
 			tdfOptions: []TDFOption{
-				WithKasInformation(KASInfo{
-					URL:       s.kasTestURLLookup["https://h.kas/"],
-					PublicKey: "",
-				}),
+				WithKasInformation(s.kasInfoFor("https://h.kas/")),
 				WithMetaData(string(metaData)),
 				WithDataAttributes(attributes...),
 				WithWrappingKeyAlg(ocrypto.HybridXWingKey),
@@ -712,10 +691,7 @@ func (s *TDFSuite) Test_SystemMetadataAssertions() {
 
 	// Configure TDF options with default assertions
 	tdfOptions := []TDFOption{
-		WithKasInformation(KASInfo{
-			URL:       s.kasTestURLLookup["https://a.kas/"],
-			PublicKey: "",
-		}),
+		WithKasInformation(s.kasInfoFor("https://a.kas/")),
 		WithSystemMetadataAssertion(),
 		WithDataAttributes(attributes...),
 	}
@@ -783,10 +759,7 @@ func (s *TDFSuite) Test_TDF_KAS_Allowlist() {
 	testConfigs := []TestConfig{
 		{
 			tdfOptions: []TDFOption{
-				WithKasInformation(KASInfo{
-					URL:       s.kasTestURLLookup["https://a.kas/"],
-					PublicKey: "",
-				}),
+				WithKasInformation(s.kasInfoFor("https://a.kas/")),
 				WithMetaData(string(metaData)),
 				WithDataAttributes(attributes...),
 			},
@@ -796,10 +769,7 @@ func (s *TDFSuite) Test_TDF_KAS_Allowlist() {
 		},
 		{
 			tdfOptions: []TDFOption{
-				WithKasInformation(KASInfo{
-					URL:       s.kasTestURLLookup["https://a.kas/"],
-					PublicKey: "",
-				}),
+				WithKasInformation(s.kasInfoFor("https://a.kas/")),
 				WithMetaData(string(metaData)),
 				WithDataAttributes(attributes...),
 			},
@@ -810,10 +780,7 @@ func (s *TDFSuite) Test_TDF_KAS_Allowlist() {
 		},
 		{
 			tdfOptions: []TDFOption{
-				WithKasInformation(KASInfo{
-					URL:       s.kasTestURLLookup["https://a.kas/"],
-					PublicKey: "",
-				}),
+				WithKasInformation(s.kasInfoFor("https://a.kas/")),
 				WithMetaData(string(metaData)),
 				WithDataAttributes(attributes...),
 			},
@@ -824,10 +791,7 @@ func (s *TDFSuite) Test_TDF_KAS_Allowlist() {
 		},
 		{
 			tdfOptions: []TDFOption{
-				WithKasInformation(KASInfo{
-					URL:       s.kasTestURLLookup["https://a.kas/"],
-					PublicKey: "",
-				}),
+				WithKasInformation(s.kasInfoFor("https://a.kas/")),
 				WithMetaData(string(metaData)),
 				WithDataAttributes(attributes...),
 			},
@@ -838,10 +802,7 @@ func (s *TDFSuite) Test_TDF_KAS_Allowlist() {
 		},
 		{
 			tdfOptions: []TDFOption{
-				WithKasInformation(KASInfo{
-					URL:       s.kasTestURLLookup["https://a.kas/"],
-					PublicKey: "",
-				}),
+				WithKasInformation(s.kasInfoFor("https://a.kas/")),
 				WithMetaData(string(metaData)),
 				WithDataAttributes(attributes...),
 			},
@@ -1114,10 +1075,7 @@ func (s *TDFSuite) Test_TDFWithAssertion() {
 		plainText := "Virtru"
 		{
 			kasURLs := []KASInfo{
-				{
-					URL:       s.kasTestURLLookup["https://a.kas/"],
-					PublicKey: "",
-				},
+				s.kasInfoFor("https://a.kas/"),
 			}
 
 			inBuf := bytes.NewBufferString(plainText)
@@ -1433,10 +1391,7 @@ func (s *TDFSuite) Test_TDFWithAssertionNegativeTests() {
 		plainText := "Virtru"
 		{
 			kasURLs := []KASInfo{
-				{
-					URL:       s.kasTestURLLookup["https://a.kas/"],
-					PublicKey: "",
-				},
+				s.kasInfoFor("https://a.kas/"),
 			}
 
 			inBuf := bytes.NewBufferString(plainText)
@@ -1552,11 +1507,6 @@ func (s *TDFSuite) Test_TDFReader() { //nolint:gocognit // requires for testing 
 	} { // create .txt file
 		kasInfoList := test.kasInfoList
 
-		// reset public keys so we have to get them from the service
-		for index := range kasInfoList {
-			kasInfoList[index].PublicKey = ""
-		}
-
 		for _, readAtTest := range test.readAtTests {
 			tdfBuf := bytes.Buffer{}
 			readSeeker := bytes.NewReader([]byte(test.payload))
@@ -1621,7 +1571,7 @@ func (s *shortReadSeeker) Read(p []byte) (int, error) {
 // treating a short read as a fatal size mismatch.
 func (s *TDFSuite) Test_TDFCreateShortReads() {
 	kasInfoList := []KASInfo{
-		{URL: s.kasTestURLLookup["http://localhost:65432/"]},
+		s.kasInfoFor("http://localhost:65432/"),
 	}
 
 	tdfBuf := bytes.Buffer{}
@@ -1679,7 +1629,7 @@ func (s *TDFSuite) Test_CreateTDF_StreamingInput() {
 	} {
 		s.Run(test.name, func() {
 			opts := []TDFOption{
-				WithKasInformation(KASInfo{URL: s.kasTestURLLookup["https://a.kas/"]}),
+				WithKasInformation(s.kasInfoFor("https://a.kas/")),
 				WithSegmentSize(segmentSize),
 			}
 			if test.declareSize {
@@ -1709,7 +1659,7 @@ func (s *TDFSuite) Test_CreateTDF_StreamingInput() {
 }
 
 func (s *TDFSuite) Test_CreateTDF_InputSizeBounds() {
-	opts := []TDFOption{WithKasInformation(KASInfo{URL: s.kasTestURLLookup["https://a.kas/"]})}
+	opts := []TDFOption{WithKasInformation(s.kasInfoFor("https://a.kas/"))}
 	readOpts := []TDFReaderOption{WithKasAllowlist([]string{s.kasTestURLLookup["https://a.kas/"]})}
 
 	s.Run("negative size is rejected", func() {
@@ -2137,13 +2087,7 @@ func (s *TDFSuite) Test_DefaultTDF() {
 			tdfFileName := plaintTextFileName + ".tdf"
 			decryptedTdfFileName := tdfFileName + ".txt"
 
-			kasInfoList := make([]KASInfo, len(s.kases))
-			for i, ki := range s.kases {
-				kasInfoList[i] = ki.KASInfo
-				kasInfoList[i].PublicKey = ""
-			}
-			kasInfoList[0].PublicKey = ""
-			kasInfoList[0].Default = true
+			kasInfoList := []KASInfo{s.kases[0].KASInfo}
 
 			defer func() {
 				// Remove the test files
@@ -2230,8 +2174,8 @@ func (s *TDFSuite) Test_KeySplit_SameKas_SameAlgorithm() {
 			old := &fakeKas
 			fakeKas.privateKey = mockRSAPrivateKey1
 			fakeKas.KID = "r0"
-			fakeKas.KASInfo.PublicKey = mockRSAPublicKey1
-			fakeKas.legakeys[old.KID] = keyInfo{old.KID, old.privateKey, old.KASInfo.PublicKey}
+			fakeKas.PublicKey = mockRSAPublicKey1
+			fakeKas.legakeys[old.KID] = keyInfo{old.KID, old.privateKey, old.PublicKey}
 		}
 	}
 
@@ -2286,7 +2230,6 @@ func (s *TDFSuite) Test_KeyRotation() {
 			tdf2Name := plainTextFileName + "-r2.tdf"
 
 			kasInfoList := []KASInfo{s.kases[0].KASInfo}
-			kasInfoList[0].PublicKey = ""
 
 			defer func() {
 				// Remove the test files
@@ -2301,8 +2244,7 @@ func (s *TDFSuite) Test_KeyRotation() {
 			defer rotateKey(&s.kases[0], "r2", mockRSAPrivateKey2, mockRSAPublicKey2)()
 			s.testDecryptWithReader(s.sdk, tdfFileName, decryptedTdfFileName, test)
 
-			kasInfoList[0].PublicKey = ""
-			kasInfoList[0].KID = ""
+			kasInfoList[0] = s.kases[0].KASInfo
 			s.sdk.clear()
 			tdo2 := s.testEncrypt(s.sdk, []TDFOption{WithKasInformation(kasInfoList...)}, tdf2Name, tdfFileName, test)
 			s.Equal("r2", tdo2.manifest.EncryptionInformation.KeyAccessObjs[0].KID)
@@ -2358,9 +2300,7 @@ func (s *TDFSuite) Test_KeySplits() {
 			kasInfoList := make([]KASInfo, len(s.kases))
 			for i, ki := range s.kases {
 				kasInfoList[i] = ki.KASInfo
-				kasInfoList[i].PublicKey = ""
 			}
-			kasInfoList[0].PublicKey = ""
 
 			defer func() {
 				_ = os.Remove(plaintTextFileName)
@@ -2795,6 +2735,7 @@ func TestDedupRequiredObligations(t *testing.T) {
 }
 
 func (s *TDFSuite) Test_Autoconfigure() {
+	s.fakeWellKnown = createWellKnown(createTestBaseKeyMap(&s.Suite, policy.Algorithm_ALGORITHM_RSA_2048, defaultKID, mockRSAPublicKey1, s.kases[0].URL))
 	for index, test := range []tdfTest{
 		{
 			n:                "ac-default",
@@ -2874,13 +2815,13 @@ func rotateKey(k *FakeKas, kid, private, public string) func() {
 	old := *k
 	k.privateKey = private
 	k.KID = kid
-	k.KASInfo.PublicKey = public
-	k.legakeys[old.KID] = keyInfo{old.KID, old.privateKey, old.KASInfo.PublicKey}
+	k.PublicKey = public
+	k.legakeys[old.KID] = keyInfo{old.KID, old.privateKey, old.PublicKey}
 	return func() {
 		delete(k.legakeys, old.KID)
 		k.privateKey = old.privateKey
 		k.KID = old.KID
-		k.KASInfo.PublicKey = old.KASInfo.PublicKey
+		k.PublicKey = old.PublicKey
 	}
 }
 
@@ -3203,12 +3144,24 @@ func (f *FakeAttributes) GetAttributeValuesByFqns(_ context.Context, in *connect
 			return nil, status.New(codes.InvalidArgument, fmt.Sprintf("invalid attribute fqn [%s]", fqn)).Err()
 		}
 		v := mockValueFor(av)
-		for i := range v.GetGrants() {
-			v.Grants[i].Uri = f.s.kasTestURLLookup[v.GetGrants()[i].GetUri()]
+		for _, object := range []grantableObject{v, v.GetAttribute(), v.GetAttribute().GetNamespace()} {
+			for _, grant := range object.GetGrants() {
+				if uri, ok := f.s.kasTestURLLookup[grant.GetUri()]; ok {
+					grant.Uri = uri
+				}
+				for _, key := range grant.GetKasKeys() {
+					if uri, ok := f.s.kasTestURLLookup[key.GetKasUri()]; ok {
+						key.KasUri = uri
+					}
+				}
+			}
+			for _, key := range object.GetKasKeys() {
+				if uri, ok := f.s.kasTestURLLookup[key.GetKasUri()]; ok {
+					key.KasUri = uri
+				}
+			}
 		}
-		for i := range v.GetKasKeys() {
-			v.KasKeys[i].KasUri = f.s.kasTestURLLookup[v.GetKasKeys()[i].GetKasUri()]
-		}
+
 		r[fqn] = &attributespb.GetAttributeValuesByFqnsResponse_AttributeAndValue{
 			Attribute: v.GetAttribute(),
 			Value:     v,
@@ -3286,10 +3239,6 @@ func (f *FakeKas) Rewrap(_ context.Context, in *connect.Request[kaspb.RewrapRequ
 	result := f.getRewrapResponse(requestBodyStr, fulfillableObligations)
 
 	return connect.NewResponse(result), nil
-}
-
-func (f *FakeKas) PublicKey(_ context.Context, _ *connect.Request[kaspb.PublicKeyRequest]) (*connect.Response[kaspb.PublicKeyResponse], error) {
-	return connect.NewResponse(&kaspb.PublicKeyResponse{PublicKey: f.KASInfo.PublicKey, Kid: f.KID}), nil
 }
 
 func (f *FakeKas) getRewrapResponse(rewrapRequest string, fulfillableObligations []string) *kaspb.RewrapResponse {
@@ -3696,4 +3645,15 @@ func TestGetKasErrorToReturn(t *testing.T) {
 		result := getKasErrorToReturn(inputError, defaultError)
 		require.Equal(t, defaultError, result)
 	})
+}
+
+// kasInfoFor supplies explicit keys to tests that previously fetched PublicKey.
+func (s *TDFSuite) kasInfoFor(originalURL string) KASInfo {
+	for _, kas := range s.kases {
+		if kas.URL == s.kasTestURLLookup[originalURL] {
+			return kas.KASInfo
+		}
+	}
+	s.T().Fatalf("missing test KAS %s", originalURL)
+	return KASInfo{}
 }

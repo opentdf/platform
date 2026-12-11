@@ -171,22 +171,6 @@ func (s SDK) CreateTDF(writer io.Writer, reader io.Reader, opts ...TDFOption) (*
 	return s.CreateTDFContext(context.Background(), writer, reader, opts...)
 }
 
-func (s SDK) defaultKases(c *TDFConfig) []string {
-	allk := make([]string, 0, len(c.kasInfoList))
-	defk := make([]string, 0)
-	for _, k := range c.kasInfoList {
-		if k.Default {
-			defk = append(defk, k.URL)
-		} else if len(defk) == 0 {
-			allk = append(allk, k.URL)
-		}
-	}
-	if len(defk) == 0 {
-		return allk
-	}
-	return defk
-}
-
 func uuidSplitIDGenerator() string {
 	return uuid.New().String()
 }
@@ -472,33 +456,56 @@ func (tdfConfig *TDFConfig) initKAOTemplate(ctx context.Context, s SDK) error {
 		return errors.New("cannot set autoconfigure and splitPlan or kaoTemplate")
 	}
 
-	// * Get base key before autoconfigure to condition off of.
 	if tdfConfig.autoconfigure {
 		g, err := s.newGranter(ctx, tdfConfig)
 		if err != nil {
 			return err
 		}
-
-		switch g.typ {
-		case mappedFound:
-			tdfConfig.kaoTemplate, err = g.resolveTemplate(ctx, string(tdfConfig.preferredKeyWrapAlg), uuidSplitIDGenerator)
-		case grantsFound:
-			tdfConfig.kaoTemplate = nil
-			tdfConfig.splitPlan, err = g.plan(make([]string, 0), uuidSplitIDGenerator)
-		case noKeysFound:
-			var baseKey *policy.SimpleKasKey
-			baseKey, err = s.GetBaseKey(ctx)
-			if err == nil {
-				err = populateKasInfoFromBaseKey(baseKey, tdfConfig)
-			} else {
-				s.Logger().Debug("cannot getting base key, falling back to default kas", slog.Any("error", err))
-				dk := s.defaultKases(tdfConfig)
-				tdfConfig.kaoTemplate = nil
-				tdfConfig.splitPlan, err = g.plan(dk, uuidSplitIDGenerator)
+		if len(g.mapTable) > 0 {
+			tdfConfig.kaoTemplate, err = g.resolveTemplate(uuidSplitIDGenerator)
+			if err != nil {
+				return fmt.Errorf("failed generate plan: %w", err)
 			}
 		}
+	}
+
+	if tdfConfig.autoconfigure && len(tdfConfig.kaoTemplate) == 0 {
+		var defaults []KASInfo
+		for _, key := range tdfConfig.kasInfoList {
+			if key.Default {
+				defaults = append(defaults, key)
+			}
+		}
+		if len(defaults) > 0 {
+			tdfConfig.kasInfoList = defaults
+		}
+	}
+
+	// Explicitly cached keys support URL-only WithKasInformation options without
+	// discovering keys from a KAS endpoint.
+	for i, key := range tdfConfig.kasInfoList {
+		if key.PublicKey != "" {
+			continue
+		}
+		algorithm := key.Algorithm
+		if algorithm == "" {
+			algorithm = string(tdfConfig.preferredKeyWrapAlg)
+		}
+		if cached, err := s.cachedKASKey(key.URL, algorithm, key.KID); err == nil {
+			cached.Default = key.Default
+			tdfConfig.kasInfoList[i] = *cached
+		}
+	}
+
+	// Attribute keys take precedence. Explicit keys remain supported, including
+	// offline encryption. Otherwise the platform must provide a Base Key.
+	if len(tdfConfig.kaoTemplate) == 0 && len(tdfConfig.splitPlan) == 0 && !tdfConfig.hasExplicitKASKeys() {
+		baseKey, err := s.GetBaseKey(ctx)
 		if err != nil {
-			return fmt.Errorf("failed generate plan: %w", err)
+			return fmt.Errorf("no encryption keys from attributes; configure a platform Base Key: %w", err)
+		}
+		if err := populateKasInfoFromBaseKey(baseKey, tdfConfig); err != nil {
+			return fmt.Errorf("invalid platform Base Key: %w", err)
 		}
 	}
 
@@ -519,7 +526,7 @@ func (tdfConfig *TDFConfig) initKAOTemplate(ctx context.Context, s SDK) error {
 		for i, splitInfo := range tdfConfig.splitPlan {
 			kasInfo, ok := latestKASInfo[splitInfo.KAS]
 			if !ok {
-				k, err := s.getPublicKey(ctx, splitInfo.KAS, string(tdfConfig.preferredKeyWrapAlg), "")
+				k, err := s.cachedKASKey(splitInfo.KAS, string(tdfConfig.preferredKeyWrapAlg), "")
 				if err != nil {
 					return fmt.Errorf("unable to retrieve public key from KAS at [%s]: %w", splitInfo.KAS, err)
 				}
@@ -557,7 +564,6 @@ func (s SDK) newGranter(ctx context.Context, tdfConfig *TDFConfig) (granter, err
 	if err != nil {
 		return g, err
 	}
-	g.keyInfoFetcher = s
 	return g, nil
 }
 
@@ -588,8 +594,8 @@ func (s SDK) resolveKeyAccess(ctx context.Context, tdfConfig *TDFConfig, dek []b
 
 // templateSplitShares groups the KAO template by split ID and divides the DEK across
 // the resulting shares. KAS entries sharing a split ID form an OR-group: any one of
-// them can unwrap that share. Public keys absent from the template are fetched here.
-func (s SDK) templateSplitShares(ctx context.Context, tdfConfig *TDFConfig, dek []byte) ([]splitShare, error) {
+// them can unwrap that share. Public keys absent from the template must already be cached locally.
+func (s SDK) templateSplitShares(_ context.Context, tdfConfig *TDFConfig, dek []byte) ([]splitShare, error) {
 	if len(tdfConfig.kaoTemplate) == 0 {
 		return nil, fmt.Errorf("no key access template specified or inferred in initKAOTemplate: %w", errInvalidKasInfo)
 	}
@@ -608,7 +614,7 @@ func (s SDK) templateSplitShares(ctx context.Context, tdfConfig *TDFConfig, dek 
 			if a == "" {
 				a = string(tdfConfig.preferredKeyWrapAlg)
 			}
-			k, err := s.getPublicKey(ctx, tpl.KAS, a, tpl.kid)
+			k, err := s.cachedKASKey(tpl.KAS, a, tpl.kid)
 			if err != nil {
 				return nil, fmt.Errorf("unable to retrieve public key from KAS at [%s]: %w", tpl.KAS, err)
 			}
@@ -1738,8 +1744,8 @@ func isLessThanSemver(version, target string) (bool, error) {
 }
 
 func populateKasInfoFromBaseKey(key *policy.SimpleKasKey, tdfConfig *TDFConfig) error {
-	if key == nil {
-		return errors.New("populateKasInfoFromBaseKey failed: key is nil")
+	if key == nil || key.GetKasUri() == "" || key.GetPublicKey().GetPem() == "" || key.GetPublicKey().GetKid() == "" {
+		return fmt.Errorf("base key must include a KAS URI, KID, and public key: %w", ErrBaseKeyInvalidFormat)
 	}
 
 	algoString, err := formatAlg(key.GetPublicKey().GetAlgorithm())

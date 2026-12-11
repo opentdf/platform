@@ -21,7 +21,7 @@ type FakeAccessServiceServerConnect struct {
 	kasconnect.UnimplementedAccessServiceHandler
 }
 
-func (f *FakeAccessServiceServerConnect) PublicKey(_ context.Context, req *connect.Request[kas.PublicKeyRequest]) (*connect.Response[kas.PublicKeyResponse], error) {
+func (f *FakeAccessServiceServerConnect) Rewrap(_ context.Context, req *connect.Request[kas.RewrapRequest]) (*connect.Response[kas.RewrapResponse], error) {
 	requestIDFromHeader := req.Header().Get(string(RequestIDHeaderKey))
 	if requestIDFromHeader != "" {
 		f.requestID, _ = uuid.Parse(requestIDFromHeader)
@@ -36,7 +36,7 @@ func (f *FakeAccessServiceServerConnect) PublicKey(_ context.Context, req *conne
 	if actorIDFromHeader != "" {
 		f.actorID = actorIDFromHeader
 	}
-	return connect.NewResponse(&kas.PublicKeyResponse{}), nil
+	return connect.NewResponse(&kas.RewrapResponse{}), nil
 }
 
 func TestAddingAuditMetadataToOutgoingRequest(t *testing.T) {
@@ -49,8 +49,7 @@ func TestAddingAuditMetadataToOutgoingRequest(t *testing.T) {
 	ctx = context.WithValue(ctx, RequestIDContextKey, contextRequestID)
 	ctx = context.WithValue(ctx, ActorIDContextKey, "untrusted-actor")
 
-	//nolint:staticcheck // PublicKey remains supported during the deprecation period.
-	_, err := clientConnect.PublicKey(ctx, connect.NewRequest(&kas.PublicKeyRequest{}))
+	_, err := clientConnect.Rewrap(ctx, connect.NewRequest(&kas.RewrapRequest{}))
 	require.NoError(t, err)
 
 	assert.Equal(t, contextRequestID, serverConnect.requestID, "request ID did not match")
@@ -62,8 +61,7 @@ func TestIsOKWithNoContextValues(t *testing.T) {
 	clientConnect, stopC := runConnectServer(&serverConnect)
 	defer stopC()
 
-	//nolint:staticcheck // PublicKey remains supported during the deprecation period.
-	_, err := clientConnect.PublicKey(t.Context(), connect.NewRequest(&kas.PublicKeyRequest{}))
+	_, err := clientConnect.Rewrap(t.Context(), connect.NewRequest(&kas.RewrapRequest{}))
 	if err != nil {
 		t.Fatalf("error making call: %v", err)
 	}

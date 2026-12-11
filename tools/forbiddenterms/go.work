@@ -1,0 +1,5 @@
+// Isolate this module from the root workspace so `go run .` and `go test ./...`
+// resolve locally without adding tools/forbiddenterms to the root go.work.
+go 1.26.11
+
+use .

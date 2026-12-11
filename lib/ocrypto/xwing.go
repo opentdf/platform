@@ -28,7 +28,7 @@ const (
 // KEM itself, so wrapped keys produced here are NOT wire-compatible with a
 // pure draft-10 implementation.
 //
-// TODO(DSPX-TBD): swap the primitive to a draft-10 implementation once one
+// TODO: swap the primitive to a draft-10 implementation once one
 // is available in Go (tracking: upgrade cloudflare/circl xwing to draft-10).
 
 type XWingKeyPair struct {

@@ -2,7 +2,7 @@
 
 # bats file_tags=unattributed_encrypt
 
-# Streaming encrypt/decrypt/inspect (DSPX-4499).
+# Streaming encrypt/decrypt/inspect.
 #
 # These live outside encrypt-decrypt.bats to keep the streaming concerns --
 # spooling, temp output, peak memory -- separate from that file's entitlement
@@ -292,7 +292,7 @@ extra_field_len() {
   cmp "$big" "$bigout"
 }
 
-# The point of DSPX-4499: peak RSS is bounded by segment size, not payload size.
+# Peak RSS must stay bounded by segment size, not payload size.
 # Needs GNU time for 'Maximum resident set size'; BSD/shell time cannot report it.
 @test "encrypt and decrypt peak memory stay bounded on a large payload" {
   # '|| true' so that finding neither binary reaches the skip below: bats runs

@@ -1753,15 +1753,15 @@ func (s *SubjectMappingsSuite) Test_ListSubjectConditionSets_NoNamespaceFilter_R
 
 func (s *SubjectMappingsSuite) Test_ListSubjectConditionSets_SearchByMetadataLabelValues_PaginationSort_Succeeds() {
 	suffix := time.Now().UnixNano()
-	searchToken := fmt.Sprintf("dspx-scs-search-%d", suffix)
+	searchToken := fmt.Sprintf("test-scs-search-%d", suffix)
 
 	multiLabel := map[string]string{
 		"name":    "another",
 		"display": searchToken,
 	}
-	labelValueMatch := s.newSearchTestSubjectConditionSet(fmt.Sprintf(".dspx_scs_selector_%d", suffix), []string{"engineering"}, multiLabel, "")
-	anotherLabelValueMatch := s.newSearchTestSubjectConditionSet(fmt.Sprintf(".dspx_scs_other_%d", suffix), []string{"finance"}, map[string]string{"owner": "group-" + searchToken}, "")
-	labelKeyOnlyNonMatch := s.newSearchTestSubjectConditionSet(fmt.Sprintf(".dspx_scs_key_only_%d", suffix), []string{"legal"}, map[string]string{searchToken: "not-a-matching-value"}, "")
+	labelValueMatch := s.newSearchTestSubjectConditionSet(fmt.Sprintf(".test_scs_selector_%d", suffix), []string{"engineering"}, multiLabel, "")
+	anotherLabelValueMatch := s.newSearchTestSubjectConditionSet(fmt.Sprintf(".test_scs_other_%d", suffix), []string{"finance"}, map[string]string{"owner": "group-" + searchToken}, "")
+	labelKeyOnlyNonMatch := s.newSearchTestSubjectConditionSet(fmt.Sprintf(".test_scs_key_only_%d", suffix), []string{"legal"}, map[string]string{searchToken: "not-a-matching-value"}, "")
 	conditionOnlyNonMatch := s.newSearchTestSubjectConditionSet("."+searchToken+".department", []string{"value-" + searchToken}, map[string]string{"team": "finance"}, "")
 	defer s.deleteTestSCSs([]string{
 		labelValueMatch.GetId(),
@@ -1801,13 +1801,13 @@ func (s *SubjectMappingsSuite) Test_ListSubjectConditionSets_SearchEscapesLikeWi
 	suffix := time.Now().UnixNano()
 	conditionSetIDs := []string{
 		s.newSearchTestSubjectConditionSet(
-			fmt.Sprintf(".dspx_scs_like_a_%d", suffix),
+			fmt.Sprintf(".test_scs_like_a_%d", suffix),
 			[]string{"engineering"},
 			map[string]string{"team": fmt.Sprintf("wildcarda-%d", suffix)},
 			"",
 		).GetId(),
 		s.newSearchTestSubjectConditionSet(
-			fmt.Sprintf(".dspx_scs_like_b_%d", suffix),
+			fmt.Sprintf(".test_scs_like_b_%d", suffix),
 			[]string{"finance"},
 			map[string]string{"team": fmt.Sprintf("wildcardb-%d", suffix)},
 			"",
@@ -1831,11 +1831,11 @@ func (s *SubjectMappingsSuite) Test_ListSubjectConditionSets_SearchEscapesLikeWi
 func (s *SubjectMappingsSuite) Test_ListSubjectConditionSets_SearchCombinesWithNamespace_Succeeds() {
 	comNsID := s.exampleComNsID()
 	netNsID := s.exampleNetNsID()
-	searchToken := fmt.Sprintf("dspx-scs-namespace-search-%d", time.Now().UnixNano())
+	searchToken := fmt.Sprintf("test-scs-namespace-search-%d", time.Now().UnixNano())
 
-	comSCS := s.newSearchTestSubjectConditionSet(fmt.Sprintf(".dspx_scs_com_%d", time.Now().UnixNano()), []string{"com-value"}, map[string]string{"team": "com-" + searchToken}, comNsID)
-	netSCS := s.newSearchTestSubjectConditionSet(fmt.Sprintf(".dspx_scs_net_%d", time.Now().UnixNano()), []string{"net-value"}, map[string]string{"team": "net-" + searchToken}, netNsID)
-	unnamespacedSCS := s.newSearchTestSubjectConditionSet(fmt.Sprintf(".dspx_scs_global_%d", time.Now().UnixNano()), []string{"unnamespaced-value"}, map[string]string{"team": "global-" + searchToken}, "")
+	comSCS := s.newSearchTestSubjectConditionSet(fmt.Sprintf(".test_scs_com_%d", time.Now().UnixNano()), []string{"com-value"}, map[string]string{"team": "com-" + searchToken}, comNsID)
+	netSCS := s.newSearchTestSubjectConditionSet(fmt.Sprintf(".test_scs_net_%d", time.Now().UnixNano()), []string{"net-value"}, map[string]string{"team": "net-" + searchToken}, netNsID)
+	unnamespacedSCS := s.newSearchTestSubjectConditionSet(fmt.Sprintf(".test_scs_global_%d", time.Now().UnixNano()), []string{"unnamespaced-value"}, map[string]string{"team": "global-" + searchToken}, "")
 	defer s.deleteTestSCSs([]string{comSCS.GetId(), netSCS.GetId(), unnamespacedSCS.GetId()})
 
 	listRsp, err := s.db.PolicyClient.ListSubjectConditionSets(s.ctx, &subjectmapping.ListSubjectConditionSetsRequest{
@@ -1850,8 +1850,8 @@ func (s *SubjectMappingsSuite) Test_ListSubjectConditionSets_SearchCombinesWithN
 }
 
 func (s *SubjectMappingsSuite) Test_ListSubjectConditionSets_SearchEmptyAndWhitespace_Succeeds() {
-	searchToken := fmt.Sprintf("dspx-scs-trim-%d", time.Now().UnixNano())
-	created := s.newSearchTestSubjectConditionSet(fmt.Sprintf(".dspx_scs_trim_%d", time.Now().UnixNano()), []string{"trim-value"}, map[string]string{"team": searchToken}, "")
+	searchToken := fmt.Sprintf("test-scs-trim-%d", time.Now().UnixNano())
+	created := s.newSearchTestSubjectConditionSet(fmt.Sprintf(".test_scs_trim_%d", time.Now().UnixNano()), []string{"trim-value"}, map[string]string{"team": searchToken}, "")
 	defer s.deleteTestSCSs([]string{created.GetId()})
 
 	noSearch, err := s.db.PolicyClient.ListSubjectConditionSets(s.ctx, &subjectmapping.ListSubjectConditionSetsRequest{})

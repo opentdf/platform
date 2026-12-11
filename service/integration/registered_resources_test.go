@@ -1863,8 +1863,8 @@ func (s *RegisteredResourcesSuite) Test_ListRegisteredResources_FilterByNamespac
 func (s *RegisteredResourcesSuite) Test_ListRegisteredResources_SearchByName_Succeeds() {
 	suffix := time.Now().UnixNano()
 	nsID := s.getNamespaceID("example.com")
-	alphaName := fmt.Sprintf("dspx-rr-search-alpha-%d", suffix)
-	betaName := fmt.Sprintf("dspx-rr-search-beta-%d", suffix)
+	alphaName := fmt.Sprintf("test-rr-search-alpha-%d", suffix)
+	betaName := fmt.Sprintf("test-rr-search-beta-%d", suffix)
 
 	alpha, err := s.db.PolicyClient.CreateRegisteredResource(s.ctx, &registeredresources.CreateRegisteredResourceRequest{
 		NamespaceId: nsID,
@@ -1890,7 +1890,7 @@ func (s *RegisteredResourcesSuite) Test_ListRegisteredResources_SearchByName_Suc
 func (s *RegisteredResourcesSuite) Test_ListRegisteredResources_SearchEscapesLikeWildcardLiterals_Succeeds() {
 	suffix := time.Now().UnixNano()
 	nsID := s.getNamespaceID("example.com")
-	searchToken := fmt.Sprintf("dspx-rr-search-like-%d", suffix)
+	searchToken := fmt.Sprintf("test-rr-search-like-%d", suffix)
 
 	alpha, err := s.db.PolicyClient.CreateRegisteredResource(s.ctx, &registeredresources.CreateRegisteredResourceRequest{
 		NamespaceId: nsID,
@@ -1922,7 +1922,7 @@ func (s *RegisteredResourcesSuite) Test_ListRegisteredResources_SearchCombinesWi
 	nsID1 := s.getNamespaceID("example.com")
 	nsID2 := s.getNamespaceID("example.net")
 	nsFQN2 := s.getNamespaceFQN("example.net")
-	name := fmt.Sprintf("dspx-rr-search-filter-%d", suffix)
+	name := fmt.Sprintf("test-rr-search-filter-%d", suffix)
 
 	inFirstNamespace, err := s.db.PolicyClient.CreateRegisteredResource(s.ctx, &registeredresources.CreateRegisteredResourceRequest{
 		NamespaceId: nsID1,
@@ -1959,7 +1959,7 @@ func (s *RegisteredResourcesSuite) Test_ListRegisteredResources_SearchEmptyAndWh
 	suffix := time.Now().UnixNano()
 	created, err := s.db.PolicyClient.CreateRegisteredResource(s.ctx, &registeredresources.CreateRegisteredResourceRequest{
 		NamespaceId: s.getNamespaceID("example.com"),
-		Name:        fmt.Sprintf("dspx-rr-search-whitespace-%d", suffix),
+		Name:        fmt.Sprintf("test-rr-search-whitespace-%d", suffix),
 	})
 	s.Require().NoError(err)
 	defer s.deleteTestRegisteredResources([]string{created.GetId()})
@@ -1983,12 +1983,12 @@ func (s *RegisteredResourcesSuite) Test_ListRegisteredResources_SearchEmptyAndWh
 
 func (s *RegisteredResourcesSuite) Test_ListRegisteredResources_SearchPaginationAppliesAfterFiltering_Succeeds() {
 	suffix := time.Now().UnixNano()
-	searchToken := fmt.Sprintf("dspx-rr-search-page-%d", suffix)
+	searchToken := fmt.Sprintf("test-rr-search-page-%d", suffix)
 	names := []string{
 		"a-" + searchToken,
 		"b-" + searchToken,
 		"c-" + searchToken,
-		fmt.Sprintf("dspx-rr-search-page-other-%d", suffix),
+		fmt.Sprintf("test-rr-search-page-other-%d", suffix),
 	}
 	ids := make([]string, len(names))
 	for i, name := range names {

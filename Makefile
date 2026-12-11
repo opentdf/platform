@@ -1,7 +1,7 @@
 # make
 # To run all lint checks: `LINT_OPTIONS= make lint`
 
-.PHONY: all buf-check build clean connect-wrapper-generate docker-build fix fmt fuzz go-lint license lint otdfctl/otdfctl policy-sql-gen proto-generate proto-helper-generate proto-lint sdk/sdk sqlc-check test tidy toolcheck
+.PHONY: all buf-check build clean connect-wrapper-generate docker-build fix fmt forbidden-terms-lint fuzz go-lint license lint otdfctl/otdfctl policy-sql-gen proto-generate proto-helper-generate proto-lint sdk/sdk sqlc-check test tidy toolcheck
 
 MODS=protocol/go lib/ocrypto lib/fixtures lib/flattening lib/identifier sdk service otdfctl tests-bdd
 HAND_MODS=lib/ocrypto lib/fixtures lib/flattening lib/identifier sdk service otdfctl tests-bdd
@@ -58,7 +58,10 @@ tidy:
 license:
 	for m in $(MODS); do (cd $$m && go run github.com/google/go-licenses@v1.6.0 check --disallowed_types=forbidden --include_tests ./) || exit 1; done
 
-lint: proto-lint go-lint govulncheck
+lint: proto-lint go-lint forbidden-terms-lint govulncheck
+
+forbidden-terms-lint:
+	cd tools/forbiddenterms && go run . -root ../..
 
 proto-lint:
 	buf lint service || (exit_code=$$?; \

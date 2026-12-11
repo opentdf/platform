@@ -118,7 +118,7 @@ func TestManifest_OversizedSpecNameDoesNotFallBack(t *testing.T) {
 
 // TestManifest_NoDefaultSizeCap asserts a default reader returns a manifest
 // past the former 10 MB default cap. Very large payloads carry manifests far
-// bigger than that (DSPX-4502), so the default is no cap at all.
+// bigger than that, so the default is no cap at all.
 func TestManifest_NoDefaultSizeCap(t *testing.T) {
 	big := `{"pad":"` + strings.Repeat("a", 11*1024*1024) + `"}`
 	data := buildRawZip(t, []rawZipEntry{

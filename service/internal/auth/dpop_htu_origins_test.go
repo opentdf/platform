@@ -102,7 +102,7 @@ func (s *AuthSuite) newAuthWithDPoPConfigRegistering(dpop DPoPConfig, wellknownR
 }
 
 // The well-known dpop block advertises the normalized configured origins, or
-// an empty list when origins come from the request (DSPX-5635). The value must
+// an empty list when origins come from the request. The value must
 // survive structpb conversion, which the well-known service applies.
 func (s *AuthSuite) Test_DPoP_HTUOriginsAdvertisedInWellKnown() {
 	for _, tc := range []struct {

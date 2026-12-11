@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// DSPX-5102 / opentdf/platform#4202: the case-variant key "Statement" matches
+// opentdf/platform#4202: the case-variant key "Statement" matches
 // case-insensitively, so null reaches Statement.UnmarshalJSON.
 const nullStatementManifestJSON = `{"payload":{"type":"reference","url":"0.payload","protocol":"zip","isEncrypted":true},"encryptionInformation":{},` +
 	`"assertions":[{"id":"a","type":"other","scope":"tdo","appliesToState":"encrypted","statement":{"value":"ok"},"Statement":null}]}`

@@ -872,19 +872,19 @@ func (s *AttributesSuite) Test_ListAttributes_Offset_Succeeds() {
 func (s *AttributesSuite) Test_ListAttributes_SearchByFqn_Succeeds() {
 	suffix := time.Now().UnixNano()
 	ns, err := s.db.PolicyClient.CreateNamespace(s.ctx, &namespaces.CreateNamespaceRequest{
-		Name: fmt.Sprintf("dspx-search-attrs-%d.com", suffix),
+		Name: fmt.Sprintf("test-search-attrs-%d.com", suffix),
 	})
 	s.Require().NoError(err)
 	defer deleteNamespaces(s.ctx, s.T(), s.db, []string{ns.GetId()})
 
 	alpha, err := s.db.PolicyClient.CreateAttribute(s.ctx, &attributes.CreateAttributeRequest{
-		Name:        fmt.Sprintf("dspx-search-alpha-%d", suffix),
+		Name:        fmt.Sprintf("test-search-alpha-%d", suffix),
 		NamespaceId: ns.GetId(),
 		Rule:        policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_ALL_OF,
 	})
 	s.Require().NoError(err)
 	beta, err := s.db.PolicyClient.CreateAttribute(s.ctx, &attributes.CreateAttributeRequest{
-		Name:        fmt.Sprintf("dspx-search-beta-%d", suffix),
+		Name:        fmt.Sprintf("test-search-beta-%d", suffix),
 		NamespaceId: ns.GetId(),
 		Rule:        policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_ALL_OF,
 	})
@@ -912,7 +912,7 @@ func (s *AttributesSuite) Test_ListAttributes_SearchByFqn_Succeeds() {
 func (s *AttributesSuite) Test_ListAttributes_SearchEscapesLikeWildcardLiterals_Succeeds() {
 	suffix := time.Now().UnixNano()
 	ns, err := s.db.PolicyClient.CreateNamespace(s.ctx, &namespaces.CreateNamespaceRequest{
-		Name: fmt.Sprintf("dspx-search-like-attrs-%d.com", suffix),
+		Name: fmt.Sprintf("test-search-like-attrs-%d.com", suffix),
 	})
 	s.Require().NoError(err)
 	defer deleteNamespaces(s.ctx, s.T(), s.db, []string{ns.GetId()})
@@ -947,13 +947,13 @@ func (s *AttributesSuite) Test_ListAttributes_SearchEscapesLikeWildcardLiterals_
 
 func (s *AttributesSuite) Test_ListAttributes_SearchCombinesWithStateAndNamespace_Succeeds() {
 	suffix := time.Now().UnixNano()
-	searchQuery := fmt.Sprintf("dspx-search-state-attrs-%d", suffix)
+	searchQuery := fmt.Sprintf("test-search-state-attrs-%d", suffix)
 	firstNS, err := s.db.PolicyClient.CreateNamespace(s.ctx, &namespaces.CreateNamespaceRequest{
-		Name: fmt.Sprintf("dspx-search-state-attrs-a-%d.com", suffix),
+		Name: fmt.Sprintf("test-search-state-attrs-a-%d.com", suffix),
 	})
 	s.Require().NoError(err)
 	secondNS, err := s.db.PolicyClient.CreateNamespace(s.ctx, &namespaces.CreateNamespaceRequest{
-		Name: fmt.Sprintf("dspx-search-state-attrs-b-%d.com", suffix),
+		Name: fmt.Sprintf("test-search-state-attrs-b-%d.com", suffix),
 	})
 	s.Require().NoError(err)
 	defer deleteNamespaces(s.ctx, s.T(), s.db, []string{firstNS.GetId(), secondNS.GetId()})
@@ -1001,13 +1001,13 @@ func (s *AttributesSuite) Test_ListAttributes_SearchCombinesWithStateAndNamespac
 func (s *AttributesSuite) Test_ListAttributes_SearchEmptyAndWhitespaceQuery_Succeeds() {
 	suffix := time.Now().UnixNano()
 	ns, err := s.db.PolicyClient.CreateNamespace(s.ctx, &namespaces.CreateNamespaceRequest{
-		Name: fmt.Sprintf("dspx-search-empty-attrs-%d.com", suffix),
+		Name: fmt.Sprintf("test-search-empty-attrs-%d.com", suffix),
 	})
 	s.Require().NoError(err)
 	defer deleteNamespaces(s.ctx, s.T(), s.db, []string{ns.GetId()})
 
 	_, err = s.db.PolicyClient.CreateAttribute(s.ctx, &attributes.CreateAttributeRequest{
-		Name:        fmt.Sprintf("dspx-search-empty-attr-%d", suffix),
+		Name:        fmt.Sprintf("test-search-empty-attr-%d", suffix),
 		NamespaceId: ns.GetId(),
 		Rule:        policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_ALL_OF,
 	})
@@ -1037,9 +1037,9 @@ func (s *AttributesSuite) Test_ListAttributes_SearchEmptyAndWhitespaceQuery_Succ
 
 func (s *AttributesSuite) Test_ListAttributes_SearchPaginationAppliesAfterFiltering_Succeeds() {
 	suffix := time.Now().UnixNano()
-	searchToken := fmt.Sprintf("dspx-search-page-attrs-%d", suffix)
+	searchToken := fmt.Sprintf("test-search-page-attrs-%d", suffix)
 	ns, err := s.db.PolicyClient.CreateNamespace(s.ctx, &namespaces.CreateNamespaceRequest{
-		Name: fmt.Sprintf("dspx-page-attrs-ns-%d.com", suffix),
+		Name: fmt.Sprintf("test-page-attrs-ns-%d.com", suffix),
 	})
 	s.Require().NoError(err)
 	defer deleteNamespaces(s.ctx, s.T(), s.db, []string{ns.GetId()})
@@ -1048,7 +1048,7 @@ func (s *AttributesSuite) Test_ListAttributes_SearchPaginationAppliesAfterFilter
 		"a-" + searchToken,
 		"b-" + searchToken,
 		"c-" + searchToken,
-		fmt.Sprintf("dspx-search-page-attrs-other-%d", suffix),
+		fmt.Sprintf("test-search-page-attrs-other-%d", suffix),
 	}
 	ids := make([]string, len(names))
 	for i, name := range names {

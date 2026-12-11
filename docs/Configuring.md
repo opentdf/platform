@@ -666,12 +666,17 @@ OpenTDF uses Casbin to manage authorization policies. This document provides an 
 
 #### Key Aspects of Authorization Configuration
 
-2. **Username Claim**: The claim in the OIDC token that should be used to extract a username.
-3. **Group Claim**: The claim in the OIDC token that should be used to find the group claims.
+1. **Username Claim**: The claim in the OIDC token used to extract a username.
+2. **Group Claim**: The claim in the OIDC token used to find group claims.
+3. **Client ID Claim**: The claim in the OIDC token used to extract the IdP client ID (default `azp`; see [Client ID Claim Extraction](#client-id-claim-extraction)).
 4. **Map (Deprecated)**: Mapping between policy roles and IdP roles.
-4. **Extension**: Policy that will extend the builtin policy
-4. **CSV**: The authorization policy in CSV format. This will override the builtin policy.
-5. **Model**: The Casbin policy model. This should only be set if you have a deep understanding of how casbin works.
+5. **Extension**: Policy that will extend the builtin policy.
+6. **CSV**: The authorization policy in CSV format. This will override the builtin policy.
+7. **Model**: The Casbin policy model. This should only be set if you have a deep understanding of how casbin works.
+
+#### Client ID Claim Extraction
+
+`server.auth.policy.client_id_claim` (default `azp`) supports dot notation and accepts a string or a single-element string array (e.g. single-valued `aud`). Empty, multi-element, or non-string values are rejected: normal requests still authenticate without a client ID (warning logged), while paths requiring a client ID (such as in-process KAS reauth and authorization v2 decisions) fail. For distinct per-client IDs (e.g. Casbin v2 `client:<id>` rules), use a dedicated client claim rather than a shared `aud`.
 
 #### Configuration in opentdf-example.yaml
 
@@ -699,7 +704,8 @@ server:
       ## Dot notation is used to access the groups claim
       groups_claim: "realm_access.roles"
 
-      # Dot notation is used to access the claim the represents the idP client ID 
+      # Dot notation is used to access the claim that represents the IdP client ID.
+      # Accepts a string or a single-element string array (for example, a single-valued aud claim).
       client_id_claim: # azp
       
       ## Deprecated: Use standard casbin policy groupings (g, <user/group>, <role>)

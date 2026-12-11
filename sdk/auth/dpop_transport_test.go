@@ -450,6 +450,138 @@ func TestDPoPTransport_NonceRetryReplaysConnectUnaryBody(t *testing.T) {
 	assert.Equal(t, receivedBodies[0], receivedBodies[1], "retry body differs from initial body")
 }
 
+// aliasedRewindCloser mirrors connectrpc.com/connect v1.20.0's payloadCloser:
+// GetBody rewinds and returns the exact same io.ReadCloser instance as Body.
+type aliasedRewindCloser struct {
+	mu     sync.Mutex
+	reader *bytes.Reader
+}
+
+func (a *aliasedRewindCloser) Read(p []byte) (int, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.reader.Read(p)
+}
+
+func (a *aliasedRewindCloser) Close() error { return nil }
+
+func (a *aliasedRewindCloser) Rewind() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	_, _ = a.reader.Seek(0, io.SeekStart)
+}
+
+// TestDPoPTransport_NonceRetryReplaysAliasedGetBody reproduces the body-loss
+// race with connectrpc.com/connect v1.20.0: its unary GetBody rewinds and
+// returns the same *payloadCloser as req.Body. When a server answers 401 with
+// DPoP-Nonce before reading the request body, net/http's first-attempt
+// writeLoop can still read req1.Body after retryWithNonce has called GetBody(),
+// draining the shared reader so the retry sends 0 bytes against a non-zero
+// ContentLength ("http: ContentLength=N with Body length 0").
+func TestDPoPTransport_NonceRetryReplaysAliasedGetBody(t *testing.T) {
+	key := generateTestKey(t)
+	const payload = "connect-unary-request-bytes"
+
+	var (
+		calls     int
+		firstBody io.ReadCloser
+		retryBody []byte
+	)
+	base := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		calls++
+		if calls == 1 {
+			// Return 401 before the first attempt's writeLoop has drained r.Body.
+			firstBody = r.Body
+			resp := emptyResponse(r, http.StatusUnauthorized)
+			resp.Header.Set("DPoP-Nonce", "challenge-nonce")
+			return resp, nil
+		}
+		// Simulate first attempt's writeLoop draining firstBody after
+		// retryWithNonce called GetBody() and before the retry reads r.Body.
+		_, err := io.ReadAll(firstBody)
+		require.NoError(t, err)
+		require.NoError(t, firstBody.Close())
+
+		retryBody, err = io.ReadAll(r.Body)
+		require.NoError(t, err)
+		require.NoError(t, r.Body.Close())
+		return emptyResponse(r, http.StatusOK), nil
+	})
+
+	transport := &DPoPTransport{
+		Base:        base,
+		DPoPKey:     key,
+		TokenSource: &mockTokenSource{token: "dpop-token"},
+	}
+
+	shared := &aliasedRewindCloser{reader: bytes.NewReader([]byte(payload))}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://platform.example/kas.AccessService/PublicKey", nil)
+	require.NoError(t, err)
+	req.Body = shared
+	req.ContentLength = int64(len(payload))
+	req.GetBody = func() (io.ReadCloser, error) {
+		shared.Rewind()
+		return shared, nil
+	}
+
+	resp, err := transport.RoundTrip(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.Equal(t, 2, calls)
+	assert.Equal(t, payload, string(retryBody), "retry must receive full payload even when first attempt drains its body after GetBody")
+}
+
+// TestDPoPTransport_NonceRetryReplaysConnectUnaryEarly401 exercises a real
+// Connect-go unary client against a server that returns 401 + DPoP-Nonce
+// without reading r.Body (matching OpenTDF's auth interceptor).
+func TestDPoPTransport_NonceRetryReplaysConnectUnaryEarly401(t *testing.T) {
+	key := generateTestKey(t)
+	ts := &mockTokenSource{token: "test-token"}
+
+	const nonce = "early-401-nonce"
+	mux := http.NewServeMux()
+	mux.HandleFunc("/kas.AccessService/PublicKey", func(w http.ResponseWriter, r *http.Request) {
+		proof, ok := parseDPoPProof(t, r.Header.Get("DPoP"), key)
+		if !ok {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		gotNonce, _ := proof.Get("nonce")
+		if gotNonce != nonce {
+			// Return 401 immediately WITHOUT reading r.Body, just like
+			// OpenTDF's auth middleware on a missing/stale DPoP nonce.
+			w.Header().Set("DPoP-Nonce", nonce)
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		body, err := io.ReadAll(r.Body)
+		if !assert.NoError(t, err) || !assert.NotEmpty(t, body) {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", r.Header.Get("Content-Type"))
+		w.WriteHeader(http.StatusOK)
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	for i := range 25 {
+		httpClient := &http.Client{Transport: &DPoPTransport{
+			Base:        http.DefaultTransport,
+			DPoPKey:     key,
+			TokenSource: ts,
+		}}
+		client := kasconnect.NewAccessServiceClient(httpClient, server.URL)
+		resp, err := client.PublicKey(t.Context(), connect.NewRequest(&kas.PublicKeyRequest{
+			Algorithm: "rsa:2048",
+			Fmt:       "pem",
+		}))
+		require.NoErrorf(t, err, "iteration %d failed", i)
+		require.NotNil(t, resp)
+	}
+}
+
 func TestDPoPTransport_URINormalization(t *testing.T) {
 	tests := []struct {
 		name     string

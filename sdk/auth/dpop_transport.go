@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -105,11 +106,13 @@ func (t *DPoPTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	usesDPoP := isTokenRequest || credential.Type == TokenTypeDPoP || t.TokenSource == nil
 
-	// Buffer the body and install GetBody on the clone so a DPoP-Nonce retry
-	// can replay it. ConnectRPC/gRPC clients set Body and ContentLength but
-	// not GetBody, so without this the retry path would send an empty body
-	// against a non-zero ContentLength and net/http would abort the request.
-	if usesDPoP && req2.GetBody == nil {
+	// Buffer the body and install an independent GetBody on the clone so a
+	// DPoP-Nonce retry can replay it safely. Older ConnectRPC/gRPC clients set
+	// Body and ContentLength without GetBody; newer connectrpc.com/connect
+	// (v1.20+) sets GetBody to rewind and return the same *payloadCloser as
+	// Body, which races with net/http's first-attempt writeLoop when a server
+	// returns 401 + DPoP-Nonce before reading the body.
+	if usesDPoP && (req2.GetBody == nil || getBodyAliasesBody(req2)) {
 		if err := bufferRequestBody(req2); err != nil {
 			return nil, err
 		}
@@ -412,6 +415,41 @@ func cloneRequest(req *http.Request) *http.Request {
 	// Clone headers to avoid modifying the original
 	req2.Header = req.Header.Clone()
 	return req2
+}
+
+// getBodyAliasesBody reports whether req.GetBody returns the same
+// io.ReadCloser as req.Body (as connectrpc.com/connect v1.20.0's unary
+// payloadCloser does by rewinding in place). An aliased GetBody is unsafe for
+// DPoP-Nonce retries: if a server answers 401 before reading the body,
+// net/http's first-attempt writeLoop can race with the retry on the shared
+// reader and drain it, causing "http: ContentLength=N with Body length 0".
+func getBodyAliasesBody(req *http.Request) bool {
+	if req.Body == nil || req.Body == http.NoBody || req.GetBody == nil || req.ContentLength < 0 {
+		return false
+	}
+	probe, err := req.GetBody()
+	if err != nil {
+		return true
+	}
+	if bodiesAlias(probe, req.Body) {
+		return true
+	}
+	_ = probe.Close()
+	return false
+}
+
+func bodiesAlias(a, b io.ReadCloser) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	ta, tb := reflect.TypeOf(a), reflect.TypeOf(b)
+	if ta != tb {
+		return false
+	}
+	if !ta.Comparable() {
+		return true
+	}
+	return a == b
 }
 
 // bufferRequestBody reads req.Body into SDK-owned memory and replaces both Body

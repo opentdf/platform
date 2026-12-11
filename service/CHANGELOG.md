@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.33.0](https://github.com/opentdf/platform/compare/service/v0.32.0...service/v0.33.0) (2026-12-11)
+
+
+### Features
+
+* **authz:** allow single-element string slices for client_id_claim ([#4443](https://github.com/opentdf/platform/issues/4443)) ([982b644](https://github.com/opentdf/platform/commit/982b64487ab114c720eb5ecc28fd86b86684fa61))
+
 ## [0.32.0](https://github.com/opentdf/platform/compare/service/v0.31.0...service/v0.32.0) (2026-12-09)
 
 

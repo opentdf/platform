@@ -337,14 +337,16 @@ func NewAuthenticator(ctx context.Context, cfg Config, logger *logger.Logger, we
 		logger.Warn("failed to register dpop nonce required", slog.Any("error", err))
 	}
 
-	if err := wellknownRegistration("dpop", dpopCapabilities(supportedAlgs, cfg.DPoP.RequireNonce, a.strictDPoPHTU, htuOrigins)); err != nil {
-		logger.Warn("failed to register dpop capabilities", slog.Any("error", err))
+	if err := wellknownRegistration("auth", map[string]any{
+		"dpop": dpopCapabilities(supportedAlgs, cfg.DPoP.RequireNonce, a.strictDPoPHTU, htuOrigins),
+	}); err != nil {
+		logger.Warn("failed to register auth capabilities", slog.Any("error", err))
 	}
 
 	return a, nil
 }
 
-// dpopCapabilities builds the well-known `dpop` block that clients read to
+// dpopCapabilities builds the well-known `auth.dpop` block that clients read to
 // choose a DPoP proof format before they authenticate. A key's presence means
 // the server implements that behavior, and its value is the setting the server
 // enforces; a key for unimplemented behavior is left out rather than given a

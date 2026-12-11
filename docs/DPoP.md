@@ -13,13 +13,13 @@ Both routes are public in every release. Send the request **without** an `Author
 
 ## Detection order
 
-1. If the `dpop` object is present, use it (see [The `dpop` object](#the-dpop-object)).
+1. If the `auth.dpop` object is present, use it (see [The `auth.dpop` object](#the-authdpop-object)).
 2. Otherwise, if the top-level `dpop_signing_alg_values_supported` key is present, the server accepts RFC 9449 proofs: a full-URL `htu` and the `DPoP` authorization scheme. Every release since `service/v0.18.0` publishes this key.
 3. Otherwise, assume the server accepts only legacy proofs, where `htu` is the bare request path.
 
-The top-level `dpop_signing_alg_values_supported` and `dpop_nonce_required` keys are stable. They keep their meaning and values alongside the `dpop` object.
+The top-level `dpop_signing_alg_values_supported` and `dpop_nonce_required` keys are stable. They keep their meaning and values alongside `auth.dpop`. New platform capability advertisements follow this nested domain pattern (such as `auth.dpop`) rather than adding flat top-level keys, keeping OpenTDF's own API enforcement distinct from external issuer metadata under `idp`.
 
-## The `dpop` object
+## The `auth.dpop` object
 
 Every field follows one rule: **a key's presence means the server implements that behavior, and its value is the setting the server enforces.** A server leaves out a key for behavior it does not implement. It never publishes a default it does not enforce. Values are the effective settings after deprecated aliases are resolved.
 
@@ -41,13 +41,15 @@ For example, a server with nonces required and default `htu` matching publishes:
 {
   "dpop_signing_alg_values_supported": ["ES256", "ES384", "ES512", "PS256", "PS384", "PS512", "RS256", "RS384", "RS512"],
   "dpop_nonce_required": true,
-  "dpop": {
-    "rfc9449": true,
-    "signing_alg_values_supported": ["ES256", "ES384", "ES512", "PS256", "PS384", "PS512", "RS256", "RS384", "RS512"],
-    "nonce_required": true,
-    "path_only_htu_accepted": true,
-    "htu_origins": [],
-    "legacy_accepted": true
+  "auth": {
+    "dpop": {
+      "rfc9449": true,
+      "signing_alg_values_supported": ["ES256", "ES384", "ES512", "PS256", "PS384", "PS512", "RS256", "RS384", "RS512"],
+      "nonce_required": true,
+      "path_only_htu_accepted": true,
+      "htu_origins": [],
+      "legacy_accepted": true
+    }
   }
 }
 ```

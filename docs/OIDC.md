@@ -38,7 +38,7 @@ OpenTDF deployments commonly involve two different discovery documents:
 
 OpenTDF discovers the configured provider at startup and republishes selected metadata under `idp`, together with `platform_issuer`, in its own well-known configuration. OpenTDF Policy Enforcement Points (PEPs) should use the SDK to read this platform configuration and bootstrap IdP endpoint discovery from only the OpenTDF platform endpoint, rather than requiring separate IdP endpoint configuration. A PEP must still supply its client ID and any required credentials, and authentication still happens at the external IdP.
 
-The platform configuration also advertises which DPoP proof formats the server accepts. See [DPoP capability discovery](./DPoP.md).
+The platform configuration also advertises which DPoP proof formats OpenTDF accepts on its own API under `auth.dpop` (separate from the external issuer metadata under `idp`). See [DPoP capability discovery](./DPoP.md).
 
 ## Relevant OIDC concepts in OpenTDF
 

@@ -95,7 +95,9 @@ func TestWellKnownConfiguration_PublicWithoutCredentials(t *testing.T) {
 		require.Equal(t, http.StatusOK, resp.StatusCode)
 		var body map[string]any
 		require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
-		assert.Contains(t, body, "dpop")
+		authBlock, ok := body["auth"].(map[string]any)
+		require.True(t, ok, "auth block is an object, got %T", body["auth"])
+		assert.Contains(t, authBlock, "dpop")
 	})
 
 	t.Run("Connect RPC", func(t *testing.T) {
@@ -109,6 +111,8 @@ func TestWellKnownConfiguration_PublicWithoutCredentials(t *testing.T) {
 		client := wellknownconfigurationconnect.NewWellKnownServiceClient(server.Client(), server.URL)
 		resp, err := client.GetWellKnownConfiguration(t.Context(), connect.NewRequest(&wellknown.GetWellKnownConfigurationRequest{}))
 		require.NoError(t, err)
-		assert.Contains(t, resp.Msg.GetConfiguration().GetFields(), "dpop")
+		authVal, ok := resp.Msg.GetConfiguration().GetFields()["auth"]
+		require.True(t, ok, "auth block present in well-known configuration")
+		assert.Contains(t, authVal.GetStructValue().GetFields(), "dpop")
 	})
 }

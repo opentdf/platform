@@ -33,7 +33,7 @@ func (s *AuthSuite) newAuthRegisteringWellKnown(dpop DPoPConfig) map[string]any 
 	return converted.AsMap()
 }
 
-// The well-known dpop block reports what the server enforces for every
+// The well-known auth.dpop block reports what the server enforces for every
 // nonce and strict-htu setting, including the deprecated alias, and the existing top-level DPoP keys keep
 // their values (DSPX-5635).
 func (s *AuthSuite) Test_DPoP_WellKnownCapabilities() {
@@ -63,9 +63,12 @@ func (s *AuthSuite) Test_DPoP_WellKnownCapabilities() {
 			s.Contains(algs, "ES256")
 			s.Contains(algs, "RS256")
 			s.Equal(tc.requireNonce, wk["dpop_nonce_required"])
+			s.NotContains(wk, "dpop")
 
-			block, ok := wk["dpop"].(map[string]any)
-			s.Require().True(ok, "dpop block is an object, got %T", wk["dpop"])
+			authBlock, ok := wk["auth"].(map[string]any)
+			s.Require().True(ok, "auth block is an object, got %T", wk["auth"])
+			block, ok := authBlock["dpop"].(map[string]any)
+			s.Require().True(ok, "auth.dpop block is an object, got %T", authBlock["dpop"])
 			s.Equal(map[string]any{
 				"rfc9449":                      true,
 				"signing_alg_values_supported": algs,

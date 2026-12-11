@@ -445,8 +445,10 @@ jobs:
     uses: opentdf/tests/.github/workflows/xtest.yml@main
     with:
       focus-sdk: go
-      platform-ref: ${{ github.event.pull_request.head.sha || github.sha }} lts main
-      otdfctl-ref: ${{ github.event.pull_request.head.sha || github.sha }} main
+      platform-ref: ${{ (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main' && 'main latest lts' || format('{0} main latest lts', github.event.pull_request.head.sha || github.sha) }}
+      otdfctl-ref: ${{ (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main' && 'main latest lts' || format('{0} main latest', github.event.pull_request.head.sha || github.sha) }}
+      js-ref: ${{ (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main' && 'main latest' || 'main' }}
+      java-ref: ${{ (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main' && 'main latest' || 'main' }}
 
   tests-bdd:
     needs: changes

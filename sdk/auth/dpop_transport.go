@@ -438,34 +438,47 @@ func prepareReplayableBody(req *http.Request) error {
 	}
 	probe, err := req.GetBody()
 	if err != nil || probe == nil {
-		if probe != nil && !bodiesAlias(probe, req.Body) {
-			_ = probe.Close()
+		if probe != nil {
+			if aliased, _ := checkBodyAlias(probe, req.Body); !aliased {
+				_ = probe.Close()
+			}
 		}
 		req.GetBody = nil
 		return nil
 	}
-	if bodiesAlias(probe, req.Body) {
-		return bufferRequestBody(req)
+	if aliased, identical := checkBodyAlias(probe, req.Body); aliased {
+		bufErr := bufferRequestBody(req)
+		if !identical {
+			_ = probe.Close()
+		}
+		return bufErr
 	}
 	_ = probe.Close()
 	return nil
 }
 
-func bodiesAlias(a, b io.ReadCloser) bool {
+// checkBodyAlias reports whether a and b may alias the same underlying reader
+// (first return) and whether they were proven to be the exact same comparable
+// value (second return). When aliased is true and identical is false
+// (uncomparable types), callers close the probe after buffering req.Body so
+// distinct probes do not leak resources while identical bodies are not closed
+// twice.
+func checkBodyAlias(a, b io.ReadCloser) (bool, bool) {
 	if a == nil || b == nil {
-		return false
+		return false, false
 	}
 	va, vb := reflect.ValueOf(a), reflect.ValueOf(b)
 	if va.Type() != vb.Type() {
-		return false
+		return false, false
 	}
 	if va.Comparable() != vb.Comparable() {
-		return false
+		return false, false
 	}
 	if !va.Comparable() {
-		return true
+		return true, false
 	}
-	return a == b
+	same := a == b
+	return same, same
 }
 
 // bufferRequestBody reads req.Body into SDK-owned memory and replaces both Body

@@ -1,0 +1,79 @@
+# OpenTDF Platform configuration for authenticating against authentik
+# with provider-independent Claims Entity Resolution Service (no Keycloak dependency).
+#
+# Local development configuration only — do not use these keys or credentials in production.
+
+logger:
+  level: debug
+  type: text
+  output: stderr
+
+db:
+  host: localhost
+  port: 5432
+  user: postgres
+  password: changeme
+  database: opentdf
+  sslmode: disable
+
+services:
+  kas:
+    registered_kas_uri: http://localhost:8080
+    key_management: false
+    root_key: a8c4824daafcfa38ed0d13002e92b08720e6c4fcee67d52e954c1a6e045907d1 # Local dev only
+    keyring:
+      - kid: e1
+        alg: ec:secp256r1
+      - kid: e1
+        alg: ec:secp256r1
+        legacy: true
+      - kid: r1
+        alg: rsa:2048
+      - kid: r1
+        alg: rsa:2048
+        legacy: true
+
+  # Provider-independent Claims ERS: resolves attributes directly from verified JWT claims.
+  entityresolution:
+    mode: claims
+
+server:
+  public_hostname: localhost
+  port: 8080
+  tls:
+    enabled: false
+  auth:
+    enabled: true
+    dpop:
+      enforce: false
+    # Matches the aud claim emitted by the opentdf scope mapping (same as Keycloak's customAudMapper).
+    audience: "http://localhost:8080"
+    # Discovers OIDC metadata and JWKS from the opentdf provider (global issuer mode shares iss across opentdf, opentdf-sdk, and cli-client).
+    issuer: "http://localhost:9000/application/o/opentdf/"
+    policy:
+      username_claim: preferred_username
+      groups_claim: groups
+      client_id_claim: aud
+      extension: |
+        g, opentdf-admin, role:admin
+        g, opentdf-standard, role:standard
+  cors:
+    allowedorigins:
+      - "*"
+    allowedmethods:
+      - GET
+      - POST
+      - PATCH
+      - PUT
+      - DELETE
+      - OPTIONS
+    allowedheaders:
+      - Accept
+      - Accept-Encoding
+      - Authorization
+      - Connect-Protocol-Version
+      - Content-Length
+      - Content-Type
+      - Dpop
+      - X-CSRF-Token
+      - X-Requested-With

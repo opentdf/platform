@@ -25,7 +25,7 @@ For concrete setup details, see [Configuration](./Configuring.md#server-configur
 | Use validated claims for authorization and policy evaluation | No | Yes |
 | Publish `/.well-known/opentdf-configuration` for OpenTDF clients | No | Yes |
 
-In this repository's local quickstart, Keycloak fills the external IdP role. In other deployments, OpenTDF's OIDC authentication relies on the configured external issuer, expected audience, and that issuer's discovery/JWKS endpoints.
+In this repository, external IdP setups are provided as worked examples—including Keycloak in the root quickstart and [authentik](../examples/idp/authentik/README.md) with provider-independent Claims ERS (see [External OIDC Identity Provider Examples](../examples/idp/README.md)). In any deployment, OpenTDF's OIDC authentication relies on the configured external issuer, expected audience, and that issuer's discovery/JWKS endpoints.
 
 ## Two different well-known endpoints
 
@@ -104,6 +104,7 @@ Today, the implementation uses validated token context in a few distinct places:
 
 ## See also
 
+- [External OIDC Identity Provider Examples](../examples/idp/README.md) (Keycloak, authentik)
 - [Configuration](./Configuring.md#server-configuration)
 - [Entity Resolution configuration](./Configuring.md#entity-resolution)
 - [Casbin endpoint authorization](./Configuring.md#casbin-endpoint-authorization)

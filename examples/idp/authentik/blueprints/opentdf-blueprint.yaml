@@ -1,0 +1,353 @@
+# authentik blueprint for OpenTDF Platform local development and integration demo.
+#
+# Mirrors the test fixture identities from service/cmd/keycloak_data.yaml so
+# `go run ./service provision fixtures` works identically against authentik +
+# Claims ERS, plus an allow/deny pair (alice vs bob) for smoke-test.sh:
+#
+#   - Groups: opentdf-admin, opentdf-standard, mygroup
+#   - Fixture principals (matching keycloak_data.yaml / policy_fixtures.yaml):
+#       - sample-user  (groups: opentdf-admin, mygroup; superhero_name=[thor], superhero_group=[avengers])
+#       - opentdf      (groups: opentdf-admin; M2M admin service account)
+#       - opentdf-sdk  (groups: opentdf-standard; clientId=opentdf-sdk)
+#   - Allow/deny demo principals (used by smoke-test.sh):
+#       - alice        (groups: opentdf-standard; department=finance)   -> allowed decrypt
+#       - bob          (groups: opentdf-standard; department=marketing) -> denied decrypt
+#   - Custom OAuth2 scope mapping ("opentdf") emitting groups, attributes,
+#     clientId, and department claims
+#   - OAuth2/OIDC Provider + Application ("opentdf") signed asymmetrically with RSA
+#     so OpenTDF validates tokens via JWKS.
+#
+# Local development credentials only — never use these values in production.
+version: 1
+metadata:
+  name: OpenTDF Platform Integration
+  labels:
+    blueprints.goauthentik.io/instantiate: "true"
+
+entries:
+  # --- Groups (mirrors keycloak_data.yaml custom_realm_roles + custom_groups) ---
+  - model: authentik_core.group
+    id: group-opentdf-admin
+    state: present
+    identifiers:
+      name: opentdf-admin
+    attrs:
+      is_superuser: false
+
+  - model: authentik_core.group
+    id: group-opentdf-standard
+    state: present
+    identifiers:
+      name: opentdf-standard
+    attrs:
+      is_superuser: false
+
+  - model: authentik_core.group
+    id: group-mygroup
+    state: present
+    identifiers:
+      name: mygroup
+    attrs:
+      is_superuser: false
+      attributes:
+        mygroupattribute:
+          - mygroupvalue
+
+  # --- Fixture users (mirrors keycloak_data.yaml) ---
+  - model: authentik_core.user
+    id: user-sample-user
+    state: present
+    identifiers:
+      username: sample-user
+    attrs:
+      name: sample user
+      email: sampleuser@sample.com
+      password: testuser123
+      is_active: true
+      groups:
+        - !KeyOf group-opentdf-admin
+        - !KeyOf group-mygroup
+      attributes:
+        superhero_name:
+          - thor
+        superhero_group:
+          - avengers
+        department: finance
+
+  - model: authentik_core.user
+    id: user-opentdf
+    state: present
+    identifiers:
+      username: opentdf
+    attrs:
+      name: OpenTDF Admin Service Account
+      email: opentdf@opentdf.local
+      password: secret
+      is_active: true
+      groups:
+        - !KeyOf group-opentdf-admin
+        - !KeyOf group-opentdf-standard
+      attributes:
+        clientId: opentdf
+        department: finance
+
+  - model: authentik_core.user
+    id: user-opentdf-sdk
+    state: present
+    identifiers:
+      username: opentdf-sdk
+    attrs:
+      name: OpenTDF SDK Service Account
+      email: opentdf-sdk@opentdf.local
+      password: secret
+      is_active: true
+      groups:
+        - !KeyOf group-opentdf-standard
+      attributes:
+        clientId: opentdf-sdk
+
+  # --- Allow/deny demo users (used by smoke-test.sh) ---
+  - model: authentik_core.user
+    id: user-alice
+    state: present
+    identifiers:
+      username: alice
+    attrs:
+      name: Alice (Finance)
+      email: alice@opentdf.local
+      password: changeme
+      is_active: true
+      groups:
+        - !KeyOf group-opentdf-standard
+      attributes:
+        department: finance
+
+  - model: authentik_core.user
+    id: user-bob
+    state: present
+    identifiers:
+      username: bob
+    attrs:
+      name: Bob (Marketing)
+      email: bob@opentdf.local
+      password: changeme
+      is_active: true
+      groups:
+        - !KeyOf group-opentdf-standard
+      attributes:
+        department: marketing
+
+  # --- App password tokens (used for client_credentials M2M auth in authentik) ---
+  - model: authentik_core.token
+    state: present
+    identifiers:
+      identifier: opentdf-m2m
+    attrs:
+      user: !KeyOf user-opentdf
+      intent: app_password
+      expiring: false
+      key: secret
+      description: Local dev M2M token for opentdf admin service account
+
+  - model: authentik_core.token
+    state: present
+    identifiers:
+      identifier: opentdf-sdk-m2m
+    attrs:
+      user: !KeyOf user-opentdf-sdk
+      intent: app_password
+      expiring: false
+      key: secret
+      description: Local dev M2M token for opentdf-sdk service account
+
+  - model: authentik_core.token
+    state: present
+    identifiers:
+      identifier: sample-user-m2m
+    attrs:
+      user: !KeyOf user-sample-user
+      intent: app_password
+      expiring: false
+      key: testuser123
+      description: Local dev M2M token for sample-user fixture
+
+  - model: authentik_core.token
+    state: present
+    identifiers:
+      identifier: opentdf-alice-m2m
+    attrs:
+      user: !KeyOf user-alice
+      intent: app_password
+      expiring: false
+      key: alice-secret
+      description: Local dev M2M token for alice (finance)
+
+  - model: authentik_core.token
+    state: present
+    identifiers:
+      identifier: opentdf-bob-m2m
+    attrs:
+      user: !KeyOf user-bob
+      intent: app_password
+      expiring: false
+      key: bob-secret
+      description: Local dev M2M token for bob (marketing)
+
+  # --- Dedicated ERS API service account (for multi-strategy authentik ERS provider) ---
+  - model: authentik_core.user
+    id: user-opentdf-ers
+    state: present
+    identifiers:
+      username: tdf-entity-resolution
+    attrs:
+      name: OpenTDF Entity Resolution Service
+      email: ers@opentdf.local
+      type: service_account
+      is_active: true
+      permissions:
+        - authentik_core.view_user
+        - authentik_core.view_group
+
+  - model: authentik_core.token
+    state: present
+    identifiers:
+      identifier: opentdf-ers-api-token
+    attrs:
+      user: !KeyOf user-opentdf-ers
+      intent: api
+      expiring: false
+      key: opentdf-ers-api-token
+      description: Local dev API token for OpenTDF authentik ERS provider
+
+  # --- Scope mapping for OpenTDF authorization claims ---
+  - model: authentik_providers_oauth2.scopemapping
+    id: scope-opentdf-claims
+    state: present
+    identifiers:
+      name: "OpenTDF Authorization Claims"
+    attrs:
+      scope_name: opentdf
+      description: Emits audience, groups, fixture attributes, clientId, and department for OpenTDF
+      expression: |
+        claims = {
+            "aud": "http://localhost:8080",
+            "groups": [group.name for group in request.user.ak_groups.all()],
+        }
+        attrs = {}
+        if request.user.attributes.get("superhero_name"):
+            attrs["superhero_name"] = request.user.attributes["superhero_name"]
+        if request.user.attributes.get("superhero_group"):
+            attrs["superhero_group"] = request.user.attributes["superhero_group"]
+        if attrs:
+            claims["attributes"] = attrs
+        if request.user.attributes.get("department"):
+            claims["department"] = request.user.attributes["department"]
+        if request.user.attributes.get("clientId"):
+            claims["clientId"] = request.user.attributes["clientId"]
+        return claims
+
+  # --- OAuth2/OIDC Providers (shared global issuer so opentdf, opentdf-sdk, and cli-client work together) ---
+  - model: authentik_providers_oauth2.oauth2provider
+    id: provider-opentdf
+    state: present
+    identifiers:
+      name: OpenTDF Platform
+    attrs:
+      authorization_flow: !Find [authentik_flows.flow, [slug, "default-provider-authorization-implicit-consent"]]
+      invalidation_flow: !Find [authentik_flows.flow, [slug, "default-provider-invalidation-flow"]]
+      client_type: confidential
+      client_id: opentdf
+      client_secret: opentdf-provider-secret
+      signing_key: !Find [authentik_crypto.certificatekeypair, [name, "authentik Self-signed Certificate"]]
+      sub_mode: user_username
+      include_claims_in_id_token: true
+      issuer_mode: global
+      redirect_uris:
+        - matching_mode: strict
+          url: "http://localhost:8080/callback"
+        - matching_mode: regex
+          url: "^http://localhost(:[0-9]+)?/.*$"
+      property_mappings:
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, "goauthentik.io/providers/oauth2/scope-openid"]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, "goauthentik.io/providers/oauth2/scope-email"]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, "goauthentik.io/providers/oauth2/scope-profile"]]
+        - !KeyOf scope-opentdf-claims
+
+  # Target provider for RFC 8693 token exchange (mirrors keycloak_data.yaml opentdf -> opentdf-sdk)
+  - model: authentik_providers_oauth2.oauth2provider
+    id: provider-opentdf-sdk
+    state: present
+    identifiers:
+      name: OpenTDF SDK
+    attrs:
+      authorization_flow: !Find [authentik_flows.flow, [slug, "default-provider-authorization-implicit-consent"]]
+      invalidation_flow: !Find [authentik_flows.flow, [slug, "default-provider-invalidation-flow"]]
+      client_type: confidential
+      client_id: opentdf-sdk
+      client_secret: secret
+      signing_key: !Find [authentik_crypto.certificatekeypair, [name, "authentik Self-signed Certificate"]]
+      sub_mode: user_username
+      include_claims_in_id_token: true
+      issuer_mode: global
+      jwt_federation_providers:
+        - !KeyOf provider-opentdf
+      redirect_uris:
+        - matching_mode: regex
+          url: "^http://localhost(:[0-9]+)?/.*$"
+      property_mappings:
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, "goauthentik.io/providers/oauth2/scope-openid"]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, "goauthentik.io/providers/oauth2/scope-email"]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, "goauthentik.io/providers/oauth2/scope-profile"]]
+        - !KeyOf scope-opentdf-claims
+
+  # Public PKCE client for interactive `otdfctl auth login` (mirrors keycloak_data.yaml cli-client)
+  - model: authentik_providers_oauth2.oauth2provider
+    id: provider-cli-client
+    state: present
+    identifiers:
+      name: OpenTDF CLI
+    attrs:
+      authorization_flow: !Find [authentik_flows.flow, [slug, "default-provider-authorization-implicit-consent"]]
+      invalidation_flow: !Find [authentik_flows.flow, [slug, "default-provider-invalidation-flow"]]
+      client_type: public
+      client_id: cli-client
+      signing_key: !Find [authentik_crypto.certificatekeypair, [name, "authentik Self-signed Certificate"]]
+      sub_mode: user_username
+      include_claims_in_id_token: true
+      issuer_mode: global
+      redirect_uris:
+        - matching_mode: regex
+          url: "^http://localhost(:[0-9]+)?/callback$"
+      property_mappings:
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, "goauthentik.io/providers/oauth2/scope-openid"]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, "goauthentik.io/providers/oauth2/scope-email"]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, "goauthentik.io/providers/oauth2/scope-profile"]]
+        - !KeyOf scope-opentdf-claims
+
+  # --- Applications ---
+  - model: authentik_core.application
+    state: present
+    identifiers:
+      slug: opentdf
+    attrs:
+      name: OpenTDF Platform
+      provider: !KeyOf provider-opentdf
+      policy_engine_mode: any
+
+  - model: authentik_core.application
+    state: present
+    identifiers:
+      slug: opentdf-sdk
+    attrs:
+      name: OpenTDF SDK
+      provider: !KeyOf provider-opentdf-sdk
+      policy_engine_mode: any
+
+  - model: authentik_core.application
+    state: present
+    identifiers:
+      slug: cli-client
+    attrs:
+      name: OpenTDF CLI
+      provider: !KeyOf provider-cli-client
+      policy_engine_mode: any

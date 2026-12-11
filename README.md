@@ -10,6 +10,7 @@
 
 - [Configuration](./docs/Configuring.md)
 - [OpenID Connect (OIDC)](./docs/OIDC.md)
+- [Platform API authorization for PEPs](./docs/Authorization.md)
 - [Multi-Strategy Entity Resolution Service](./service/entityresolution/multi-strategy/README.md)
 - [Development](#for-contributors)
 - [Policy Config Schema](./service/policy/db/schema_erd.md)

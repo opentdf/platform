@@ -660,102 +660,25 @@ services:
     namespaced_policy: false
 ```
 
-### Casbin Endpoint Authorization
+### Casbin endpoint authorization
 
-OpenTDF uses Casbin to manage authorization policies. This document provides an overview of how to configure and manage the default authorization policy in OpenTDF.
+See [Platform API authorization for PEPs](./Authorization.md) for the built-in permissions, IAM role mapping, and least-privilege configuration examples.
 
-#### Key Aspects of Authorization Configuration
+| Field under `server.auth.policy` | Purpose |
+| --- | --- |
+| `engine` | Policy engine; defaults to `casbin`. |
+| `version` | `v1` (default, deprecated) matches a resource and action; `v2` (recommended) matches a full RPC path and resource dimensions. |
+| `username_claim` | Username claim; defaults to `preferred_username`. |
+| `groups_claim` | Role or group claim path; defaults to `realm_access.roles`. |
+| `roles_provider` | Optional named role provider (`name`, `config`) that supplies roles instead of reading `groups_claim` from the token. |
+| `client_id_claim` | OAuth client ID claim path; defaults to `azp`. Casbin v2 can use it for endpoint authorization. |
+| `extension` | Appends rules to the base policy. In v1, a nonempty extension suppresses the automatic default role mappings. |
+| `csv` | Replaces the built-in policy. Configured extensions still apply. |
+| `model` | Replaces the built-in [Casbin model](https://casbin.org/docs/syntax-for-models/). Leave unset when only changing roles or grants. |
+| `claim` | Deprecated and ignored; set `groups_claim` instead. |
+| `map` | Deprecated v1 role mapping; use Casbin `g` rows instead. |
 
-2. **Username Claim**: The claim in the OIDC token that should be used to extract a username.
-3. **Group Claim**: The claim in the OIDC token that should be used to find the group claims.
-4. **Map (Deprecated)**: Mapping between policy roles and IdP roles.
-4. **Extension**: Policy that will extend the builtin policy
-4. **CSV**: The authorization policy in CSV format. This will override the builtin policy.
-5. **Model**: The Casbin policy model. This should only be set if you have a deep understanding of how casbin works.
-
-#### Configuration in opentdf-example.yaml
-
-Below is an example configuration snippet from
-opentdf-example.yaml:
-
-```yaml
-server:
-  auth:
-    enabled: true
-    dpop:
-      enforce: false
-    # public_client_id: 'opentdf-public' # DEPRECATED
-    audience: 'http://localhost:8080'
-    issuer: http://keycloak:8888/auth/realms/opentdf
-    policy:
-      
-      ## Deprecated
-      ## Dot notation is used to access nested claims (i.e. realm_access.roles)
-      claim: "realm_access.roles"
-
-      ## Dot notation is used to access the username claim
-      username_claim: "email"
-
-      ## Dot notation is used to access the groups claim
-      groups_claim: "realm_access.roles"
-
-      # Dot notation is used to access the claim the represents the idP client ID 
-      client_id_claim: # azp
-      
-      ## Deprecated: Use standard casbin policy groupings (g, <user/group>, <role>)
-      ## Maps the external role to the OpenTDF role
-      ## Note: left side is used in the policy, right side is the external role
-      map:
-        standard: opentdf-standard
-        admin: opentdf-admin
-
-      ## Policy that will extend the builtin policy.
-      extension: |
-        p, role:admin, *, *, allow
-        p, role:standard, policy:attributes, read, allow
-        p, role:standard, policy:subject-mappings, read, allow
-        g, opentdf-admin, role:admin
-        g, alice@opentdf.io, role:standard
-
-      ## Custom policy (see examples https://github.com/casbin/casbin/tree/master/examples)
-      ## This will overwrite the builtin policy. Use with caution. 
-      csv: |
-        p, role:admin, *, *, allow
-        p, role:standard, policy:attributes, read, allow
-        p, role:standard, policy:subject-mappings, read, allow
-        p, role:standard, policy:resource-mappings, read, allow
-        p, role:standard, policy:kas-registry, read, allow
-        p, role:unknown, entityresolution.EntityResolutionService.ResolveEntities, write, allow
-        p, role:unknown, kas.AccessService/Rewrap, *, allow
-
-      ## Custom model (see https://casbin.org/docs/syntax-for-models/)
-      ## Avoid setting this unless you have a deep understanding of how casbin works. 
-      model: |
-        [request_definition]
-        r = sub, res, act, obj
-        
-        [policy_definition]
-        p = sub, res, act, obj, eft
-        
-        [role_definition]
-        g = _, _
-        
-        [policy_effect]
-        e = some(where (p.eft == allow)) && !some(where (p.eft == deny))
-        
-        [matchers]
-        m = g(r.sub, p.sub) && globOrRegexMatch(r.res, p.res) && globOrRegexMatch(r.act, p.act) && globOrRegexMatch(r.obj, p.obj)
-```
-
-#### Role Permissions
-
-- **Admin**: Can perform all operations.
-- **Standard User**: Can read.
-- **Public Endpoints**: Accessible without specific roles.
-
-#### Managing Authorization Policy
-
-Admins can manage the authorization policy directly in the YAML configuration file. For detailed configuration options, refer to the [Casbin documentation](https://casbin.org/docs/en/syntax-for-models).
+For v2 resource dimensions and migration details, see the [Casbin authorization reference](../service/internal/auth/README.md#authz-v2).
 
 ## Cache Configuration
 

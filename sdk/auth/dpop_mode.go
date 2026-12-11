@@ -61,15 +61,17 @@ const (
 )
 
 // ServerSupportsRFC9449 reports whether an opentdf well-known configuration
-// advertises RFC 9449 DPoP. A dpop block with a boolean rfc9449 field decides
-// the answer. Otherwise a non-empty dpop_signing_alg_values_supported means
-// support: every service release that publishes it (v0.18.0 and later) accepts
-// full-URL htu. A false result does not rule out support advertised through
-// RFC 9728 metadata.
+// advertises RFC 9449 DPoP. An auth.dpop block with a boolean rfc9449 field
+// decides the answer. Otherwise a non-empty dpop_signing_alg_values_supported
+// means support: every service release that publishes it (v0.18.0 and later)
+// accepts full-URL htu. A false result does not rule out support advertised
+// through RFC 9728 metadata.
 func ServerSupportsRFC9449(cfg map[string]any) bool {
-	if block, isMap := cfg["dpop"].(map[string]any); isMap {
-		if supported, isBool := block["rfc9449"].(bool); isBool {
-			return supported
+	if authBlock, hasAuth := cfg["auth"].(map[string]any); hasAuth {
+		if block, hasDPoP := authBlock["dpop"].(map[string]any); hasDPoP {
+			if supported, isBool := block["rfc9449"].(bool); isBool {
+				return supported
+			}
 		}
 	}
 	switch algs := cfg["dpop_signing_alg_values_supported"].(type) {

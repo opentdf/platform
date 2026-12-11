@@ -168,10 +168,10 @@ func TestServerSupportsRFC9449(t *testing.T) {
 		cfg  map[string]any
 		want bool
 	}{
-		{"dpop block says yes", map[string]any{"dpop": map[string]any{"rfc9449": true}}, true},
-		{"dpop block overrides top-level key", map[string]any{"dpop": map[string]any{"rfc9449": false}, "dpop_signing_alg_values_supported": algs}, false},
-		{"dpop block without rfc9449 defers to top-level key", map[string]any{"dpop": map[string]any{"nonce_required": true}, "dpop_signing_alg_values_supported": algs}, true},
-		{"non-boolean rfc9449 is ignored", map[string]any{"dpop": map[string]any{"rfc9449": "true"}}, false},
+		{"auth.dpop block says yes", map[string]any{"auth": map[string]any{"dpop": map[string]any{"rfc9449": true}}}, true},
+		{"auth.dpop block overrides top-level key", map[string]any{"auth": map[string]any{"dpop": map[string]any{"rfc9449": false}}, "dpop_signing_alg_values_supported": algs}, false},
+		{"auth.dpop block without rfc9449 defers to top-level key", map[string]any{"auth": map[string]any{"dpop": map[string]any{"nonce_required": true}}, "dpop_signing_alg_values_supported": algs}, true},
+		{"non-boolean rfc9449 is ignored", map[string]any{"auth": map[string]any{"dpop": map[string]any{"rfc9449": "true"}}}, false},
 		{"alg list built in Go", map[string]any{"dpop_signing_alg_values_supported": []string{"ES256"}}, true},
 		{"top-level key only (v0.18.0+)", map[string]any{"dpop_signing_alg_values_supported": algs}, true},
 		{"empty alg list", map[string]any{"dpop_signing_alg_values_supported": []any{}}, false},
@@ -186,7 +186,7 @@ func TestServerSupportsRFC9449(t *testing.T) {
 }
 
 func TestDPoPModeAuto_PicksStyleFromAdvertisement(t *testing.T) {
-	block := map[string]any{"dpop": map[string]any{"rfc9449": true}}
+	block := map[string]any{"auth": map[string]any{"dpop": map[string]any{"rfc9449": true}}}
 	topLevel := map[string]any{"dpop_signing_alg_values_supported": []any{"ES256"}}
 	legacyServer := map[string]any{"platform_issuer": "https://idp"}
 	tests := []struct {
@@ -195,7 +195,7 @@ func TestDPoPModeAuto_PicksStyleFromAdvertisement(t *testing.T) {
 		protectedResource bool
 		wantRFC9449       bool
 	}{
-		{"well-known dpop block only", block, false, true},
+		{"well-known auth.dpop block only", block, false, true},
 		{"well-known top-level key only", topLevel, false, true},
 		{"RFC 9728 only", legacyServer, true, true},
 		{"both", block, true, true},
@@ -335,7 +335,7 @@ func TestDPoPModeAuto_DiscoveryTimeout(t *testing.T) {
 }
 
 func TestDPoPMode_ExplicitModesSkipDiscovery(t *testing.T) {
-	advertising := map[string]any{"dpop": map[string]any{"rfc9449": true}}
+	advertising := map[string]any{"auth": map[string]any{"dpop": map[string]any{"rfc9449": true}}}
 	tests := []struct {
 		name      string
 		mode      DPoPMode

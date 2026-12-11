@@ -197,10 +197,17 @@ sdk.WithClientCredentials("client-id", "client-secret", []string{"scope1", "scop
 
 **Client Authentication Method:**
 
-By default, the SDK sends `client_id` and `client_secret` using HTTP Basic Auth
-(`oauth.ClientAuthMethodBasic`, `client_secret_basic`). For OIDC providers that
-require form-body credentials (`client_secret_post`, such as PingOne, Microsoft
-Entra ID, Dex, or authentik), pass `sdk.WithClientAuthMethod`:
+When `sdk.WithClientAuthMethod` is not set, the SDK inspects
+`token_endpoint_auth_methods_supported` from the IdP's OIDC discovery document
+(`/.well-known/openid-configuration`). Per OIDC Discovery 1.0, it uses HTTP
+Basic Auth (`oauth.ClientAuthMethodBasic`, `client_secret_basic`) when supported
+or when the field is omitted, and automatically selects form-body credentials
+(`oauth.ClientAuthMethodPost`, `client_secret_post`) when the IdP advertises
+`client_secret_post` without `client_secret_basic`.
+
+To override auto-discovery—for example, when an IdP advertises both methods
+globally but a specific client requires `client_secret_post` (such as PingOne,
+Microsoft Entra ID, Dex, or authentik)—pass `sdk.WithClientAuthMethod`:
 
 ```go
 import "github.com/opentdf/platform/sdk/auth/oauth"

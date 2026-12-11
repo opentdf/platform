@@ -360,6 +360,17 @@ func buildIDPTokenSource(c *config) (auth.AccessTokenSource, jwk.Key, error) {
 		return nil, nil, nil
 	}
 
+	if c.dpopDisabled {
+		if c.dpopJWK != nil || len(c.dpopKeyPEM) > 0 || c.dpopAlgorithm != "" || c.dpopKey != nil {
+			return nil, nil, errors.New("WithDPoPDisabled cannot be combined with WithDPoP* options")
+		}
+		ts, err := buildIDPTokenSourceFromJWK(c, nil)
+		if err != nil {
+			return nil, nil, err
+		}
+		return ts, nil, nil
+	}
+
 	dpopKey, err := resolveDPoPKey(c)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to resolve DPoP key: %w", err)

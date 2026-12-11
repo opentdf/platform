@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -94,6 +95,9 @@ func (i TokenAddingInterceptor) AddCredentialsConnect() connect.UnaryInterceptor
 
 func (i TokenAddingInterceptor) GetDPoPToken(path, method, accessToken string) (string, error) {
 	tok, err := i.tokenSource.MakeToken(func(key jwk.Key) ([]byte, error) {
+		if key == nil {
+			return nil, errors.New("dpop key is nil")
+		}
 		jtiBytes := make([]byte, JTILength)
 		_, err := rand.Read(jtiBytes)
 		if err != nil {

@@ -106,14 +106,10 @@ func (t *DPoPTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	usesDPoP := isTokenRequest || credential.Type == TokenTypeDPoP || t.TokenSource == nil
 
-	// Buffer the body and install an independent GetBody on the clone so a
-	// DPoP-Nonce retry can replay it safely. Older ConnectRPC/gRPC clients set
-	// Body and ContentLength without GetBody; newer connectrpc.com/connect
-	// (v1.20+) sets GetBody to rewind and return the same *payloadCloser as
-	// Body, which races with net/http's first-attempt writeLoop when a server
-	// returns 401 + DPoP-Nonce before reading the body.
-	if usesDPoP && (req2.GetBody == nil || getBodyAliasesBody(req2)) {
-		if err := bufferRequestBody(req2); err != nil {
+	// Ensure the clone has an independent replayable body when safe to buffer
+	// so a DPoP-Nonce retry can replay it without racing on an aliased reader.
+	if usesDPoP {
+		if err := prepareReplayableBody(req2); err != nil {
 			return nil, err
 		}
 	}
@@ -417,36 +413,56 @@ func cloneRequest(req *http.Request) *http.Request {
 	return req2
 }
 
-// getBodyAliasesBody reports whether req.GetBody returns the same
-// io.ReadCloser as req.Body (as connectrpc.com/connect v1.20.0's unary
-// payloadCloser does by rewinding in place). An aliased GetBody is unsafe for
-// DPoP-Nonce retries: if a server answers 401 before reading the body,
-// net/http's first-attempt writeLoop can race with the retry on the shared
-// reader and drain it, causing "http: ContentLength=N with Body length 0".
-func getBodyAliasesBody(req *http.Request) bool {
-	if req.Body == nil || req.Body == http.NoBody || req.GetBody == nil || req.ContentLength < 0 {
-		return false
+// prepareReplayableBody ensures req has an independent replayable body when
+// safe to buffer for a DPoP-Nonce retry:
+//   - Nil/NoBody or streaming (ContentLength < 0) requests are left untouched.
+//   - Requests without GetBody (such as older ConnectRPC/gRPC clients) are
+//     buffered into SDK-owned memory via bufferRequestBody.
+//   - Requests with GetBody are probed once:
+//   - If GetBody returns an error (for example, an unlinked file backing a
+//     large upload) or a nil body, the original one-shot body is preserved
+//     without buffering and GetBody is cleared so a nonce challenge declines
+//     retry cleanly rather than buffering an unbounded body.
+//   - If GetBody returns the same io.ReadCloser as req.Body (as
+//     connectrpc.com/connect v1.20+'s unary payloadCloser does by rewinding
+//     in place), req.Body is buffered so the first attempt and retry each
+//     use independent readers.
+//   - Otherwise the probe is closed and req.Body/GetBody pass through
+//     unbuffered.
+func prepareReplayableBody(req *http.Request) error {
+	if req.Body == nil || req.Body == http.NoBody || req.ContentLength < 0 {
+		return nil
+	}
+	if req.GetBody == nil {
+		return bufferRequestBody(req)
 	}
 	probe, err := req.GetBody()
-	if err != nil {
-		return true
+	if err != nil || probe == nil {
+		if probe != nil && !bodiesAlias(probe, req.Body) {
+			_ = probe.Close()
+		}
+		req.GetBody = nil
+		return nil
 	}
 	if bodiesAlias(probe, req.Body) {
-		return true
+		return bufferRequestBody(req)
 	}
 	_ = probe.Close()
-	return false
+	return nil
 }
 
 func bodiesAlias(a, b io.ReadCloser) bool {
 	if a == nil || b == nil {
 		return false
 	}
-	ta, tb := reflect.TypeOf(a), reflect.TypeOf(b)
-	if ta != tb {
+	va, vb := reflect.ValueOf(a), reflect.ValueOf(b)
+	if va.Type() != vb.Type() {
 		return false
 	}
-	if !ta.Comparable() {
+	if va.Comparable() != vb.Comparable() {
+		return false
+	}
+	if !va.Comparable() {
 		return true
 	}
 	return a == b

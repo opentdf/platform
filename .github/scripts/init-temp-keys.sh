@@ -64,27 +64,84 @@ openssl x509 -req -in keys/sampleuser.req -CA keys/keycloak-ca.pem -CAkey keys/k
 
 openssl pkcs12 -export -in keys/keycloak-ca.pem -inkey keys/keycloak-ca-private.pem -out keys/ca.p12 -nodes -passout pass:password
 
-# Use JAVA_OPTS_APPEND if set, otherwise default based on architecture
-# For Apple Silicon: export JAVA_OPTS_APPEND="-XX:UseSVE=0" before running this script
-if [ -n "$JAVA_OPTS_APPEND" ]; then
-  JAVA_ENV_OPTS="-e JAVA_TOOL_OPTIONS=$JAVA_OPTS_APPEND"
-elif [ "$(uname -m)" = "arm64" ] && sysctl -n machdep.cpu.brand_string 2>/dev/null | grep -q -w "M4"; then
-  JAVA_ENV_OPTS="-e JAVA_TOOL_OPTIONS=-XX:UseSVE=0"
-else
-  JAVA_ENV_OPTS=""
-fi
+rm -f keys/ca.jks
 
-docker run \
-  $JAVA_ENV_OPTS \
-  -v $(pwd)/keys:/keys \
-  --entrypoint keytool \
-  --user $(id -u):$(id -g) \
-  keycloak/keycloak:26.4 \
-  -importkeystore \
-  -srckeystore /keys/ca.p12 \
-  -srcstoretype PKCS12 \
-  -destkeystore /keys/ca.jks \
-  -deststoretype JKS \
-  -srcstorepass "password" \
-  -deststorepass "password" \
-  -noprompt
+# Prefer a working local keytool (e.g. preinstalled on GitHub Actions Ubuntu
+# runners) to avoid pulling a container image just to convert ca.p12 -> ca.jks.
+# Checking `keytool -help` also filters out macOS's /usr/bin/keytool stub when
+# no JDK is installed.
+if command -v keytool >/dev/null 2>&1 && keytool -help >/dev/null 2>&1; then
+  keytool \
+    -importkeystore \
+    -srckeystore keys/ca.p12 \
+    -srcstoretype PKCS12 \
+    -destkeystore keys/ca.jks \
+    -deststoretype JKS \
+    -srcstorepass "password" \
+    -deststorepass "password" \
+    -noprompt
+else
+  # Fall back to the GHCR keycloak image already used by docker-compose.yaml
+  # (avoiding Docker Hub).
+  KEYTOOL_IMAGE="${KEYTOOL_IMAGE:-ghcr.io/opentdf/keycloak-standard:26.4.0}"
+
+  # Use JAVA_OPTS_APPEND if set, otherwise default based on architecture.
+  # For Apple Silicon: export JAVA_OPTS_APPEND="-XX:UseSVE=0" before running this script.
+  if [ -n "$JAVA_OPTS_APPEND" ]; then
+    JAVA_TOOL_OPTS="$JAVA_OPTS_APPEND"
+  elif [ "$(uname -m)" = "arm64" ] && sysctl -n machdep.cpu.brand_string 2>/dev/null | grep -q -w "M4"; then
+    JAVA_TOOL_OPTS="-XX:UseSVE=0"
+  else
+    JAVA_TOOL_OPTS=""
+  fi
+
+  run_keytool_docker() {
+    if [ -n "$JAVA_TOOL_OPTS" ]; then
+      docker run --rm \
+        -e "JAVA_TOOL_OPTIONS=$JAVA_TOOL_OPTS" \
+        -v "$(pwd)/keys:/keys" \
+        --entrypoint keytool \
+        --user "$(id -u):$(id -g)" \
+        "$KEYTOOL_IMAGE" \
+        -importkeystore \
+        -srckeystore /keys/ca.p12 \
+        -srcstoretype PKCS12 \
+        -destkeystore /keys/ca.jks \
+        -deststoretype JKS \
+        -srcstorepass "password" \
+        -deststorepass "password" \
+        -noprompt
+    else
+      docker run --rm \
+        -v "$(pwd)/keys:/keys" \
+        --entrypoint keytool \
+        --user "$(id -u):$(id -g)" \
+        "$KEYTOOL_IMAGE" \
+        -importkeystore \
+        -srckeystore /keys/ca.p12 \
+        -srcstoretype PKCS12 \
+        -destkeystore /keys/ca.jks \
+        -deststoretype JKS \
+        -srcstorepass "password" \
+        -deststorepass "password" \
+        -noprompt
+    fi
+  }
+
+  attempt=1
+  max_attempts=5
+  sleep_seconds=2
+  while true; do
+    rm -f keys/ca.jks
+    run_keytool_docker && break
+    status=$?
+    if [ "$attempt" -ge "$max_attempts" ]; then
+      exit "$status"
+    fi
+    printf >&2 "init-temp-keys.sh: docker keytool attempt %s/%s failed (exit %s); retrying in %ss\n" \
+      "$attempt" "$max_attempts" "$status" "$sleep_seconds"
+    sleep "$sleep_seconds"
+    sleep_seconds=$((sleep_seconds * 2))
+    attempt=$((attempt + 1))
+  done
+fi

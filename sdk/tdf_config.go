@@ -370,6 +370,8 @@ type TDFReaderOption func(*TDFReaderConfig) error
 type TDFReaderConfig struct {
 	verifiers                    AssertionVerificationKeys
 	disableAssertionVerification bool
+	assertionPolicy              AssertionPolicy
+	legacyAssertionOptionSet     bool
 
 	schemaValidationIntensity SchemaValidationIntensity
 	kasSessionKey             ocrypto.KeyPair
@@ -459,6 +461,10 @@ func newTDFReaderConfig(opt ...TDFReaderOption) (*TDFReaderConfig, error) {
 		}
 	}
 
+	if c.assertionPolicy != nil && c.legacyAssertionOptionSet {
+		return nil, errors.New("assertion policy cannot be combined with legacy assertion options")
+	}
+
 	if c.kasSessionKey == nil {
 		// Default to RSA 2048
 		err := WithSessionKeyType(ocrypto.RSA2048Key)(c)
@@ -488,6 +494,7 @@ func WithMaxManifestSize(size int64) TDFReaderOption {
 
 func WithAssertionVerificationKeys(keys AssertionVerificationKeys) TDFReaderOption {
 	return func(c *TDFReaderConfig) error {
+		c.legacyAssertionOptionSet = true
 		c.verifiers = keys
 		return nil
 	}
@@ -502,6 +509,7 @@ func WithSchemaValidation(intensity SchemaValidationIntensity) TDFReaderOption {
 
 func WithDisableAssertionVerification(disable bool) TDFReaderOption {
 	return func(c *TDFReaderConfig) error {
+		c.legacyAssertionOptionSet = true
 		c.disableAssertionVerification = disable
 		return nil
 	}

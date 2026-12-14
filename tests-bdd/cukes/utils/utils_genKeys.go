@@ -12,7 +12,6 @@ import (
 	"log"
 	"math/big"
 	"os"
-	"os/exec"
 	"path"
 	"time"
 
@@ -22,10 +21,12 @@ import (
 const (
 	rsaKeySize         = 2048
 	serialNumberLenBit = 128
+	certValidity       = 365 * 24 * time.Hour
+	pemTypeCertificate = "CERTIFICATE"
 )
 
-// GenerateTempKeys creates a set of RSA and EC certificates and cosign keys in the specified outputPath.
-func GenerateTempKeys(ctx context.Context, outputPath string) {
+// GenerateTempKeys creates temporary KAS keys, a Keycloak CA certificate, and post-quantum keys in the specified outputPath.
+func GenerateTempKeys(_ context.Context, outputPath string) {
 	// Create directory if it doesn't exist
 	err := os.MkdirAll(outputPath, 0o755)
 	if err != nil {
@@ -35,7 +36,7 @@ func GenerateTempKeys(ctx context.Context, outputPath string) {
 	generateRSACertificate(outputPath)
 	generateECParameters(outputPath)
 	generateECCertificate(outputPath)
-	generateJavaKeystore(ctx, outputPath)
+	generateKeycloakCACertificate(outputPath)
 	generatePostQuantumKeys(outputPath)
 }
 
@@ -79,7 +80,7 @@ func generateRSACertificate(outputPath string) {
 	}
 	defer certOut.Close()
 
-	if err := pem.Encode(certOut, &pem.Block{Type: "CERTIFICATE", Bytes: derBytes}); err != nil {
+	if err := pem.Encode(certOut, &pem.Block{Type: pemTypeCertificate, Bytes: derBytes}); err != nil {
 		log.Fatalf("Failed to write RSA certificate to file: %v", err) //nolint:gocritic // test code
 	}
 
@@ -159,7 +160,7 @@ func generateECCertificate(outputPath string) {
 	}
 	defer certOut.Close()
 
-	if err := pem.Encode(certOut, &pem.Block{Type: "CERTIFICATE", Bytes: derBytes}); err != nil {
+	if err := pem.Encode(certOut, &pem.Block{Type: pemTypeCertificate, Bytes: derBytes}); err != nil {
 		log.Fatalf("Failed to write EC certificate to file: %v", err) //nolint:gocritic // test code
 	}
 
@@ -183,28 +184,45 @@ func generateECCertificate(outputPath string) {
 	log.Printf("  - Private key: %s", path.Join(outputPath, "kas-ec-private.pem"))
 }
 
-// generateJavaKeystore creates a Java keystore (ca.jks) from the RSA certificate.
-func generateJavaKeystore(ctx context.Context, outputPath string) {
-	// Use keytool to create a Java keystore from the RSA certificate
-	certPath := path.Join(outputPath, "kas-cert.pem")
-	keystorePath := path.Join(outputPath, "ca.jks")
-
-	// Create keystore using keytool command
-	createJavaKeystore(ctx, certPath, keystorePath)
-}
-
-func createJavaKeystore(ctx context.Context, certPath, keystorePath string) {
-	cmd := exec.CommandContext(ctx, "keytool", "-import", "-trustcacerts", "-noprompt",
-		"-alias", "ca",
-		"-file", certPath,
-		"-keystore", keystorePath,
-		"-storepass", "password")
-
-	if err := cmd.Run(); err != nil {
-		log.Fatalf("Failed to create Java keystore (keytool required): %v", err)
+// generateKeycloakCACertificate creates a self-signed PEM CA certificate (keycloak-ca.pem)
+// for Keycloak's --truststore-paths without requiring keytool or external binaries.
+func generateKeycloakCACertificate(outputPath string) {
+	privateKey, err := rsa.GenerateKey(rand.Reader, rsaKeySize)
+	if err != nil {
+		log.Fatalf("Failed to generate Keycloak CA private key: %v", err)
 	}
 
-	log.Printf("Java keystore generated successfully: %s", keystorePath)
+	serialNumberLimit := new(big.Int).Lsh(big.NewInt(1), serialNumberLenBit)
+	serialNumber, err := rand.Int(rand.Reader, serialNumberLimit)
+	if err != nil {
+		log.Fatalf("Failed to generate Keycloak CA serial number: %v", err)
+	}
+
+	notBefore := time.Now()
+	template := x509.Certificate{
+		SerialNumber: serialNumber,
+		Subject: pkix.Name{
+			CommonName: "ca",
+		},
+		NotBefore:             notBefore,
+		NotAfter:              notBefore.Add(certValidity),
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+	}
+
+	derBytes, err := x509.CreateCertificate(rand.Reader, &template, &template, &privateKey.PublicKey, privateKey)
+	if err != nil {
+		log.Fatalf("Failed to create Keycloak CA certificate: %v", err)
+	}
+
+	caPath := path.Join(outputPath, "keycloak-ca.pem")
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: pemTypeCertificate, Bytes: derBytes})
+	if err := os.WriteFile(caPath, certPEM, 0o600); err != nil {
+		log.Fatalf("Failed to write Keycloak CA certificate to file: %v", err)
+	}
+
+	log.Printf("Keycloak CA certificate generated successfully: %s", caPath)
 }
 
 // generatePostQuantumKeys creates post-quantum key pairs: X-Wing, P256+ML-KEM-768, P384+ML-KEM-1024, ML-KEM-768, and ML-KEM-1024.

@@ -7,16 +7,14 @@ services:
     - keycloak_data:/opt/keycloak/data
     - ${KEYS_DIR:-./keys}/localhost.crt:/etc/x509/tls/localhost.crt
     - ${KEYS_DIR:-./keys}/localhost.key:/etc/x509/tls/localhost.key
-    - ${KEYS_DIR:-./keys}/ca.jks:/truststore/truststore.jks
+    - ${KEYS_DIR:-./keys}/keycloak-ca.pem:/truststore/keycloak-ca.pem:ro
     image: ghcr.io/opentdf/keycloak-standard:26.4.0
     restart: always
     command:
     - "start-dev"
     - "--verbose"
-    - "-Djavax.net.ssl.trustStorePassword=password"
-    - "-Djavax.net.ssl.HostnameVerifier=AllowAll"
-    - "-Djavax.net.ssl.trustStore=/truststore/truststore.jks"
-    - "--spi-truststore-file-hostname-verification-policy=ANY"
+    - "--truststore-paths=/truststore/keycloak-ca.pem"
+    - "--tls-hostname-verifier=ANY"
     environment:
       KC_PROXY: edge
       KC_HTTP_RELATIVE_PATH: /auth
@@ -34,8 +32,6 @@ services:
       #KC_HOSTNAME_URL: http://localhost:8888/auth
       KC_FEATURES: dpop
       KC_HEALTH_ENABLED: "true"
-      KC_HTTPS_KEY_STORE_PASSWORD: "password"
-      KC_HTTPS_KEY_STORE_FILE: "/truststore/truststore.jks"
       KC_HTTPS_CERTIFICATE_FILE: "/etc/x509/tls/localhost.crt"
       KC_HTTPS_CERTIFICATE_KEY_FILE: "/etc/x509/tls/localhost.key"
       KC_HTTPS_CLIENT_AUTH: "request"

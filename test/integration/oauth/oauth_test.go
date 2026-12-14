@@ -610,13 +610,12 @@ func setupCustomKeycloakForCertExchange(ctx context.Context, t *testing.T) (tc.C
 		ExposedPorts: []string{"8082/tcp", "8083/tcp"},
 		Cmd: []string{
 			"start-dev", "--http-port=8082", "--https-port=8083", "--verbose",
-			"-Djavax.net.ssl.trustStorePassword=password", "-Djavax.net.ssl.HostnameVerifier=AllowAll",
 			"-Djavax.net.debug=ssl",
-			"-Djavax.net.ssl.trustStore=/truststore/truststore.jks",
-			"--spi-truststore-file-hostname-verification-policy=ANY",
+			"--truststore-paths=/truststore/ca.pem",
+			"--tls-hostname-verifier=ANY",
 		},
 		Files: []tc.ContainerFile{
-			{HostFilePath: "testdata/new-ca.jks", ContainerFilePath: "/truststore/truststore.jks", FileMode: int64(0o644)},
+			{HostFilePath: "testdata/new-ca.crt", ContainerFilePath: "/truststore/ca.pem", FileMode: int64(0o644)},
 			{HostFilePath: "testdata/localhost.crt", ContainerFilePath: "/etc/x509/tls/localhost.crt", FileMode: int64(0o644)},
 			{HostFilePath: "testdata/localhost.key", ContainerFilePath: "/etc/x509/tls/localhost.key", FileMode: int64(0o644)},
 		},
@@ -624,8 +623,6 @@ func setupCustomKeycloakForCertExchange(ctx context.Context, t *testing.T) (tc.C
 			"KC_BOOTSTRAP_ADMIN_USERNAME":   "admin",
 			"KC_BOOTSTRAP_ADMIN_PASSWORD":   "admin", // #nosec G101 -- test-only Keycloak admin password
 			"KC_FEATURES":                   "dpop",
-			"KC_HTTPS_KEY_STORE_PASSWORD":   "password",
-			"KC_HTTPS_KEY_STORE_FILE":       "/truststore/truststore.jks",
 			"KC_HTTPS_CERTIFICATE_FILE":     "/etc/x509/tls/localhost.crt",
 			"KC_HTTPS_CERTIFICATE_KEY_FILE": "/etc/x509/tls/localhost.key",
 			"KC_HTTPS_CLIENT_AUTH":          "request",

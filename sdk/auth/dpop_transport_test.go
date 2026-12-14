@@ -598,6 +598,12 @@ func TestDPoPTransport_NonceRetryReplaysConnectUnaryEarly401(t *testing.T) {
 		mu        sync.Mutex
 		retryBody []byte
 	)
+	blocked := make(chan struct{})
+	release := make(chan struct{})
+	done := make(chan struct{})
+	var releaseOnce sync.Once
+	unblockFirst := func() { releaseOnce.Do(func() { close(release) }) }
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("/kas.AccessService/PublicKey", func(w http.ResponseWriter, r *http.Request) {
 		proof, ok := parseDPoPProof(t, r.Header.Get("DPoP"), pubKey)
@@ -607,6 +613,20 @@ func TestDPoPTransport_NonceRetryReplaysConnectUnaryEarly401(t *testing.T) {
 		}
 		gotNonce, _ := proof.Get("nonce")
 		if gotNonce != nonce {
+			// Wait until attempt 1's writeLoop has flushed the first chunk and
+			// parked mid-body inside gatedBody.Read before sending 401 and
+			// closing the connection. Otherwise, closing with unread body bytes
+			// on Linux can emit a TCP RST that aborts writeLoop's second socket
+			// write before gatedBody reaches the mid-body gate.
+			select {
+			case <-blocked:
+			case <-r.Context().Done():
+				return
+			case <-time.After(5 * time.Second):
+				assert.Fail(t, "timed out waiting for first attempt writeLoop to reach mid-body gate before 401")
+				w.WriteHeader(http.StatusRequestTimeout)
+				return
+			}
 			// Enable full duplex and flush the 401 immediately WITHOUT reading
 			// or letting net/http drain r.Body.
 			rc := http.NewResponseController(w)
@@ -634,12 +654,6 @@ func TestDPoPTransport_NonceRetryReplaysConnectUnaryEarly401(t *testing.T) {
 
 	baseTransport := &http.Transport{}
 	defer baseTransport.CloseIdleConnections()
-
-	blocked := make(chan struct{})
-	release := make(chan struct{})
-	done := make(chan struct{})
-	var releaseOnce sync.Once
-	unblockFirst := func() { releaseOnce.Do(func() { close(release) }) }
 	defer unblockFirst()
 
 	var calls atomic.Int32

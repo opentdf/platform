@@ -125,6 +125,58 @@ func FromPublicPEMWithSalt(publicKeyInPem string, salt, info []byte) (PublicKeyE
 	return nil, errors.New("unsupported type of public key")
 }
 
+// DetectPublicKeyType inspects a PEM-encoded public key (SPKI PUBLIC KEY or
+// X.509 CERTIFICATE) and returns its KeyType without constructing an encryptor
+// or generating ephemeral key material.
+func DetectPublicKeyType(publicKeyInPem string) (KeyType, error) {
+	block, _ := pem.Decode([]byte(publicKeyInPem))
+	if block == nil {
+		return "", errors.New("failed to parse PEM formatted public key")
+	}
+
+	if block.Type == pemBlockPublicKey {
+		switch oid, key, err := ParseKEMPublicSPKI(block.Bytes); {
+		case err == nil:
+			if k, ok := kemByOID(oid); ok {
+				if len(key) != k.pubSize() {
+					return "", fmt.Errorf("invalid %s public key size: got %d want %d", k.keyType(), len(key), k.pubSize())
+				}
+				return k.keyType(), nil
+			}
+		case !errors.Is(err, errNotKEM):
+			return "", err
+		}
+
+		if kt, matched, err := hybridKeyTypeFromSPKI(block.Bytes); matched {
+			return kt, err
+		}
+	}
+
+	if block.Type == pemBlockCertificate && containsHybridOID(block.Bytes) {
+		return "", errors.New("certificate-wrapped hybrid keys are not supported; provide a bare SPKI PUBLIC KEY")
+	}
+
+	pub, err := getPublicPart(publicKeyInPem)
+	if err != nil {
+		return "", err
+	}
+
+	switch pub := pub.(type) {
+	case *rsa.PublicKey:
+		return (AsymEncryption{PublicKey: pub}).KeyType(), nil
+	case *ecdsa.PublicKey:
+		e, err := pub.ECDH()
+		if err != nil {
+			return "", err
+		}
+		return (ECEncryptor{pub: e}).KeyType(), nil
+	case *ecdh.PublicKey:
+		return (ECEncryptor{pub: pub}).KeyType(), nil
+	default:
+		return "", errors.New("unsupported type of public key")
+	}
+}
+
 func newECIES(pub *ecdh.PublicKey, salt, info []byte) (ECEncryptor, error) {
 	ek, err := pub.Curve().GenerateKey(rand.Reader)
 	return ECEncryptor{pub, ek, salt, info}, err
@@ -311,4 +363,21 @@ func hybridEncryptorFromSPKI(der, salt, info []byte) (PublicKeyEncryptor, bool, 
 		return nil, false, nil
 	}
 	return nil, true, fmt.Errorf("unsupported public-key algorithm OID %s: not a known hybrid scheme and not recognised by crypto/x509", oid)
+}
+
+func hybridKeyTypeFromSPKI(der []byte) (KeyType, bool, error) {
+	oid, raw, parseErr := parseHybridSPKI(der)
+	if parseErr != nil {
+		return "", false, nil //nolint:nilerr // intentional fall-through on non-envelope input
+	}
+	if k, ok := hybridKEMByOID(oid); ok {
+		if len(raw) != k.pubSize() {
+			return "", true, fmt.Errorf("invalid %s public key size: got %d want %d", k.keyType(), len(raw), k.pubSize())
+		}
+		return k.keyType(), true, nil
+	}
+	if _, x509Err := x509.ParsePKIXPublicKey(der); x509Err == nil {
+		return "", false, nil
+	}
+	return "", true, fmt.Errorf("unsupported public-key algorithm OID %s: not a known hybrid scheme and not recognised by crypto/x509", oid)
 }

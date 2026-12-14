@@ -1186,10 +1186,10 @@ components:
         keyAlgorithm:
           title: key_algorithm
           description: |+
-            Required The algorithm to be used for the key
+            Optional; if unspecified, the algorithm is auto-detected from public_key_ctx.pem The algorithm to be used for the key
             The key_algorithm must be one of the defined values.:
             ```
-            this in [1, 2, 3, 4, 5, 6, 7, 8, 20, 21]
+            this in [0, 1, 2, 3, 4, 5, 6, 7, 8, 20, 21]
             ```
 
           $ref: '#/components/schemas/policy.Algorithm'
@@ -2025,10 +2025,10 @@ components:
         algorithm:
           title: algorithm
           description: |+
-            Required
+            Optional; if unspecified, the algorithm is auto-detected from public_key_ctx.pem
             The key_algorithm must be one of the defined values.:
             ```
-            this in [1, 2, 3, 4, 5, 6, 7, 8, 20, 21]
+            this in [0, 1, 2, 3, 4, 5, 6, 7, 8, 20, 21]
             ```
 
           $ref: '#/components/schemas/policy.Algorithm'

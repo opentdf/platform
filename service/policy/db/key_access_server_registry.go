@@ -18,6 +18,7 @@ import (
 	"github.com/opentdf/platform/protocol/go/policy/keymanagement"
 	"github.com/opentdf/platform/protocol/go/policy/namespaces"
 	"github.com/opentdf/platform/protocol/go/policy/unsafe"
+	"github.com/opentdf/platform/sdk"
 	"github.com/opentdf/platform/service/pkg/db"
 	"github.com/opentdf/platform/service/wellknownconfiguration"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -377,15 +378,16 @@ func (c PolicyDBClient) ListKeyAccessServerGrants(ctx context.Context, r *kasreg
  */
 func (c PolicyDBClient) CreateKey(ctx context.Context, r *kasregistry.CreateKeyRequest) (*kasregistry.CreateKeyResponse, error) {
 	keyID := r.GetKeyId()
-	algo := int32(r.GetKeyAlgorithm())
 	mode := int32(r.GetKeyMode())
 	providerConfigID := r.GetProviderConfigId()
 	keyStatus := int32(policy.KeyStatus_KEY_STATUS_ACTIVE)
 	kasID := r.GetKasId()
 
-	if !isValidBase64(r.GetPublicKeyCtx().GetPem()) {
-		return nil, errors.Join(errors.New("public key ctx"), db.ErrExpectedBase64EncodedValue)
+	resolvedAlgo, err := resolveKeyAlgorithm(r.GetKeyAlgorithm(), r.GetPublicKeyCtx().GetPem())
+	if err != nil {
+		return nil, err
 	}
+	algo := int32(resolvedAlgo)
 	if mode == int32(policy.KeyMode_KEY_MODE_CONFIG_ROOT_KEY) || mode == int32(policy.KeyMode_KEY_MODE_PROVIDER_ROOT_KEY) {
 		wrappedKey := r.GetPrivateKeyCtx().GetWrappedKey()
 		decodedKey, err := base64.StdEncoding.DecodeString(wrappedKey)
@@ -1195,9 +1197,41 @@ func (c PolicyDBClient) verifyKeyIsActive(ctx context.Context, id string) error 
 	return nil
 }
 
-func isValidBase64(s string) bool {
-	_, err := base64.StdEncoding.DecodeString(s)
-	return err == nil
+func resolveKeyAlgorithm(requested policy.Algorithm, encodedPublicKeyPEM string) (policy.Algorithm, error) {
+	decodedPubKey, err := base64.StdEncoding.DecodeString(encodedPublicKeyPEM)
+	if err != nil {
+		return policy.Algorithm_ALGORITHM_UNSPECIFIED, errors.Join(errors.New("public key ctx"), db.ErrExpectedBase64EncodedValue)
+	}
+
+	keyType, detectErr := ocrypto.DetectPublicKeyType(string(decodedPubKey))
+	if requested == policy.Algorithm_ALGORITHM_UNSPECIFIED {
+		if detectErr != nil {
+			return policy.Algorithm_ALGORITHM_UNSPECIFIED, errors.Join(detectErr, db.ErrInvalidPublicKeyPEM)
+		}
+		detectedAlg, err := sdk.KeyTypeToPolicyAlgorithm(keyType)
+		if err != nil {
+			return policy.Algorithm_ALGORITHM_UNSPECIFIED, errors.Join(err, db.ErrInvalidPublicKeyPEM)
+		}
+		return detectedAlg, nil
+	}
+
+	// When an algorithm is explicitly provided, validate it against the public key
+	// PEM if the PEM parses to a public key. Non-PEM base64 placeholders remain
+	// accepted for backwards compatibility when an explicit algorithm is given.
+	if detectErr == nil {
+		detectedAlg, err := sdk.KeyTypeToPolicyAlgorithm(keyType)
+		if err != nil {
+			return policy.Algorithm_ALGORITHM_UNSPECIFIED, errors.Join(err, db.ErrKeyAlgorithmMismatch)
+		}
+		if detectedAlg != requested {
+			return policy.Algorithm_ALGORITHM_UNSPECIFIED, errors.Join(
+				fmt.Errorf("requested %s, detected %s", requested, detectedAlg),
+				db.ErrKeyAlgorithmMismatch,
+			)
+		}
+	}
+
+	return requested, nil
 }
 
 func getParamsFromKeyIdentifier(i *kasregistry.KasKeyIdentifier) (*kasParams, error) {

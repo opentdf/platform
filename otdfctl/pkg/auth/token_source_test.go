@@ -201,3 +201,12 @@ func TestProfileTokenSource_WrongAuthType(t *testing.T) {
 	_, err := ts.Token()
 	require.ErrorIs(t, err, ErrInvalidAuthType)
 }
+
+func TestProfileTokenSource_EndpointPolicy(t *testing.T) {
+	testCLIRefreshEndpointPolicy(t, func(profile *profiles.OtdfctlProfileStore, resolve tokenEndpointResolver) error {
+		source := newProfileTokenSource(profile)
+		source.resolve = resolve
+		_, err := source.Token()
+		return err
+	})
+}

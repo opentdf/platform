@@ -7,15 +7,37 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/opentdf/platform/otdfctl/internal/profilestore/pkg/store"
 	"github.com/opentdf/platform/otdfctl/pkg/cli"
 	"github.com/opentdf/platform/otdfctl/pkg/profiles"
 	"github.com/spf13/cobra"
-	"github.com/zalando/go-keyring"
 )
+
+// Keep saved profiles across reopens without sharing state between tests.
+// These tests must remain serial because the constructors are package globals.
+func useMemoryProfileStores(t *testing.T) {
+	t.Helper()
+	file, keyring := store.NewFileStore, store.NewKeyringStore
+	t.Cleanup(func() { store.NewFileStore, store.NewKeyringStore = file, keyring })
+	store.NewKeyringStore = store.NewMemoryStore
+	saved := make(map[[2]string]store.Interface)
+	store.NewFileStore = func(namespace, key string, opts ...store.DriverOpt) (store.Interface, error) {
+		id := [2]string{namespace, key}
+		if existing := saved[id]; existing != nil {
+			return existing, nil
+		}
+		entry, err := store.NewMemoryStore(namespace, key, opts...)
+		if err != nil {
+			return nil, err
+		}
+		saved[id] = entry
+		return entry, nil
+	}
+}
 
 func runProfileSelection(t *testing.T) {
 	t.Helper()
-	keyring.MockInit()
+	useMemoryProfileStores(t)
 	p, err := profiles.CreateProfiler(profiles.ProfileDriverFileSystem)
 	if err != nil {
 		t.Fatal(err)
@@ -58,10 +80,6 @@ func TestInitProfileSelection(t *testing.T) {
 		{name: "default-without-explicit", defaultName: "alpha", want: "selected endpoint: https://example.invalid:443"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			home := t.TempDir()
-			t.Setenv("HOME", home)
-			t.Setenv("USERPROFILE", home)
-			t.Setenv("LOCALAPPDATA", home)
 			t.Setenv("OTDFCTL_TEST_PROFILE_SELECTION", "1")
 			t.Setenv("OTDFCTL_TEST_PROFILE", test.profile)
 			t.Setenv("OTDFCTL_TEST_DEFAULT", test.defaultName)

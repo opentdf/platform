@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,7 +18,7 @@ func newTestProfile(t *testing.T, authType string, accessToken, refreshToken str
 	t.Helper()
 	cfg := &profiles.ProfileConfig{
 		Name:        "test",
-		Endpoint:    "https://example.com",
+		Endpoint:    "https://localhost",
 		TLSNoVerify: false,
 	}
 	store, err := profiles.NewOtdfctlProfileStore(profiles.ProfileDriverMemory, cfg, false)
@@ -303,7 +304,7 @@ func TestRefreshAccessTokenEmptyClientID(t *testing.T) {
 
 	cfg := &profiles.ProfileConfig{
 		Name:     "test",
-		Endpoint: "https://example.com",
+		Endpoint: "https://localhost",
 	}
 	profile, err := profiles.NewOtdfctlProfileStore(profiles.ProfileDriverMemory, cfg, false)
 	require.NoError(t, err)
@@ -368,7 +369,9 @@ func TestRefreshAccessTokenTLSNoVerify(t *testing.T) {
 }
 
 func TestGetTokenEndpointBadEndpoint(t *testing.T) {
-	_, err := getTokenEndpoint("https://localhost:1", false)
+	server := httptest.NewServer(http.NotFoundHandler())
+	defer server.Close()
+	_, err := getTokenEndpoint(server.URL, false)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to get platform configuration")
 }
@@ -389,4 +392,78 @@ func TestIsTokenExpiredNilProfile(t *testing.T) {
 
 func TestHasRefreshTokenNilProfile(t *testing.T) {
 	assert.False(t, HasRefreshToken(nil))
+}
+
+func TestRefreshAccessTokenEndpointPolicy(t *testing.T) {
+	testCLIRefreshEndpointPolicy(t, func(profile *profiles.OtdfctlProfileStore, resolve tokenEndpointResolver) error {
+		return refreshAccessToken(t.Context(), profile, resolve)
+	})
+}
+
+func testCLIRefreshEndpointPolicy(t *testing.T, refresh func(*profiles.OtdfctlProfileStore, tokenEndpointResolver) error) {
+	t.Helper()
+	for _, tc := range []struct {
+		name                             string
+		pinned, remotePlatform, redirect bool
+	}{
+		{name: "pinned", pinned: true},
+		{name: "discovered"},
+		{name: "unsafe pin", pinned: true, remotePlatform: true},
+		{name: "unsafe discovery", remotePlatform: true},
+		{name: "pinned redirect", pinned: true, redirect: true},
+		{name: "discovered redirect", redirect: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var contacted, redirected atomic.Bool
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/token" {
+					redirected.Store(true)
+					w.WriteHeader(http.StatusForbidden)
+					return
+				}
+				contacted.Store(true)
+				assert.Equal(t, "old-refresh", r.PostFormValue("refresh_token"))
+				if tc.redirect {
+					http.Redirect(w, r, "/other", http.StatusTemporaryRedirect)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"access_token":"fresh","refresh_token":"rotated","expires_in":3600}`))
+			}))
+			defer server.Close()
+
+			platform := server.URL
+			if tc.remotePlatform {
+				platform = "https://platform.example"
+			}
+			endpoint := server.URL + "/token"
+			var pin string
+			if tc.pinned {
+				pin = endpoint
+			}
+			profile, before := savedTUIProfile(t, platform, pin)
+			discovered := false
+			err := refresh(profile, func(string, bool) (string, error) {
+				discovered = true
+				return endpoint, nil
+			})
+			assert.Equal(t, !tc.pinned, discovered)
+			assert.Equal(t, !tc.remotePlatform, contacted.Load())
+			assert.False(t, redirected.Load())
+			after := loadTUIProfile(t).GetAuthCredentials()
+			switch {
+			case tc.remotePlatform:
+				require.ErrorContains(t, err, "unsafe token endpoint")
+				assert.Equal(t, before, after)
+			case tc.redirect:
+				require.Error(t, err)
+				assert.Equal(t, before, after)
+			default:
+				require.NoError(t, err)
+				assert.Equal(t, pin, after.AccessToken.TokenEndpoint)
+				assert.Equal(t, "fresh", after.AccessToken.AccessToken)
+				assert.Equal(t, "rotated", after.AccessToken.RefreshToken)
+			}
+		})
+	}
 }

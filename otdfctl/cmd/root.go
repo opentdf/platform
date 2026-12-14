@@ -7,6 +7,7 @@ import (
 
 	"github.com/opentdf/platform/otdfctl/cmd/auth"
 	cfg "github.com/opentdf/platform/otdfctl/cmd/config"
+	"github.com/opentdf/platform/otdfctl/cmd/consolecmd"
 	"github.com/opentdf/platform/otdfctl/cmd/dev"
 	"github.com/opentdf/platform/otdfctl/cmd/migrate"
 	"github.com/opentdf/platform/otdfctl/cmd/policy"
@@ -53,7 +54,8 @@ func init() {
 			}
 
 			version := fmt.Sprintf("%s version %s (%s) %s", config.AppName, config.Version, config.BuildTime, config.CommitSha)
-			slog.Debug("otdfctl version",
+			slog.Debug(
+				"otdfctl version",
 				slog.String("app", config.AppName),
 				slog.String("version", config.Version),
 				slog.String("build_time", config.BuildTime),
@@ -182,5 +184,5 @@ func init() {
 	InitProfileCommands()
 
 	// Add interactive command
-	RootCmd.AddCommand(newInteractiveCmd())
+	RootCmd.AddCommand(newInteractiveCmd(), consolecmd.New("tui"))
 }

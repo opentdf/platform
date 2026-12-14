@@ -23,6 +23,91 @@ On Linux, persistent profiles require an available, unlocked Secret Service keyr
 
 Load up the platform (see its [README](https://github.com/opentdf/platform?tab=readme-ov-file#run) for instructions).
 
+## Interactive policy console (TUI)
+
+`otdfctl` provides an interactive terminal console for browsing Platform policy
+and key inventory, reviewing audit findings, applying confirmed updates and key
+rotations, and testing Authorization V2 decisions.
+
+### Start and authenticate
+
+Launch with `otdfctl tui`, `otdfctl policy tui`, or `otdfctl interactive`
+(alias `otdfctl i`), taking no positional arguments:
+
+- **Saved profiles:** Auto-connects once to `--profile <name>` or the default
+  profile; otherwise opens the profile picker (`Enter` uses saved credentials;
+  `b` starts browser OAuth 2.0 PKCE login, default public client `cli-client`).
+- **Flag sessions:** Passing `--host`, `--tls-no-verify`, or a credential flag
+  (`--with-access-token`, `--with-client-creds`, or `--with-client-creds-file`)
+  skips saved profiles. Supply a host and exactly one nonempty credential
+  flag. Restart without these flags to use browser login.
+- **Transport and refresh:** Browser PKCE login enforces HTTPS on discovered
+  OIDC endpoints (unless the profile is loopback or skips TLS verification),
+  rejects token-exchange redirects, and pins the verified token endpoint for
+  refreshes. Credential writes serialize in-process and check for profile
+  changes before saving (best-effort across processes). Press `p` or `Ctrl+P`
+  to switch profiles (blocked while a write applies).
+
+### Navigation, domains, and audits
+
+Uses three panes (**DOMAINS**, tree, **DETAILS & LINKS**) at `>= 90` columns
+(focused pane below 90) across 10 domains: **Namespaces**, **Attributes**,
+**Values**, **Subject mappings**, **Conditions**, **Actions**, **Key access
+servers** (KAS), **Keys**, **Providers** (config redacted), and **Audit**.
+
+| Keys | Action |
+| --- | --- |
+| `↑`/`↓`, `j`/`k`, `PgUp`/`PgDn` | Move selection or scroll |
+| `Tab`/`Shift+Tab`, `Ctrl+U`/`Ctrl+D` | Switch panes / scroll details or forms |
+| `Enter`/`→`, `←`, `Backspace` | Expand or follow link / collapse or go back |
+| `/`, `R`, `?`, `p`/`Ctrl+P`, `q`/`Esc` | Filter domain, refresh, help, profiles, quit/cancel |
+| `D` | Delete a subject mapping or an unused condition set |
+| `c`/`u`, `a`/`d`, `r`, `t` | Create/update, assign/remove key, rotate key, test decision |
+
+**Audit** flags values without subject mappings, condition sets unused by
+subject or dynamic value mappings, and active keys without direct policy
+mappings. It excludes rotated keys and the global base key. Incomplete reads,
+pagination errors, or invalid IDs suppress audits and disable writes until a
+clean refresh (`R`).
+
+### Mutations, key rotation, and decision semantics
+
+- **Policy writes:** Create namespaces, attributes, values, single-condition
+  sets (`IN`, `NOT_IN`, `IN_CONTAINS`), mappings, and KAS keys (select a KAS
+  first); merge metadata labels (`EXTEND`), replace condition sets, or update
+  mapping conditions/actions; assign/remove keys. Scoped mappings are enforced
+  (condition sets, actions, and values match the mapping namespace; global
+  mappings accept any value). Every write previews changes and defaults to
+  **Cancel** (`Esc` cancels). To delete a subject mapping or an unused
+  condition set, press `D` and type its exact ID before confirming. The
+  console rechecks static and dynamic references before deleting a condition
+  set. A concurrent change after that check can still be affected by deletion.
+- **Key creation and rotation:** Supports explicit `remote` (inventory provider
+  and wrapping key ID) and `public_key` modes only; global base-key rotation
+  requires `remote` mode (local and provider-root modes are unsupported).
+  Accepts only a single-line base64 `PUBLIC KEY` PEM matching the selected
+  algorithm (never private key material). Type the new `KID` to create a key
+  or the current `KID` to rotate it. Rotation rechecks key status, global
+  base-key status, and mapping impact before `RotateKasKey`. Other writers
+  can still change these between the check and rotation.
+- **Decision tester (`t`):** Sends a username (no `@`) or email (`@`) as a
+  single-subject chain (no tokens), action name, and validated value FQNs with
+  no fulfillable obligations. Shows `ALLOW`/`DENY` only on explicit verdicts
+  (`DECISION_PERMIT`/`DECISION_DENY`). If `GetEntitlements` fails, the decision
+  and local mapping context still show (`Entitlements: unavailable`). Local
+  mappings are inventory context only, not a decision explanation.
+
+### Limitations
+
+- Other deletions, deactivation, reactivation, `unsafe` commands, more domains
+  (obligations, resource/dynamic mappings, registered resources, KAS grants),
+  multi-condition sets, and unsupported key modes/workflows require CLI
+  `otdfctl policy ...` commands.
+- Server-returned text is stripped of terminal escapes (ASCII-quoted in
+  decision output), provider configs are redacted, raw errors map to fixed
+  guidance (use CLI `--log-level debug` for details), and browser login
+  requires a local desktop browser (`open`, `xdg-open`, or `rundll32`).
+
 ## Development
 
 ### CLI
@@ -42,10 +127,14 @@ The output format (currently `styled` or `json`) is stored with each profile (vi
 
 ### TUI
 
-> [!CAUTION]
-> This is a work in progress please avoid touching until framework is defined
-
-The TUI will be used to create an interactive experience for the user.
+The interactive policy console lives under `tui/` (built with
+[Bubble Tea](https://github.com/charmbracelet/bubbletea) and
+[Huh](https://github.com/charmbracelet/huh)), with inventory loading in
+`tui/data`, confirmed mutations and key rotation in `tui/manage`, Authorization
+V2 evaluation in `tui/decision`, and CLI/session wiring in `cmd/consolecmd` and
+`cmd/common/tui_connector.go`. See
+[Interactive policy console (TUI)](#interactive-policy-console-tui) for usage
+and safety behavior.
 
 ## Documentation
 

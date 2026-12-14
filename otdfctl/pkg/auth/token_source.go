@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/opentdf/platform/otdfctl/pkg/profiles"
-	"github.com/opentdf/platform/otdfctl/pkg/utils"
 	"golang.org/x/oauth2"
 )
 
@@ -56,7 +55,7 @@ func (p *profileTokenSource) Token() (*oauth2.Token, error) {
 			p.inner = nil
 			return nil, errors.Join(ErrRefreshTokenInvalid, err)
 		}
-		slog.Warn("token source refresh failed", slog.Any("error", err))
+		slog.Warn("token source refresh failed")
 		return nil, err
 	}
 
@@ -81,32 +80,11 @@ func (p *profileTokenSource) Invalidate() {
 // rebuild constructs the inner oauth2.TokenSource from the profile's creds.
 // Caller must hold p.mu.
 func (p *profileTokenSource) rebuild(creds profiles.AuthCredentials) error {
-	endpoint := p.profile.GetEndpoint()
-	tlsNoVerify := p.profile.GetTLSNoVerify()
-
-	normalized, err := utils.NormalizeEndpoint(endpoint)
+	cfg, err := refreshConfig(p.profile, creds.AccessToken, p.resolve)
 	if err != nil {
 		return err
 	}
-	tokenEndpoint, err := p.resolve(normalized.String(), tlsNoVerify)
-	if err != nil {
-		return err
-	}
-
-	clientID := creds.AccessToken.ClientID
-	if clientID == "" {
-		clientID = DefaultPublicClientID
-	}
-
-	cfg := &oauth2.Config{
-		ClientID: clientID,
-		Endpoint: oauth2.Endpoint{TokenURL: tokenEndpoint},
-	}
-
-	ctx := context.Background()
-	if tlsNoVerify {
-		ctx = context.WithValue(ctx, oauth2.HTTPClient, utils.NewHTTPClient(tlsNoVerify))
-	}
+	ctx := context.WithValue(context.Background(), oauth2.HTTPClient, tuiHTTPClient(p.profile.GetTLSNoVerify()))
 
 	oldToken := buildToken(&creds)
 	if p.forceRefresh {
@@ -142,14 +120,15 @@ func (p *profileTokenSource) persist(oldCreds profiles.AuthCredentials, tok *oau
 	newCreds := profiles.AuthCredentials{
 		AuthType: profiles.AuthTypeAccessToken,
 		AccessToken: profiles.AuthCredentialsAccessToken{
-			ClientID:     clientID,
-			AccessToken:  tok.AccessToken,
-			RefreshToken: refresh,
-			Expiration:   expiry,
+			ClientID:      clientID,
+			TokenEndpoint: oldCreds.AccessToken.TokenEndpoint,
+			AccessToken:   tok.AccessToken,
+			RefreshToken:  refresh,
+			Expiration:    expiry,
 		},
 	}
 	if err := p.profile.SetAuthCredentials(newCreds); err != nil {
-		slog.Warn("failed to persist refreshed credentials", slog.Any("error", err))
+		slog.Warn("failed to persist refreshed credentials")
 		return false
 	}
 	slog.Info("access token refreshed", slog.String("profile", p.profile.Name()))

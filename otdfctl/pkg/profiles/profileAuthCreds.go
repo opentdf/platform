@@ -15,10 +15,11 @@ type AuthCredentials struct {
 }
 
 type AuthCredentialsAccessToken struct {
-	ClientID     string `json:"clientId"`
-	AccessToken  string `json:"accessToken"`
-	RefreshToken string `json:"refreshToken"`
-	Expiration   int64  `json:"expiration"`
+	ClientID      string `json:"clientId"`
+	AccessToken   string `json:"accessToken"`
+	RefreshToken  string `json:"refreshToken"`
+	Expiration    int64  `json:"expiration"`
+	TokenEndpoint string `json:"tokenEndpoint,omitempty"`
 }
 
 func (p *OtdfctlProfileStore) GetAuthCredentials() AuthCredentials {

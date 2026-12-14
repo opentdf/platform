@@ -258,7 +258,9 @@ func (s *LocalPlatformStepDefinitions) commonLocalPlatform(ctx context.Context, 
 		defer func() {
 			if !platformReady {
 				capturePlatformServiceLogs(ctx, scenarioContext, platformDockerCompose)
-				_ = platformDockerCompose.Down(context.WithoutCancel(ctx), tc.RemoveOrphans(true))
+				if downErr := platformDockerCompose.Down(context.WithoutCancel(ctx), tc.RemoveOrphans(true)); downErr != nil {
+					logger.Error("error tearing down platform compose stack", slog.String("error", downErr.Error()))
+				}
 			}
 		}()
 

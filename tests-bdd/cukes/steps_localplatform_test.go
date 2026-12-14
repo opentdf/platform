@@ -1,6 +1,7 @@
 package cukes
 
 import (
+	"errors"
 	"log/slog"
 	"net"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 
 	"gopkg.in/yaml.v2"
@@ -228,11 +230,26 @@ func TestOpenPort_NonEphemeralDistinctAndSkipsOccupied(t *testing.T) {
 
 	// Verify openPortFrom skips an already-occupied port at the cursor.
 	var cursor atomic.Uint64
-	occupied := openPortFrom(ctx, &cursor)
 	lc := &net.ListenConfig{}
-	listener, err := lc.Listen(ctx, "tcp", net.JoinHostPort("", strconv.Itoa(occupied)))
-	if err != nil {
-		t.Fatalf("listen on %d: %v", occupied, err)
+	var (
+		occupied int
+		listener net.Listener
+	)
+	const maxBindAttempts = 10
+	for range maxBindAttempts {
+		candidate := openPortFrom(ctx, &cursor)
+		l, err := lc.Listen(ctx, "tcp", net.JoinHostPort("", strconv.Itoa(candidate)))
+		if err == nil {
+			occupied = candidate
+			listener = l
+			break
+		}
+		if !errors.Is(err, syscall.EADDRINUSE) {
+			t.Fatalf("listen on %d: %v", candidate, err)
+		}
+	}
+	if listener == nil {
+		t.Fatalf("failed to bind an occupied port after %d attempts", maxBindAttempts)
 	}
 	t.Cleanup(func() { _ = listener.Close() })
 

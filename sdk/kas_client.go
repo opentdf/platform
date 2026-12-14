@@ -461,10 +461,18 @@ func (c *kasKeyCache) store(ki KASInfo) {
 	c.c[cacheKey] = timeStampedKASInfo{ki, time.Now()}
 }
 
+// KASKeyFetcher fetches KAS keys via the PublicKey RPC.
+//
+// Deprecated: Use policy key mappings from GetKeyMappingsByFqns for attribute-bound keys
+// and [SDK.GetBaseKey] for the platform default key from the well-known configuration.
 type KASKeyFetcher interface {
 	getPublicKey(ctx context.Context, kasurl, algorithm, kidToFind string) (*KASInfo, error)
 }
 
+// getPublicKey fetches a KAS key via the PublicKey RPC.
+//
+// Deprecated: Use policy key mappings from GetKeyMappingsByFqns for attribute-bound keys
+// and [SDK.GetBaseKey] for the platform default key from the well-known configuration.
 func (s SDK) getPublicKey(ctx context.Context, kasurl, algorithm, kidToFind string) (*KASInfo, error) {
 	if s.kasKeyCache != nil {
 		if cachedValue := s.get(kasurl, algorithm, kidToFind); nil != cachedValue {

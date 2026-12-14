@@ -62,10 +62,15 @@ var (
 
 // AccessServiceClient is a client for the kas.AccessService service.
 type AccessServiceClient interface {
+	// Deprecated: Use policy key mappings from GetKeyMappingsByFqns for attribute-bound keys
+	// and the base_key from /.well-known/opentdf-configuration for the platform default key.
+	//
+	// Deprecated: do not use.
 	PublicKey(context.Context, *kas.PublicKeyRequest) (*kas.PublicKeyResponse, error)
 	// Endpoint intended for gRPC Gateway's REST endpoint to provide v1 compatibility with older TDF clients
 	//
-	// This endpoint is not recommended for use in new applications, prefer the v2 endpoint ('PublicKey') instead.
+	// Deprecated: Use policy key mappings from GetKeyMappingsByFqns for attribute-bound keys
+	// and the base_key from /.well-known/opentdf-configuration for the platform default key.
 	//
 	// buf:lint:ignore RPC_RESPONSE_STANDARD_NAME
 	//
@@ -82,10 +87,15 @@ func NewAccessServiceClient(client *connect.Client) AccessServiceClient {
 
 // AccessServiceHandler is an implementation of the kas.AccessService service.
 type AccessServiceHandler interface {
+	// Deprecated: Use policy key mappings from GetKeyMappingsByFqns for attribute-bound keys
+	// and the base_key from /.well-known/opentdf-configuration for the platform default key.
+	//
+	// Deprecated: do not use.
 	PublicKey(context.Context, *kas.PublicKeyRequest) (*kas.PublicKeyResponse, error)
 	// Endpoint intended for gRPC Gateway's REST endpoint to provide v1 compatibility with older TDF clients
 	//
-	// This endpoint is not recommended for use in new applications, prefer the v2 endpoint ('PublicKey') instead.
+	// Deprecated: Use policy key mappings from GetKeyMappingsByFqns for attribute-bound keys
+	// and the base_key from /.well-known/opentdf-configuration for the platform default key.
 	//
 	// buf:lint:ignore RPC_RESPONSE_STANDARD_NAME
 	//

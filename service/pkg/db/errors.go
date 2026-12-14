@@ -37,7 +37,6 @@ var (
 	ErrExpectedBase64EncodedValue                = errors.New("ErrExpectedBase64EncodedValue: expected base64 encoded value")
 	ErrUnencryptedPrivateKey                     = errors.New("ErrUnencryptedPrivateKey: unencrypted private key not allowed")
 	ErrInvalidPublicKeyPEM                       = errors.New("ErrInvalidPublicKeyPEM: unable to determine key algorithm from public key PEM")
-	ErrKeyAlgorithmMismatch                      = errors.New("ErrKeyAlgorithmMismatch: provided key algorithm does not match public key PEM")
 	ErrMarshalValueFailed                        = errors.New("ErrMashalValueFailed: failed to marshal value")
 	ErrUnmarshalValueFailed                      = errors.New("ErrUnmarshalValueFailed: failed to unmarshal value")
 	ErrNamespaceMismatch                         = errors.New("ErrNamespaceMismatch: namespace mismatch")
@@ -143,7 +142,6 @@ const (
 	ErrorTextExpectedBase64EncodedValue                = "expected base64 encoded value"
 	ErrorTextUnencryptedPrivateKey                     = "unencrypted private key not allowed"
 	ErrorTextInvalidPublicKeyPEM                       = "unable to determine key algorithm from public key PEM"
-	ErrorTextKeyAlgorithmMismatch                      = "provided key algorithm does not match public key PEM"
 	ErrorTextMarshalFailed                             = "failed to marshal value"
 	ErrorTextUnmarsalFailed                            = "failed to unmarshal value"
 	ErrorTextNamespaceMismatch                         = "namespace mismatch"
@@ -229,10 +227,6 @@ func StatusifyError(ctx context.Context, l *logger.Logger, err error, fallbackEr
 	if errors.Is(err, ErrInvalidPublicKeyPEM) {
 		l.ErrorContext(ctx, ErrorTextInvalidPublicKeyPEM, logs...)
 		return connect.NewError(connect.CodeInvalidArgument, errors.New(ErrorTextInvalidPublicKeyPEM))
-	}
-	if errors.Is(err, ErrKeyAlgorithmMismatch) {
-		l.ErrorContext(ctx, ErrorTextKeyAlgorithmMismatch, logs...)
-		return connect.NewError(connect.CodeInvalidArgument, errors.New(ErrorTextKeyAlgorithmMismatch))
 	}
 	if errors.Is(err, ErrMarshalValueFailed) {
 		l.ErrorContext(ctx, ErrorTextMarshalFailed, logs...)

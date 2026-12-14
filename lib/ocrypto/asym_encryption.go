@@ -152,12 +152,11 @@ func DetectPublicKeyType(publicKeyInPem string) (KeyType, error) {
 		}
 	}
 
-	if block.Type == pemBlockCertificate && containsHybridOID(block.Bytes) {
-		return "", errors.New("certificate-wrapped hybrid keys are not supported; provide a bare SPKI PUBLIC KEY")
-	}
-
 	pub, err := getPublicPart(publicKeyInPem)
 	if err != nil {
+		if block.Type == pemBlockCertificate && containsHybridOID(block.Bytes) {
+			return "", errors.New("certificate-wrapped hybrid keys are not supported; provide a bare SPKI PUBLIC KEY")
+		}
 		return "", err
 	}
 

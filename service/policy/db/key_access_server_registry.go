@@ -1203,35 +1203,19 @@ func resolveKeyAlgorithm(requested policy.Algorithm, encodedPublicKeyPEM string)
 		return policy.Algorithm_ALGORITHM_UNSPECIFIED, errors.Join(errors.New("public key ctx"), db.ErrExpectedBase64EncodedValue)
 	}
 
-	keyType, detectErr := ocrypto.DetectPublicKeyType(string(decodedPubKey))
-	if requested == policy.Algorithm_ALGORITHM_UNSPECIFIED {
-		if detectErr != nil {
-			return policy.Algorithm_ALGORITHM_UNSPECIFIED, errors.Join(detectErr, db.ErrInvalidPublicKeyPEM)
-		}
-		detectedAlg, err := sdk.KeyTypeToPolicyAlgorithm(keyType)
-		if err != nil {
-			return policy.Algorithm_ALGORITHM_UNSPECIFIED, errors.Join(err, db.ErrInvalidPublicKeyPEM)
-		}
-		return detectedAlg, nil
+	if requested != policy.Algorithm_ALGORITHM_UNSPECIFIED {
+		return requested, nil
 	}
 
-	// When an algorithm is explicitly provided, validate it against the public key
-	// PEM if the PEM parses to a public key. Non-PEM base64 placeholders remain
-	// accepted for backwards compatibility when an explicit algorithm is given.
-	if detectErr == nil {
-		detectedAlg, err := sdk.KeyTypeToPolicyAlgorithm(keyType)
-		if err != nil {
-			return policy.Algorithm_ALGORITHM_UNSPECIFIED, errors.Join(err, db.ErrKeyAlgorithmMismatch)
-		}
-		if detectedAlg != requested {
-			return policy.Algorithm_ALGORITHM_UNSPECIFIED, errors.Join(
-				fmt.Errorf("requested %s, detected %s", requested, detectedAlg),
-				db.ErrKeyAlgorithmMismatch,
-			)
-		}
+	keyType, err := ocrypto.DetectPublicKeyType(string(decodedPubKey))
+	if err != nil {
+		return policy.Algorithm_ALGORITHM_UNSPECIFIED, errors.Join(err, db.ErrInvalidPublicKeyPEM)
 	}
-
-	return requested, nil
+	detectedAlg, err := sdk.KeyTypeToPolicyAlgorithm(keyType)
+	if err != nil {
+		return policy.Algorithm_ALGORITHM_UNSPECIFIED, errors.Join(err, db.ErrInvalidPublicKeyPEM)
+	}
+	return detectedAlg, nil
 }
 
 func getParamsFromKeyIdentifier(i *kasregistry.KasKeyIdentifier) (*kasParams, error) {

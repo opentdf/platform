@@ -91,12 +91,6 @@ func TestStatusifyErrorUnsafeUpdateKeyErrors(t *testing.T) {
 			code: connect.CodeInvalidArgument,
 			text: ErrorTextInvalidPublicKeyPEM,
 		},
-		{
-			name: "key algorithm mismatch",
-			err:  ErrKeyAlgorithmMismatch,
-			code: connect.CodeInvalidArgument,
-			text: ErrorTextKeyAlgorithmMismatch,
-		},
 	}
 
 	for _, tc := range testCases {

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"net/url"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -159,11 +160,20 @@ func (m *model) View() string {
 		if status == "" && m.query != "" {
 			status = "Filter: " + safeText(m.query)
 		}
-		lines = append(lines, fit(warningStyle.Render(status), width))
+		if status == "" && m.mode == modeBrowse && domains[m.domain] == "tester" && width < 90 && m.focus != focusTree {
+			status = m.testerUnavailable()
+		}
+		if status == "" && m.mode == modeBrowse {
+			lines = append(lines, fit(accentStyle.Render(fitHints(width, m.actionHints())), width))
+		} else {
+			lines = append(lines, fit(warningStyle.Render(status), width))
+		}
 	}
 	if height >= 4 {
-		footer := "↑↓ navigate  tab focus  enter open  / search  ? help  p profiles  q quit"
+		var footer string
 		switch m.mode {
+		case modeBrowse:
+			footer = m.browseFooter(width)
 		case modeProfiles:
 			footer = "↑↓ choose  enter connect  b browser login  p retry  q quit"
 			if len(m.profiles) == 0 {
@@ -189,6 +199,9 @@ func (m *model) View() string {
 		case modeResults:
 			footer = "↑↓ / pgup pgdn scroll  esc back"
 		}
+		if m.mode != modeEditor && m.mode != modeBrowse {
+			footer = fitHints(width, strings.Split(footer, "  "))
+		}
 		lines = append(lines, fit(mutedStyle.Render(footer), width))
 	}
 	if len(lines) > height {
@@ -196,153 +209,234 @@ func (m *model) View() string {
 	}
 	return strings.Join(lines, "\n")
 }
+
+func (m *model) testerUnavailable() string {
+	switch {
+	case m.loading:
+		return "Loading inventory…"
+	case m.snapshot == nil:
+		return "Inventory unavailable. Press R to retry."
+	default:
+		return ""
+	}
+}
+func (m *model) browseFooter(width int) string {
+	open := "[enter] Open"
+	var scroll string
+	switch m.focus {
+	case focusDomains:
+		open = "[enter] Browse"
+	case focusTree:
+		if row, ok := m.selectedBranch(); ok {
+			open = "[enter] Expand"
+			if row.open {
+				open = "[enter] Collapse"
+			}
+		} else {
+			open = "[enter] Details"
+		}
+	case focusDetails:
+		open = "[ctrl+u/d] Scroll"
+		if count := len(m.links()); count > 0 {
+			scroll = open
+			if m.detailIndex < 0 || m.detailIndex >= count {
+				open = "[↓] To links"
+			} else {
+				open = "[enter] Follow"
+			}
+		}
+	}
+	if domains[m.domain] == "tester" && m.focus != focusDetails {
+		open = "[enter] Test access"
+		if m.testerUnavailable() != "" {
+			open = ""
+		}
+	}
+	hints := []string{open, "[tab] Focus", "[?] Help"}
+	if scroll != "" {
+		hints = append(hints, scroll)
+	}
+	hints = append(hints, "[q] Quit", "[/] Search", "[↑↓] Move", "[R] Refresh", "[p] Profiles")
+	return fitHints(width, hints)
+}
+
+func fitHints(width int, hints []string) string {
+	var footer string
+	for _, hint := range hints {
+		if ansi.StringWidth(hint) > width {
+			continue
+		}
+		if footer == "" {
+			footer = hint
+		} else if ansi.StringWidth(footer)+2+ansi.StringWidth(hint) <= width {
+			footer += "  " + hint
+		}
+	}
+	return footer
+}
+
 func (m *model) browseView(width, height int) []string {
-	if height == 0 {
+	if height <= 0 {
 		return nil
+	}
+	pane := func(which focus, w int, content func(int, int) []string) []string {
+		if w < 4 || height < 4 {
+			return content(w, height)
+		}
+		style := mutedStyle
+		if m.focus == which {
+			style = accentStyle
+		}
+		edge := style.Render("│")
+		rule := strings.Repeat("─", w-2)
+		lines := []string{style.Render("╭" + rule + "╮")}
+		for _, line := range content(w-2, height-2) {
+			lines = append(lines, edge+fit(line, w-2)+edge)
+		}
+		return append(lines, style.Render("╰"+rule+"╯"))
 	}
 	if width < 90 {
 		switch m.focus {
 		case focusDomains:
-			return m.domainView(width, height)
+			return pane(focusDomains, width, m.domainView)
 		case focusDetails:
-			return m.detailsView(width, height)
+			return pane(focusDetails, width, m.detailsView)
 		default:
-			return m.treeView(width, height)
+			return pane(focusTree, width, m.treeView)
 		}
 	}
-	left := min(23, width/4)
-	right := max(24, width/3)
-	center := width - left - right - 2
-	a, b, c := m.domainView(left, height), m.treeView(center, height), m.detailsView(right, height)
-	lines := make([]string, height)
+	left, right := 26, width/3
+	lines := pane(focusDomains, left, m.domainView)
+	tree := pane(focusTree, width-left-right, m.treeView)
+	drawer := pane(focusDetails, right, m.detailsView)
 	for i := range lines {
-		lines[i] = a[i] + mutedStyle.Render("│") + b[i] + mutedStyle.Render("│") + c[i]
+		lines[i] += tree[i] + drawer[i]
 	}
 	return lines
 }
+
 func heading(name string, active bool) string {
 	if active {
 		return accentStyle.Render("● " + name)
 	}
 	return mutedStyle.Render("  " + name)
 }
+
 func (m *model) domainView(width, height int) []string {
-	lines := []string{heading("DOMAINS", m.focus == focusDomains)}
+	var lines []string
+	selected := 0
 	for i, name := range domainLabels {
+		kind := domains[i]
+		var group string
+		switch kind {
+		case "namespace":
+			group = "POLICY"
+		case "kas":
+			group = "KEY MANAGEMENT"
+		case "tester":
+			group = "TOOLS"
+		}
+		if group != "" {
+			if i != 0 && height >= 14 {
+				lines = append(lines, "")
+			}
+			lines = append(lines, brandStyle.Render("  "+group))
+		}
 		prefix := "  "
 		if i == m.domain {
 			prefix = "› "
+			selected = len(lines)
 		}
 		line := prefix + name
-		if i == m.domain {
-			line = selectedStyle.Render(fit(line, width))
-		}
-		lines = append(lines, line)
-	}
-	// Keep the heading fixed while scrolling the sidebar.
-	m.domainOffset = visibleOffset(m.domain, m.domainOffset, max(1, height-1))
-	content := viewport(lines[1:], m.domainOffset, max(0, height-1), width)
-	return append([]string{fit(lines[0], width)}, content...)
-}
-func (m *model) treeView(width, height int) []string {
-	label := domainLabels[m.domain]
-	lines := []string{heading(strings.ToUpper(label), m.focus == focusTree)}
-	rows := m.rows()
-	for i, row := range rows {
-		n := m.snapshot.Nodes[row.ref]
-		icon := "·"
-		if row.hasChildren {
-			icon = "▸"
-			if row.open {
-				icon = "▾"
+		if m.snapshot != nil && kind != "tester" {
+			badge := "[" + strconv.Itoa(len(m.snapshot.Roots[kind])) + "]"
+			if gap := width - ansi.StringWidth(line) - len(badge); gap > 0 {
+				line += strings.Repeat(" ", gap) + badge
 			}
 		}
-		label := safeText(n.Label)
-		if label == "" {
-			label = safeText(n.ID)
-		}
-		if label == "" {
-			label = "(unnamed)"
-		}
-		line := strings.Repeat("  ", min(row.depth, 12)) + icon + " " + label
-		if i == m.treeIndex {
-			line = selectedStyle.Render(fit(line, width))
+		if i == m.domain {
+			if m.focus == focusDomains {
+				line = selectedStyle.Render(fit(line, width))
+			} else {
+				line = accentStyle.Render(line)
+			}
 		}
 		lines = append(lines, line)
 	}
-	if len(rows) == 0 {
+	h := max(1, height-1)
+	m.domainOffset = clamp(visibleOffset(selected, m.domainOffset, h), 0, max(0, len(lines)-h))
+	content := viewport(lines, m.domainOffset, h, width)
+	if height <= 1 {
+		return content
+	}
+	return append([]string{fit(heading("NAVIGATION", m.focus == focusDomains), width)}, content...)
+}
+
+func (m *model) treeView(width, height int) []string {
+	label := strings.ToUpper(domainLabels[m.domain])
+	rows := m.rows()
+	h := max(1, height-1)
+	m.treeOffset = clamp(visibleOffset(m.treeIndex, m.treeOffset, h), 0, max(0, len(rows)-h))
+	var lines []string
+	if domains[m.domain] == "tester" {
+		prompt := accentStyle.Render("Press Enter to test access.")
+		if reason := m.testerUnavailable(); reason != "" {
+			prompt = mutedStyle.Render(reason)
+		}
+		lines = wrapLines([]string{prompt, "", "Check a user’s access to policy values for an action."}, width)
+	} else if len(rows) == 0 {
 		text := "No items"
-		if m.loading {
+		switch {
+		case m.loading:
 			text = "Loading…"
-		} else if m.query != "" {
+		case m.query != "":
 			text = "No matches"
-		} else if m.snapshot == nil {
+		case m.snapshot == nil:
 			text = "Inventory unavailable"
+		case domains[m.domain] == "audit" && len(m.snapshot.Warnings) > 0:
+			text = "Audit unavailable: incomplete inventory"
 		}
-		lines = append(lines, mutedStyle.Render("  "+text))
-	}
-	m.treeOffset = visibleOffset(m.treeIndex, m.treeOffset, max(1, height-1))
-	return append([]string{fit(lines[0], width)}, viewport(lines[1:], m.treeOffset, max(0, height-1), width)...)
-}
-func (m *model) detailsContent(width int) ([]string, int) {
-	n := m.selectedNode()
-	if n == nil {
-		return []string{mutedStyle.Render("  Select an item")}, -1
-	}
-	lines := []string{accentStyle.Render(safeText(n.Label)), mutedStyle.Render(safeText(n.Kind))}
-	if n.ID != "" {
-		lines = append(lines, "ID  "+safeText(n.ID))
-	}
-	if n.FQN != "" {
-		lines = append(lines, "FQN  "+safeText(n.FQN))
-	}
-	if n.KID != "" {
-		lines = append(lines, "KID  "+safeText(n.KID))
-	}
-	if n.KASURI != "" {
-		lines = append(lines, "KAS  "+safeEndpoint(n.KASURI))
-	}
-	if n.Status != "" {
-		lines = append(lines, "Status  "+safeText(n.Status))
-	}
-	for _, detail := range n.Details {
-		lines = append(lines, plainLines(detail)...)
-	}
-	lines = wrapLines(lines, width)
-	links := m.links()
-	start := -1
-	if len(links) > 0 {
-		lines = append(lines, "", mutedStyle.Render("RELATED  ·  enter to follow"))
-		start = len(lines)
-	}
-	for i, ref := range links {
-		linked := m.snapshot.Nodes[ref]
-		line := "› " + safeText(linked.Label) + "  " + safeText(linked.Kind)
-		if i == m.detailIndex && m.focus == focusDetails {
-			line = selectedStyle.Render(fit(line, width))
+		lines = wrapLines([]string{mutedStyle.Render("  " + text)}, width)
+	} else {
+		label += " [" + strconv.Itoa(len(rows)) + " shown]"
+		for i := m.treeOffset; i < min(len(rows), m.treeOffset+h); i++ {
+			row := rows[i]
+			icon := "·"
+			if row.hasChildren {
+				icon = "▸"
+				if row.open {
+					icon = "▾"
+				}
+			}
+			marker := " "
+			if i == m.treeIndex {
+				marker = "›"
+			}
+			prefix := marker + strings.Repeat("  ", min(row.depth, 12)) + icon + " "
+			n := m.snapshot.Nodes[row.ref]
+			var summary string
+			if n.Kind == "mapping" {
+				summary = mappingRow(n, m.snapshot.Nodes, width-ansi.StringWidth(prefix))
+			} else {
+				summary = m.rowLabel(n)
+			}
+			line := prefix + summary
+			line = ansi.Truncate(line, width, "…")
+			if i == m.treeIndex {
+				if m.focus == focusTree {
+					line = selectedStyle.Render(fit(line, width))
+				} else {
+					line = accentStyle.Render(line)
+				}
+			}
+			lines = append(lines, line)
 		}
-		lines = append(lines, line)
 	}
-	return lines, start
-}
-func (m *model) detailsView(width, height int) []string {
-	lines, start := m.detailsContent(width)
-	if start >= 0 && m.focus == focusDetails && !m.detailManual {
-		m.detailOffset = visibleOffset(start+m.detailIndex, m.detailOffset, max(1, height-1))
+	content := viewport(lines, 0, h, width)
+	if height <= 1 {
+		return content
 	}
-	m.detailOffset = clamp(m.detailOffset, 0, max(0, len(lines)-max(1, height-1)))
-	return append([]string{fit(heading("DETAILS & LINKS", m.focus == focusDetails), width)}, viewport(lines, m.detailOffset, max(0, height-1), width)...)
-}
-func (m *model) scrollDetails(delta int) {
-	width := m.width
-	if width >= 90 {
-		width = max(24, width/3)
-	}
-	lines, _ := m.detailsContent(width)
-	height := max(0, m.height-4)
-	maxOffset := max(0, len(lines)-max(1, height-1))
-	m.detailManual = true
-	m.detailOffset = clamp(m.detailOffset+delta, 0, maxOffset)
+	return append([]string{fit(heading(label, m.focus == focusTree), width)}, content...)
 }
 func (m *model) modalView(width, height int) []string {
 	if height == 0 {
@@ -370,7 +464,26 @@ func (m *model) modalView(width, height int) []string {
 	case modeClientID:
 		lines = []string{accentStyle.Render("BROWSER LOGIN"), "", "Client ID (leave blank for default)", "  " + safeText(m.clientID) + "_", "", "Press Enter to open the browser sign-in flow."}
 	case modeHelp:
-		lines = []string{accentStyle.Render("KEYBOARD GUIDE"), "", "↑ / ↓         Move selection or scroll", "Tab / Shift+Tab  Switch domains, tree and details", "Enter / →     Expand a tree item or follow a link", "←             Collapse an item or go back", "Backspace     Return to the previous linked item", "Ctrl+U / Ctrl+D  Scroll details or a form", "/             Search the current domain", "R             Refresh inventory", "c / u         Create / update", "a / d         Assign / remove", "D             Delete mapping or unused condition set", "r             Rotate a key", "t             Test a decision", "p / Ctrl+P    Switch profile", "? / Esc       Close help", "q / Ctrl+C    Quit", "", "Writes are disabled if inventory is incomplete."}
+		lines = []string{
+			accentStyle.Render("KEYBOARD GUIDE  ·  " + domainLabels[m.domain]),
+			fitHints(width, m.actionHints()),
+			"↑↓ / k,j       Move up, down",
+			"Tab / Shift+Tab  Change focus",
+			"Enter / →      Open or follow link",
+			"← / Backspace  Collapse / go back",
+			"Ctrl+U/D       Scroll details or form",
+			"/              Filter domain",
+			"R              Refresh inventory",
+			"n,c / e,u      New / edit",
+			"a / d          Assign / remove key",
+			"D              Delete mapping or unused condition",
+			"r              Rotate active key",
+			"t              Open Access Tester",
+			"p / Ctrl+P     Switch profile",
+			"? / Esc        Close help",
+			"q / Ctrl+C     Quit from browser",
+			"Incomplete inventory disables writes.",
+		}
 	case modeCreate:
 		lines = []string{accentStyle.Render("CREATE"), "", "Choose a resource type:", ""}
 		for i, name := range createLabels {
@@ -401,7 +514,9 @@ func (m *model) modalView(width, height int) []string {
 	}
 	offset := 0
 	switch m.mode {
-	case modeHelp, modeEditor:
+	case modeHelp:
+		offset = min(m.modalOffset, max(0, len(lines)-height))
+	case modeEditor:
 		offset = m.modalOffset
 	case modeResults:
 		offset = m.resultOffset

@@ -169,7 +169,6 @@ func TestRetiredSessionWaitsForInflightRequestAndDropsOldResult(t *testing.T) {
 func TestTreeLinksBackSearchAndAudit(t *testing.T) {
 	m, _ := setupModel(t)
 	require.Equal(t, "n", m.selectedNode().Ref)
-	key(m, tea.KeyEnter)
 	key(m, tea.KeyDown)
 	require.Equal(t, "a", m.selectedNode().Ref)
 	key(m, tea.KeyEnter)
@@ -177,10 +176,12 @@ func TestTreeLinksBackSearchAndAudit(t *testing.T) {
 	require.Equal(t, "v", m.selectedNode().Ref)
 	key(m, tea.KeyTab)
 	require.Equal(t, focusDetails, m.focus)
+	selectRelationship(t, m, "m")
 	key(m, tea.KeyEnter)
 	require.Equal(t, "m", m.selectedNode().Ref)
 	require.Equal(t, "mapping", domains[m.domain])
 	key(m, tea.KeyTab)
+	selectRelationship(t, m, "v")
 	key(m, tea.KeyEnter)
 	require.Equal(t, "v", m.selectedNode().Ref)
 	key(m, tea.KeyBackspace)
@@ -194,7 +195,7 @@ func TestTreeLinksBackSearchAndAudit(t *testing.T) {
 	rows := m.rows()
 	require.Len(t, rows, 3)
 	require.Equal(t, "v", rows[2].ref)
-	m.changeDomain(9)
+	m.changeDomain(domainForKind("audit"))
 	require.Equal(t, "n", m.selectedNode().Ref)
 }
 
@@ -519,9 +520,17 @@ func TestDetailsLongIDScrollWithAndWithoutLinks(t *testing.T) {
 			n.ID = "0123456789abcdefghijABCDEFGHIJ-end-of-long-identifier"
 			if !withLinks {
 				n.Links = nil
+				n.Children = nil
+				m.snapshot.Nodes["a"].Parent = ""
+				m.snapshot.Nodes["k"].Links = nil
 			}
 			m.Update(tea.WindowSizeMsg{Width: 20, Height: 8})
 			m.focus = focusDetails
+			if withLinks {
+				selectRelationship(t, m, "k")
+			} else {
+				require.Empty(t, m.links())
+			}
 			_ = m.View()
 			for range 60 {
 				key(m, tea.KeyCtrlU)
@@ -676,6 +685,7 @@ func TestReloadPreservesReferenceAndBlocksMissingTarget(t *testing.T) {
 	m, _ := setupModel(t)
 	m.snapshot.Nodes["n2"] = &console.Node{Ref: "n2", Kind: "namespace", ID: "id2", Label: "Other"}
 	m.snapshot.Roots["namespace"] = []string{"n", "n2"}
+	key(m, tea.KeyLeft)
 	key(m, tea.KeyDown)
 	require.Equal(t, "n2", m.selectedNode().Ref)
 	next := fixture()
@@ -706,7 +716,6 @@ func TestReloadPreservesReferenceAndBlocksMissingTarget(t *testing.T) {
 
 func TestReloadRestoresMovedAndRenamedChild(t *testing.T) {
 	m, _ := setupModel(t)
-	key(m, tea.KeyEnter)
 	key(m, tea.KeyDown)
 	require.Equal(t, "a", m.selectedNode().Ref)
 	m.query = "Clearance"
@@ -726,7 +735,6 @@ func TestReloadRestoresMovedAndRenamedChild(t *testing.T) {
 
 func TestReloadAfterFailureRestoresReference(t *testing.T) {
 	m, _ := setupModel(t)
-	key(m, tea.KeyEnter)
 	key(m, tea.KeyDown)
 	require.Equal(t, "a", m.selectedNode().Ref)
 	m.deps.load = func(context.Context, *handlers.Handler) (*console.Snapshot, error) { return nil, errors.New("private") }

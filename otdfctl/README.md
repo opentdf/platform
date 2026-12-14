@@ -48,21 +48,29 @@ Launch with `otdfctl tui`, `otdfctl policy tui`, or `otdfctl interactive`
   changes before saving (best-effort across processes). Press `p` or `Ctrl+P`
   to switch profiles (blocked while a write applies).
 
-### Navigation, domains, and audits
+### Navigation, views, and audits
 
-Uses three panes (**DOMAINS**, tree, **DETAILS & LINKS**) at `>= 90` columns
-(focused pane below 90) across 10 domains: **Namespaces**, **Attributes**,
-**Values**, **Subject mappings**, **Conditions**, **Actions**, **Key access
-servers** (KAS), **Keys**, **Providers** (config redacted), and **Audit**.
+Uses three panes (sidebar, active view, and **DETAILS & RELATIONSHIPS**) on
+wide terminals, or the focused pane on narrow terminals. Navigation groups
+views into three sections:
+
+- **POLICY:** **Policy Tree** (default namespace → attribute → value
+  hierarchy), **Subject Mappings**, **Conditions**, and **Actions**.
+- **KEY MANAGEMENT:** **KAS & Keys** (expandable, including rotated, unmapped,
+  and global base keys) and **Providers** (config redacted).
+- **TOOLS:** **Access Tester** (open with `Enter` or global `t`) and **Audit**.
+
+**DETAILS & RELATIONSHIPS** shows item details, parent/child and related links,
+direct versus parent-level key assignments, and contextual shortcuts.
 
 | Keys | Action |
 | --- | --- |
-| `↑`/`↓`, `j`/`k`, `PgUp`/`PgDn` | Move selection or scroll |
+| `↑`/`↓`, `j`/`k`, `PgUp`/`PgDn` | Move selection or scroll (`k` moves up) |
 | `Tab`/`Shift+Tab`, `Ctrl+U`/`Ctrl+D` | Switch panes / scroll details or forms |
-| `Enter`/`→`, `←`, `Backspace` | Expand or follow link / collapse or go back |
-| `/`, `R`, `?`, `p`/`Ctrl+P`, `q`/`Esc` | Filter domain, refresh, help, profiles, quit/cancel |
+| `Enter`/`→`, `←`, `Backspace` | Expand, open **Access Tester**, or follow link / collapse or go back |
+| `/`, `R`, `?`, `p`/`Ctrl+P`, `q`/`Esc` | Filter view, refresh, help, profiles, quit/cancel |
 | `D` | Delete a subject mapping or an unused condition set |
-| `c`/`u`, `a`/`d`, `r`, `t` | Create/update, assign/remove key, rotate key, test decision |
+| `c`/`n`, `u`/`e`, `a`/`d`, `r`, `t` | Create, update, assign/remove key (`a`/`d`), rotate key, open **Access Tester** |
 
 **Audit** flags values without subject mappings, condition sets unused by
 subject or dynamic value mappings, and active keys without direct policy

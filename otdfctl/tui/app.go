@@ -79,61 +79,63 @@ const (
 	focusDetails
 )
 
-var domains = []string{"namespace", "attribute", "value", "mapping", "condition", "action", "kas", "key", "provider", "audit"}
-var domainLabels = []string{"Namespaces", "Attributes", "Values", "Subject mappings", "Conditions", "Actions", "Key access servers", "Keys", "Providers", "Audit"}
+var domains = []string{"namespace", "mapping", "condition", "action", "kas", "provider", "tester", "audit"}
+var domainLabels = []string{"Policy Tree", "Subject Mappings", "Conditions", "Actions", "KAS & Keys", "Providers", "Access Tester", "Audit"}
 var createKinds = []string{"namespace", "attribute", "value", "mapping", "condition", "key"}
 var createLabels = []string{"Namespace", "Attribute", "Value", "Subject mapping", "Condition", "Key (select a key access server first)"}
 
 type model struct {
-	root                        context.Context
-	connector                   console.Connector
-	deps                        dependencies
-	pool                        *sessionPool
-	ctx                         context.Context
-	cancel                      context.CancelFunc
-	gen                         uint64
-	lease                       *sessionLease
-	width, height               int
-	mode                        mode
-	focus                       focus
-	profiles                    []string
-	profilesLoaded              bool
-	profileIndex                int
-	autoPreferred               bool
-	selectedProfile             string
-	login                       bool
-	clientID                    string
-	status                      string
-	loading                     bool
-	snapshot                    *console.Snapshot
-	domain                      int
-	treeIndex, treeOffset       int
-	domainOffset                int
-	detailIndex, detailOffset   int
-	detailManual                bool
-	expanded                    map[string]bool
-	query, searchDraft          string
-	history                     []location
-	createIndex                 int
-	editor                      editor
-	editorID                    uint64
-	applying                    bool
-	decisionFields              [3]string
-	decisionField               int
-	results                     []string
-	resultOffset                int
-	modalOffset                 int
-	previewText                 string
-	previewControls             []string
-	previewWidth, previewOffset int
-	previewSeen                 []bool
-	reloadRef                   string
-	selectionLost               bool
+	root                         context.Context
+	connector                    console.Connector
+	deps                         dependencies
+	pool                         *sessionPool
+	ctx                          context.Context
+	cancel                       context.CancelFunc
+	gen                          uint64
+	lease                        *sessionLease
+	width, height                int
+	mode                         mode
+	focus                        focus
+	profiles                     []string
+	profilesLoaded               bool
+	profileIndex                 int
+	autoPreferred                bool
+	selectedProfile              string
+	login                        bool
+	clientID                     string
+	status                       string
+	transientNotice, priorNotice string
+	loading                      bool
+	snapshot                     *console.Snapshot
+	domain                       int
+	treeIndex, treeOffset        int
+	domainOffset                 int
+	detailIndex, detailOffset    int
+	detailManual                 bool
+	expanded                     map[string]bool
+	query, searchDraft           string
+	history                      []location
+	createIndex                  int
+	editor                       editor
+	editorID                     uint64
+	applying                     bool
+	decisionFields               [3]string
+	decisionField                int
+	results                      []string
+	resultOffset                 int
+	modalOffset                  int
+	previewText                  string
+	previewControls              []string
+	previewWidth, previewOffset  int
+	previewSeen                  []bool
+	reloadRef                    string
+	selectionLost                bool
 }
 
 type location struct {
 	domain int
 	ref    string
+	query  string
 }
 type profilesMsg struct {
 	gen       uint64
@@ -185,10 +187,12 @@ func (m *model) reset(stop bool) {
 	m.editor = nil
 	m.editorID++
 	m.results = nil
+	m.transientNotice, m.priorNotice = "", ""
 	m.clientID = ""
 	m.decisionFields = [3]string{}
 	m.query, m.searchDraft = "", ""
 	m.history = nil
+	m.domain, m.domainOffset, m.focus = 0, 0, focusTree
 	m.expanded = make(map[string]bool)
 	m.treeIndex, m.treeOffset, m.detailIndex, m.detailOffset = 0, 0, 0, 0
 	m.detailManual = false
@@ -314,34 +318,26 @@ func (m *model) updateEditor(msg tea.Msg) tea.Cmd {
 	return wrapEditor(cmd, m.gen, m.editorID)
 }
 func (m *model) startEditor(op string) tea.Cmd {
-	if m.lease == nil || m.snapshot == nil || m.loading {
-		m.status = "Inventory is not ready."
-		return nil
-	}
-	if len(m.snapshot.Warnings) != 0 {
-		m.status = "Writes are disabled while inventory is incomplete."
-		return nil
-	}
-	if m.selectionLost {
-		m.status = "The selected item is no longer available. Select an item first."
+	if reason := m.writeBlock(); reason != "" {
+		m.operationNotice(reason)
 		return nil
 	}
 	n := m.selectedNode()
 	if op != "create:" && !strings.HasPrefix(op, "create:") && n == nil {
-		m.status = "Select an item first."
+		m.operationNotice("Select an item first.")
 		return nil
 	}
 	e, err := m.deps.newEditor(op, n, m.snapshot)
 	if err != nil || e == nil {
-		m.status = "This operation is not available for the selected item."
-		if op == "create:key" {
-			m.status = "Select a key access server before creating a key."
-		}
-		if op == "delete" {
-			m.status = "Select a subject mapping or an unused condition set to delete."
-		}
-		if op == "rotate" {
-			m.status = "Select an active key with complete inventory to rotate."
+		switch op {
+		case "create:key":
+			m.operationNotice("Select a key access server before creating a key.")
+		case "delete":
+			m.operationNotice("Select a subject mapping or an unused condition set to delete.")
+		case "rotate":
+			m.operationNotice("Select an active key with complete inventory to rotate.")
+		default:
+			m.operationNotice("This operation is not available for the selected item.")
 		}
 		return nil
 	}
@@ -454,7 +450,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if len(v.snapshot.Warnings) > 0 {
 			m.status = "Inventory is incomplete; writes are disabled."
 		} else if m.selectionLost {
-			m.status = "The selected item is no longer available. Select an item first."
+			m.status = lostSelectionNotice
 		} else if m.status != "Operation failed. Refresh to check the current inventory." {
 			m.status = ""
 		}

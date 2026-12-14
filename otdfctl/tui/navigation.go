@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"strings"
 	"unicode"
 
@@ -15,48 +16,104 @@ type treeRow struct {
 	open        bool
 }
 
+func domainForKind(kind string) int {
+	switch kind {
+	case "attribute", "value":
+		kind = "namespace"
+	case "key":
+		kind = "kas"
+	}
+	return slices.Index(domains, kind)
+}
+
 func (m *model) rows() []treeRow {
 	if m.snapshot == nil || m.domain < 0 || m.domain >= len(domains) {
 		return nil
 	}
-	nodes := m.snapshot.Nodes
+	domain := domains[m.domain]
+	kinds := []string{domain}
+	switch domain {
+	case "namespace":
+		kinds = append(kinds, "attribute", "value")
+	case "kas":
+		kinds = append(kinds, "key")
+	}
 	query := strings.ToLower(strings.TrimSpace(m.query))
 	var rows []treeRow
-	// The path guard also makes malformed/cyclic snapshots safe to browse.
-	var visit func(string, int, map[string]bool) ([]treeRow, bool)
-	visit = func(ref string, depth int, path map[string]bool) ([]treeRow, bool) {
-		n := nodes[ref]
-		if n == nil || path[ref] {
-			return nil, false
-		}
-		path[ref] = true
-		defer delete(path, ref)
-		var children []treeRow
-		childMatches := false
-		for _, child := range n.Children {
-			sub, matches := visit(child, depth+1, path)
-			childMatches = childMatches || matches
-			if query != "" || m.expanded[ref] {
-				children = append(children, sub...)
-			}
-		}
-		matches := query == "" || strings.Contains(strings.ToLower(n.Label+" "+n.FQN+" "+n.Kind+" "+n.ID), query) || childMatches
-		if !matches {
-			return nil, false
-		}
-		return append([]treeRow{{ref, depth, len(n.Children) > 0, m.expanded[ref] || query != ""}}, children...), true
-	}
+	// Roots indexes every kind, including children. Mark even hidden descendants
+	// visited so only genuinely disconnected subtrees become fallback roots.
 	seen := make(map[string]bool)
-	for _, ref := range m.snapshot.Roots[domains[m.domain]] {
-		if seen[ref] {
-			continue
+	var visit func(string, int, bool)
+	visit = func(ref string, depth int, visible bool) {
+		n := m.snapshot.Nodes[ref]
+		if n == nil || seen[ref] {
+			return
 		}
 		seen[ref] = true
-		sub, _ := visit(ref, 0, make(map[string]bool))
-		rows = append(rows, sub...)
+		open, set := m.expanded[ref]
+		if !set {
+			open = n.Kind == "namespace" || n.Kind == "kas"
+		}
+		open = open || query != ""
+		index := len(rows)
+		if visible {
+			rows = append(rows, treeRow{ref, depth, len(n.Children) > 0, open})
+		}
+		for _, child := range n.Children {
+			visit(child, depth+1, visible && open)
+		}
+		// Retain ancestors of matches without changing the stored expansion state.
+		if query != "" && len(rows) == index+1 && !matchesTreeQuery(n, query) {
+			rows = rows[:index]
+		}
+	}
+	for _, kind := range kinds {
+		for _, ref := range m.snapshot.Roots[kind] {
+			visit(ref, 0, true)
+		}
 	}
 	return rows
 }
+
+func matchesTreeQuery(n *console.Node, query string) bool {
+	// Never let filtering expose credentials, paths or queries hidden by the view.
+	fields := []string{rowName(n), n.FQN, n.Kind, n.ID, n.KID}
+	if n.KASURI != "" {
+		fields = append(fields, safeEndpoint(n.KASURI))
+	}
+	return strings.Contains(strings.ToLower(strings.Join(fields, " ")), query)
+}
+
+// A filtered tree retains ancestors for context, but actions should target
+// the first row that actually matched, never its nonmatching parent.
+func (m *model) applySearch() {
+	m.clearOperationNotice()
+	m.query, m.mode = m.searchDraft, modeBrowse
+	m.treeIndex, m.treeOffset = -1, 0
+	m.detailIndex, m.detailOffset, m.detailManual = 0, 0, false
+	if m.selectionLost {
+		return
+	}
+	query := strings.ToLower(strings.TrimSpace(m.query))
+	for i, row := range m.rows() {
+		if query == "" || matchesTreeQuery(m.snapshot.Nodes[row.ref], query) {
+			m.treeIndex = i
+			break
+		}
+	}
+	if m.focus == focusDetails {
+		m.enterDetails()
+	}
+}
+
+func (m *model) setFocus(next focus) {
+	m.clearOperationNotice()
+	m.focus = next
+	if next == focusDetails {
+		m.enterDetails()
+	}
+}
+
 func (m *model) selectedNode() *console.Node {
 	rows := m.rows()
 	if m.snapshot == nil || m.treeIndex < 0 || m.treeIndex >= len(rows) {
@@ -64,21 +121,7 @@ func (m *model) selectedNode() *console.Node {
 	}
 	return m.snapshot.Nodes[rows[m.treeIndex].ref]
 }
-func (m *model) links() []string {
-	n := m.selectedNode()
-	if n == nil {
-		return nil
-	}
-	var links []string
-	seen := make(map[string]bool)
-	for _, ref := range n.Links {
-		if !seen[ref] && m.snapshot.Nodes[ref] != nil {
-			seen[ref] = true
-			links = append(links, ref)
-		}
-	}
-	return links
-}
+func (m *model) links() []string { return m.relationshipRefs() }
 func (m *model) clampSelection() {
 	rows := m.rows()
 	if m.treeIndex >= 0 {
@@ -88,10 +131,12 @@ func (m *model) clampSelection() {
 }
 func clamp(n, low, high int) int { return min(max(n, low), high) }
 func (m *model) changeDomain(index int) {
+	m.clearOperationNotice()
+	m.clearLostSelection()
 	m.domain = clamp(index, 0, len(domains)-1)
 	m.treeIndex, m.treeOffset, m.detailIndex, m.detailOffset = 0, 0, 0, 0
 	m.detailManual = false
-	m.selectionLost, m.reloadRef = false, ""
+	m.reloadRef = ""
 	m.query = ""
 }
 func (m *model) selectRef(ref string) bool {
@@ -110,6 +155,10 @@ func (m *model) selectRef(ref string) bool {
 func (m *model) restoreSelection(ref string) {
 	n := m.snapshot.Nodes[ref]
 	if n != nil {
+		if m.selectRef(ref) {
+			m.selectionLost = false
+			return
+		}
 		seen := make(map[string]bool)
 		for parent := n.Parent; parent != "" && !seen[parent]; {
 			seen[parent] = true
@@ -143,53 +192,30 @@ func (m *model) goTo(ref string, push bool) {
 	if n == nil {
 		return
 	}
-	domain := -1
-	for i, kind := range domains {
-		if kind == n.Kind {
-			domain = i
-			break
-		}
-	}
+	domain := domainForKind(n.Kind)
 	if domain < 0 {
 		return
 	}
 	if push {
 		if current := m.selectedNode(); current != nil {
-			m.history = append(m.history, location{m.domain, current.Ref})
+			m.history = append(m.history, location{m.domain, current.Ref, m.query})
 		}
 	}
 	m.changeDomain(domain)
-	// Kind roots contain all nodes, but expanding parents also preserves a
-	// useful hierarchy when the target appears beneath a root.
-	visited := make(map[string]bool)
-	for parent := n.Parent; parent != "" && !visited[parent]; {
-		visited[parent] = true
-		m.expanded[parent] = true
-		p := m.snapshot.Nodes[parent]
-		if p == nil {
-			break
-		}
-		parent = p.Parent
-	}
-	m.selectRef(ref)
-	m.focus = focusTree
+	m.restoreSelection(ref)
+	m.setFocus(focusTree)
 }
 func (m *model) goBack() {
-	if len(m.history) == 0 {
+	m.clearOperationNotice()
+	if len(m.history) == 0 || m.snapshot == nil {
 		return
 	}
 	loc := m.history[len(m.history)-1]
 	m.history = m.history[:len(m.history)-1]
 	m.changeDomain(loc.domain)
-	if m.snapshot != nil {
-		seen := make(map[string]bool)
-		for n := m.snapshot.Nodes[loc.ref]; n != nil && n.Parent != "" && !seen[n.Parent]; n = m.snapshot.Nodes[n.Parent] {
-			seen[n.Parent] = true
-			m.expanded[n.Parent] = true
-		}
-	}
-	m.selectRef(loc.ref)
-	m.focus = focusTree
+	m.query = loc.query
+	m.restoreSelection(loc.ref)
+	m.setFocus(focusTree)
 }
 func editText(value string, key tea.KeyMsg) string {
 	switch key.Type {
@@ -287,10 +313,7 @@ func (m *model) handleKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "esc":
 			m.searchDraft, m.mode = "", modeBrowse
 		case "enter":
-			m.query, m.mode, m.treeIndex, m.treeOffset = m.searchDraft, modeBrowse, 0, 0
-			if m.selectionLost {
-				m.treeIndex = -1
-			}
+			m.applySearch()
 		default:
 			m.searchDraft = editText(m.searchDraft, key)
 		}
@@ -408,19 +431,26 @@ func (m *model) handleKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "R":
 			m.status = "Refreshing inventory…"
 			return m, m.reload()
-		case "c":
-			if m.selectionLost {
-				m.status = "The selected item is no longer available. Select an item first."
+		case "c", "n":
+			if reason := m.writeBlock(); reason != "" {
+				m.operationNotice(reason)
 				break
 			}
 			m.createIndex, m.mode = 0, modeCreate
+			target := domains[m.domain]
+			if n := m.selectedNode(); n != nil {
+				target = n.Kind
+			}
+			if target == "kas" {
+				target = "key"
+			}
 			for i, kind := range createKinds {
-				if kind == domains[m.domain] || (kind == "key" && domains[m.domain] == "kas") {
+				if kind == target {
 					m.createIndex = i
 					break
 				}
 			}
-		case "u":
+		case "u", "e":
 			return m, m.startEditor("update")
 		case "a":
 			return m, m.startEditor("assign")
@@ -431,13 +461,11 @@ func (m *model) handleKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "r":
 			return m, m.startEditor("rotate")
 		case "t":
-			if m.snapshot != nil && !m.loading {
-				m.mode, m.status, m.decisionField = modeDecision, "", 0
-			}
+			m.openTester()
 		case "tab":
-			m.focus = (m.focus + 1) % 3
+			m.setFocus((m.focus + 1) % 3)
 		case "shift+tab":
-			m.focus = (m.focus + 2) % 3
+			m.setFocus((m.focus + 2) % 3)
 		case "backspace":
 			m.goBack()
 		case "up", "k":
@@ -450,37 +478,45 @@ func (m *model) handleKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.moveSelection(max(1, m.height-6))
 		case "ctrl+u":
 			if m.focus == focusDetails {
+				m.clearOperationNotice()
 				m.scrollDetails(-1)
 			}
 		case "ctrl+d":
 			if m.focus == focusDetails {
+				m.clearOperationNotice()
 				m.scrollDetails(1)
 			}
 		case "left":
+			m.clearOperationNotice()
 			if m.focus == focusTree {
-				if n := m.selectedNode(); n != nil && m.expanded[n.Ref] {
-					m.expanded[n.Ref] = false
+				if row, ok := m.selectedBranch(); ok && row.open {
+					m.expanded[row.ref] = false
 					m.clampSelection()
 				} else {
 					m.goBack()
 				}
 			} else {
-				m.focus = focus((int(m.focus) + 2) % 3)
+				m.setFocus((m.focus + 2) % 3)
 			}
 		case "right", "enter":
+			m.clearOperationNotice()
+			if k == "enter" && domains[m.domain] == "tester" && m.focus != focusDetails {
+				m.openTester()
+				break
+			}
 			switch m.focus {
 			case focusDomains:
-				m.focus = focusTree
+				m.setFocus(focusTree)
 			case focusTree:
-				if n := m.selectedNode(); n != nil && len(n.Children) > 0 {
-					m.expanded[n.Ref] = !m.expanded[n.Ref]
+				if row, ok := m.selectedBranch(); ok {
+					m.expanded[row.ref] = !row.open
 					m.clampSelection()
 				} else {
-					m.focus = focusDetails
+					m.setFocus(focusDetails)
 				}
 			case focusDetails:
 				links := m.links()
-				if m.detailIndex < len(links) {
+				if m.detailIndex >= 0 && m.detailIndex < len(links) {
 					m.goTo(links[m.detailIndex], true)
 				}
 			}
@@ -488,25 +524,36 @@ func (m *model) handleKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	return m, nil
 }
+func (m *model) selectedBranch() (treeRow, bool) {
+	rows := m.rows()
+	if m.treeIndex < 0 || m.treeIndex >= len(rows) {
+		return treeRow{}, false
+	}
+	row := rows[m.treeIndex]
+	return row, row.hasChildren && strings.TrimSpace(m.query) == ""
+}
+
 func (m *model) moveSelection(delta int) {
+	m.clearOperationNotice()
 	switch m.focus {
 	case focusDomains:
-		m.changeDomain(m.domain + delta)
+		if next := clamp(m.domain+delta, 0, len(domains)-1); next != m.domain {
+			m.changeDomain(next)
+		}
 	case focusTree:
-		m.treeIndex = clamp(m.treeIndex+delta, 0, max(0, len(m.rows())-1))
-		if len(m.rows()) > 0 {
-			if m.selectionLost {
-				m.status = ""
-			}
-			m.selectionLost = false
+		count := len(m.rows())
+		m.treeIndex = clamp(m.treeIndex+delta, 0, max(0, count-1))
+		if count > 0 {
+			m.clearLostSelection()
 		}
 		m.detailIndex, m.detailOffset = 0, 0
 		m.detailManual = false
 	case focusDetails:
-		if len(m.links()) == 0 {
+		count := len(m.links())
+		if count == 0 {
 			m.scrollDetails(delta)
 		} else {
-			m.detailIndex = clamp(m.detailIndex+delta, 0, len(m.links())-1)
+			m.detailIndex = clamp(m.detailIndex+delta, 0, count-1)
 			m.detailManual = false
 		}
 	}

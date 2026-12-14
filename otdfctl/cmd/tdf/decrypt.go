@@ -116,6 +116,7 @@ func decryptRun(cmd *cobra.Command, args []string) {
 }
 
 func InitDecryptCommand() {
+	decryptDoc.PreRunE = validateDecryptFlags
 	decryptDoc.Flags().StringP(
 		decryptDoc.GetDocFlag("out").Name,
 		decryptDoc.GetDocFlag("out").Shorthand,
@@ -168,6 +169,18 @@ func InitDecryptCommand() {
 	)
 
 	decryptDoc.GroupID = TDF
+}
+
+func validateDecryptFlags(cmd *cobra.Command, _ []string) error {
+	const flag = "with-assertion-verification-keys"
+	path, err := cmd.Flags().GetString(flag)
+	if err != nil {
+		return err
+	}
+	if cmd.Flags().Changed(flag) && path == "" {
+		return errors.New("--with-assertion-verification-keys requires a non-empty path")
+	}
+	return nil
 }
 
 func assertionCheckFlags(cmd *cobra.Command) (bool, bool) {

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"strings"
 
 	"github.com/opentdf/platform/lib/ocrypto"
@@ -223,7 +224,9 @@ func (h Handler) Decrypt(ctx context.Context, out io.Writer, in io.ReadSeeker, o
 		return formatDecryptError(ctx, r.Obligations, err)
 	}
 	if disableAssertionVerification && !o.DisableAssertionCheck && len(r.Manifest().Assertions) > 0 {
-		slog.WarnContext(ctx, "assertion verification skipped: no verification keys configured; assertion contents are untrusted")
+		// This is a security warning, not a diagnostic log: it must remain
+		// visible even when the caller filters warning-level logs.
+		_, _ = fmt.Fprintln(os.Stderr, "warning: assertion verification skipped: no verification keys configured; assertion contents are untrusted")
 	}
 	if o.RangeLimit != nil {
 		if *o.RangeLimit == 0 {

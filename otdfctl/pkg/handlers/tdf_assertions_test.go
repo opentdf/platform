@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -140,9 +141,8 @@ func editAssertionTestTDF(t *testing.T, source []byte, entry string, edit func([
 }
 
 func TestDecryptAssertionVerificationPolicy(t *testing.T) {
-	var logs bytes.Buffer
 	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	slog.SetDefault(slog.New(slog.NewTextHandler(&bytes.Buffer{}, &slog.HandlerOptions{Level: slog.LevelError})))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 	h, kasKey := newAssertionTestHandler(t)
 	assertion := sdk.AssertionConfig{
@@ -202,12 +202,23 @@ func TestDecryptAssertionVerificationPolicy(t *testing.T) {
 		{name: "no assertions no warning", data: noAssertions},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			logs.Reset()
+			stderr, writer, err := os.Pipe()
+			require.NoError(t, err)
+			previousStderr := os.Stderr
+			os.Stderr = writer
+			t.Cleanup(func() {
+				os.Stderr = previousStderr
+				_ = writer.Close()
+				_ = stderr.Close()
+			})
 			var out bytes.Buffer
 			if tc.opts.KASAllowList == nil {
 				tc.opts.KASAllowList = []string{kasKey.GetKasUri()}
 			}
-			err := h.Decrypt(t.Context(), &out, bytes.NewReader(tc.data), tc.opts)
+			err = h.Decrypt(t.Context(), &out, bytes.NewReader(tc.data), tc.opts)
+			require.NoError(t, writer.Close())
+			logs, readErr := io.ReadAll(stderr)
+			require.NoError(t, readErr)
 			if tc.wantError {
 				require.Error(t, err)
 				assert.Empty(t, out.String(), "failed verification must not release plaintext")
@@ -215,10 +226,10 @@ func TestDecryptAssertionVerificationPolicy(t *testing.T) {
 				require.NoError(t, err)
 				assert.Equal(t, "assertion test plaintext", out.String())
 			}
-			warnings := strings.Count(logs.String(), "assertion verification skipped")
+			warnings := strings.Count(string(logs), "assertion verification skipped")
 			if tc.wantWarning {
 				assert.Equal(t, 1, warnings)
-				assert.Contains(t, logs.String(), "assertion contents are untrusted")
+				assert.Contains(t, string(logs), "assertion contents are untrusted")
 			} else {
 				assert.Zero(t, warnings)
 			}

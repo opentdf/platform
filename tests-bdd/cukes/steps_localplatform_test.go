@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"gopkg.in/yaml.v2"
@@ -150,23 +151,29 @@ func TestNewScenarioContext_StatelessReuseOnlyWhenPlatformReady(t *testing.T) {
 	suite := CreatePlatformCukesContext(slog.Default(), slog.Default(), slog.Default())
 	ctx := t.Context()
 
-	first := suite.newScenarioContext(ctx, nil, false, true)
-	if !first.FirstScenario {
-		t.Fatalf("expected first scenario to have FirstScenario=true")
-	}
+	first := suite.newScenarioContext(nil, false, true)
 	if first.ScenarioOptions.PlatformReady {
 		t.Fatalf("expected first scenario to start with PlatformReady=false")
 	}
+	if first.ScenarioOptions.PlatformPort != 0 || first.ScenarioOptions.PlatformEndpoint != "" {
+		t.Fatalf("expected lazy platform port allocation before commonLocalPlatform, got port=%d endpoint=%q",
+			first.ScenarioOptions.PlatformPort, first.ScenarioOptions.PlatformEndpoint)
+	}
 	first.ScenarioOptions.LDAPPort = 38901
+	ensurePlatformPort(ctx, first.ScenarioOptions)
+	if first.ScenarioOptions.PlatformPort == 0 || first.ScenarioOptions.PlatformEndpoint == "" {
+		t.Fatalf("expected ensurePlatformPort to populate port and endpoint")
+	}
 
 	// If scenario 1 fails before PlatformReady becomes true, scenario 2 must not
 	// reuse the failed platform port/DB/realm, while still preserving LDAPPort.
-	afterFailure := suite.newScenarioContext(ctx, first, true, true)
-	if !afterFailure.FirstScenario {
-		t.Errorf("expected FirstScenario=true after failed startup")
-	}
+	afterFailure := suite.newScenarioContext(first, true, true)
 	if afterFailure.ScenarioOptions.PlatformReady {
 		t.Errorf("expected PlatformReady=false after failed startup")
+	}
+	if afterFailure.ScenarioOptions.PlatformPort != 0 || afterFailure.ScenarioOptions.PlatformEndpoint != "" {
+		t.Errorf("expected fresh lazy port after failed startup, got port=%d endpoint=%q",
+			afterFailure.ScenarioOptions.PlatformPort, afterFailure.ScenarioOptions.PlatformEndpoint)
 	}
 	if afterFailure.ScenarioOptions.DatabaseName == first.ScenarioOptions.DatabaseName {
 		t.Errorf("expected fresh DatabaseName after failed startup, got %q", afterFailure.ScenarioOptions.DatabaseName)
@@ -179,16 +186,17 @@ func TestNewScenarioContext_StatelessReuseOnlyWhenPlatformReady(t *testing.T) {
 	}
 
 	// Once startup succeeds (PlatformReady=true), subsequent @stateless scenarios reuse it.
+	ensurePlatformPort(ctx, afterFailure.ScenarioOptions)
 	afterFailure.ScenarioOptions.PlatformReady = true
-	reused := suite.newScenarioContext(ctx, afterFailure, true, true)
-	if reused.FirstScenario {
-		t.Errorf("expected FirstScenario=false when reusing ready stateless platform")
-	}
+	reused := suite.newScenarioContext(afterFailure, true, true)
 	if !reused.ScenarioOptions.PlatformReady {
 		t.Errorf("expected PlatformReady=true when reusing ready stateless platform")
 	}
 	if reused.ScenarioOptions.PlatformPort != afterFailure.ScenarioOptions.PlatformPort {
 		t.Errorf("PlatformPort = %d, want %d", reused.ScenarioOptions.PlatformPort, afterFailure.ScenarioOptions.PlatformPort)
+	}
+	if reused.ScenarioOptions.PlatformEndpoint != afterFailure.ScenarioOptions.PlatformEndpoint {
+		t.Errorf("PlatformEndpoint = %q, want %q", reused.ScenarioOptions.PlatformEndpoint, afterFailure.ScenarioOptions.PlatformEndpoint)
 	}
 	if reused.ScenarioOptions.DatabaseName != afterFailure.ScenarioOptions.DatabaseName {
 		t.Errorf("DatabaseName = %q, want %q", reused.ScenarioOptions.DatabaseName, afterFailure.ScenarioOptions.DatabaseName)
@@ -198,5 +206,42 @@ func TestNewScenarioContext_StatelessReuseOnlyWhenPlatformReady(t *testing.T) {
 	}
 	if reused.ScenarioOptions.LDAPPort != 38901 {
 		t.Errorf("LDAPPort = %d, want 38901", reused.ScenarioOptions.LDAPPort)
+	}
+}
+
+func TestOpenPort_NonEphemeralDistinctAndSkipsOccupied(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	seen := make(map[int]bool)
+	for range 10 {
+		port := openPort(ctx)
+		if port < hostPortRangeStart || port >= hostPortRangeStart+hostPortRangeSize {
+			t.Errorf("openPort returned %d, want in [%d, %d) (outside Linux/Docker 32768+ ephemeral range)",
+				port, hostPortRangeStart, hostPortRangeStart+hostPortRangeSize)
+		}
+		if seen[port] {
+			t.Errorf("openPort returned duplicate port %d across consecutive calls", port)
+		}
+		seen[port] = true
+	}
+
+	// Verify openPortFrom skips an already-occupied port at the cursor.
+	var cursor atomic.Uint64
+	occupied := openPortFrom(ctx, &cursor)
+	lc := &net.ListenConfig{}
+	listener, err := lc.Listen(ctx, "tcp", net.JoinHostPort("", strconv.Itoa(occupied)))
+	if err != nil {
+		t.Fatalf("listen on %d: %v", occupied, err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+
+	cursor.Store(uint64(occupied - hostPortRangeStart))
+	got := openPortFrom(ctx, &cursor)
+	if got == occupied {
+		t.Errorf("openPortFrom returned already-bound port %d", occupied)
+	}
+	if got < hostPortRangeStart || got >= hostPortRangeStart+hostPortRangeSize {
+		t.Errorf("openPortFrom returned %d, want in [%d, %d)", got, hostPortRangeStart, hostPortRangeStart+hostPortRangeSize)
 	}
 }

@@ -147,6 +147,15 @@ func reattachSharedPlatform(ctx context.Context, scenarioContext *PlatformScenar
 	return nil
 }
 
+func ensurePlatformPort(ctx context.Context, scenarioOptions *LocalDevScenarioOptions) {
+	if scenarioOptions.PlatformPort == 0 {
+		scenarioOptions.PlatformPort = openPort(ctx)
+	}
+	if scenarioOptions.PlatformEndpoint == "" {
+		scenarioOptions.PlatformEndpoint = "http://" + net.JoinHostPort("localhost", strconv.Itoa(scenarioOptions.PlatformPort))
+	}
+}
+
 func (s *LocalPlatformStepDefinitions) commonLocalPlatform(ctx context.Context, options *platformStartOptions) (context.Context, error) {
 	scenarioContext := GetPlatformScenarioContext(ctx)
 	logger := scenarioContext.TestSuiteContext.Logger
@@ -159,6 +168,10 @@ func (s *LocalPlatformStepDefinitions) commonLocalPlatform(ctx context.Context, 
 		return ctx, errors.New("failed to load local platform glue")
 	}
 	localPlatformOptions := localPlatformGlue.Options
+
+	// Allocate the host port lazily here (after Background steps such as LDAP
+	// containers have already bound their host ports) to avoid TOCTOU collisions.
+	ensurePlatformPort(ctx, scenarioContext.ScenarioOptions)
 
 	logger.Debug("creating scenario scoped platform db")
 	pgConfig, err := pgxpool.ParseConfig(fmt.Sprintf("postgres://postgres:changeme@localhost:%d/%s?sslmode=prefer", localPlatformOptions.postgresPort, "postgres"))
@@ -188,7 +201,7 @@ func (s *LocalPlatformStepDefinitions) commonLocalPlatform(ctx context.Context, 
 		return ctx, err
 	}
 
-	platformEndpoint := fmt.Sprintf("http://localhost:%d", scenarioContext.ScenarioOptions.PlatformPort)
+	platformEndpoint := scenarioContext.ScenarioOptions.PlatformEndpoint
 
 	var platformDockerCompose tc.ComposeStack
 	platformReady := false

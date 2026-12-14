@@ -2,6 +2,8 @@ package cukes
 
 import (
 	"context"
+	cryptorand "crypto/rand"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +17,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/cucumber/godog"
 	"github.com/google/uuid"
@@ -26,7 +29,18 @@ import (
 	tc "github.com/testcontainers/testcontainers-go/modules/compose"
 )
 
-const StatelessTag = "@stateless"
+const (
+	StatelessTag = "@stateless"
+
+	// Allocate host-side BDD ports from a dedicated non-ephemeral range so they
+	// do not collide with Docker's sequential dynamic port allocator (32768+)
+	// or with host outbound ephemeral sockets opened before docker compose up.
+	hostPortRangeStart = 18000
+	hostPortRangeSize  = 12000 // [18000, 29999]
+	hostPortMaxProbes  = 256
+)
+
+var nextHostPortOffset atomic.Uint64
 
 type PlatformTestSuiteContext struct {
 	PlatformGlue      *PlatformGlue
@@ -108,7 +122,7 @@ func (c *PlatformTestSuiteContext) InitializeScenario(scenarioContext *godog.Sce
 		if !ok {
 			return ctx, errors.New("platform glue is not of expected type LocalDevPlatformGlue")
 		}
-		platformScenarioContext = c.newScenarioContext(ctx, trackedScenarioContext, featureTracked, statelessFeature)
+		platformScenarioContext = c.newScenarioContext(trackedScenarioContext, featureTracked, statelessFeature)
 
 		c.FeatureTracker[sc.Uri] = platformScenarioContext
 		return context.WithValue(ctx, platformScenarioContextKey{}, platformScenarioContext), nil
@@ -157,7 +171,6 @@ func (c *PlatformTestSuiteContext) InitializeTestSuite(ctx *godog.TestSuiteConte
 }
 
 func (c *PlatformTestSuiteContext) newScenarioContext(
-	ctx context.Context,
 	trackedScenarioContext *PlatformScenarioContext,
 	featureTracked bool,
 	statelessFeature bool,
@@ -165,13 +178,13 @@ func (c *PlatformTestSuiteContext) newScenarioContext(
 	scenarioID := uuid.New().String()
 	// In @stateless mode, reuse the shared platform only if the previous
 	// scenario finished bringing it up. If startup failed, allocate a fresh
-	// port/DB/realm while preserving any already-started LDAP container.
+	// DB/realm (and pick a fresh host port lazily in commonLocalPlatform) while
+	// preserving any already-started LDAP container.
 	if featureTracked && statelessFeature && trackedScenarioContext != nil && trackedScenarioContext.ScenarioOptions.PlatformReady {
 		return &PlatformScenarioContext{
-			ID:            scenarioID,
-			FirstScenario: false,
-			Stateless:     statelessFeature,
-			objects:       make(map[string]interface{}),
+			ID:        scenarioID,
+			Stateless: statelessFeature,
+			objects:   make(map[string]interface{}),
 			ScenarioOptions: &LocalDevScenarioOptions{
 				DatabaseName:           trackedScenarioContext.ScenarioOptions.DatabaseName,
 				PlatformPort:           trackedScenarioContext.ScenarioOptions.PlatformPort,
@@ -189,18 +202,14 @@ func (c *PlatformTestSuiteContext) newScenarioContext(
 	if featureTracked && statelessFeature && trackedScenarioContext != nil {
 		ldapPort = trackedScenarioContext.ScenarioOptions.LDAPPort
 	}
-	platformPort := openPort(ctx)
 	platformDBName := strings.ReplaceAll("opentdf"+scenarioID, "-", "_")
 	return &PlatformScenarioContext{
-		ID:            scenarioID,
-		FirstScenario: true,
-		Stateless:     statelessFeature,
-		objects:       make(map[string]interface{}),
+		ID:        scenarioID,
+		Stateless: statelessFeature,
+		objects:   make(map[string]interface{}),
 		ScenarioOptions: &LocalDevScenarioOptions{
 			DatabaseName:           platformDBName,
-			PlatformPort:           platformPort,
 			KeycloakRealm:          scenarioID,
-			PlatformEndpoint:       fmt.Sprintf("http://localhost:%d", platformPort),
 			InsecureSkipVerifyConn: true,
 			LDAPPort:               ldapPort,
 			PlatformReady:          false,
@@ -214,7 +223,6 @@ type PlatformScenarioContext struct {
 	ID               string
 	ScenarioOptions  *LocalDevScenarioOptions
 	TestSuiteContext *PlatformTestSuiteContext
-	FirstScenario    bool
 	Stateless        bool
 	Scenario         *godog.Scenario
 	objects          map[string]interface{}
@@ -532,8 +540,30 @@ func LogComposeServices(c interface{}, logger *slog.Logger) {
 	}
 }
 
+func init() {
+	var seed [8]byte
+	if _, err := cryptorand.Read(seed[:]); err == nil {
+		nextHostPortOffset.Store(binary.LittleEndian.Uint64(seed[:]) % hostPortRangeSize)
+	}
+}
+
 func openPort(ctx context.Context) int {
+	return openPortFrom(ctx, &nextHostPortOffset)
+}
+
+func openPortFrom(ctx context.Context, cursor *atomic.Uint64) int {
 	lc := &net.ListenConfig{}
+	for range hostPortMaxProbes {
+		offset := (cursor.Add(1) - 1) % hostPortRangeSize
+		port := hostPortRangeStart + int(offset)
+		listener, err := lc.Listen(ctx, "tcp", net.JoinHostPort("", strconv.Itoa(port)))
+		if err != nil {
+			continue
+		}
+		_ = listener.Close()
+		return port
+	}
+
 	listener, err := lc.Listen(ctx, "tcp", ":0")
 	if err != nil {
 		log.Fatal(err)

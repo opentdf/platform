@@ -32,8 +32,7 @@ func decryptRun(cmd *cobra.Command, args []string) {
 	defer h.Close()
 
 	output := c.Flags.GetOptionalString("out")
-	disableAssertionVerification := c.Flags.GetOptionalBool("no-verify-assertions")
-	enableAssertionVerification := cmd.Flags().Changed("no-verify-assertions") && !disableAssertionVerification
+	disableAssertionVerification, enableAssertionVerification := assertionCheckFlags(cmd)
 	sessionKeyAlgStr := c.Flags.GetOptionalString("session-key-algorithm")
 	var sessionKeyAlgorithm ocrypto.KeyType
 	switch sessionKeyAlgStr {
@@ -169,4 +168,10 @@ func InitDecryptCommand() {
 	)
 
 	decryptDoc.GroupID = TDF
+}
+
+func assertionCheckFlags(cmd *cobra.Command) (bool, bool) {
+	disable, _ := cmd.Flags().GetBool("no-verify-assertions")
+	enable := cmd.Flags().Changed("no-verify-assertions") && !disable
+	return disable, enable
 }

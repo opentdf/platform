@@ -52,6 +52,9 @@ func TestDecryptAssertionVerificationKeyErrors(t *testing.T) {
 	malformed := filepath.Join(dir, "malformed.json")
 	require.NoError(t, os.WriteFile(malformed, []byte("{not json"), 0o600))
 
+	nullFile := filepath.Join(dir, "null.json")
+	require.NoError(t, os.WriteFile(nullFile, []byte("null"), 0o600))
+
 	badKey := filepath.Join(dir, "bad-key.json")
 	require.NoError(t, os.WriteFile(badKey,
 		[]byte(`{"keys":{"assertion1":{"alg":"RS256","key":"not a pem block"}}}`), 0o600))
@@ -75,6 +78,11 @@ func TestDecryptAssertionVerificationKeyErrors(t *testing.T) {
 			name:    "malformed json",
 			file:    malformed,
 			wantMsg: "unable to unmarshal assertion verification keys json",
+		},
+		{
+			name:    "null json",
+			file:    nullFile,
+			wantMsg: "assertion verification keys file, reason=configuration-error: not a JSON object: null",
 		},
 		{
 			name:    "unusable key",
@@ -230,10 +238,14 @@ func TestReadAssertionVerificationKeysDefaultKey(t *testing.T) {
 		"missing algorithm":             map[string]string{"key": "secret"},
 		"unsupported algorithm":         map[string]string{"alg": "ES256", "key": publicPEM},
 		"missing key":                   map[string]string{"alg": "HS256"},
+		"empty HS256 secret":            map[string]string{"alg": "HS256", "key": ""},
 		"key that is not a JSON string": map[string]any{"alg": "HS256", "key": 7},
 		"HS256 key that is PEM text":    map[string]string{"alg": "HS256", "key": publicPEM},
 		"lowercase algorithm":           map[string]string{"alg": "rs256", "key": publicPEM},
 		"unsupported algorithm alone":   map[string]string{"alg": "ES256"},
+		"misspelled member names":       map[string]string{"algorithm": "HS256", "secret": "secret"},
+		"unknown extra member":          map[string]any{"alg": "HS256", "key": "secret", "extra": true},
+		"case-colliding members":        map[string]string{"alg": "HS256", "Alg": "HS256", "key": "secret"},
 	} {
 		t.Run("invalid default key: "+name, func(t *testing.T) {
 			path := writeKeysFile(t, map[string]any{"defaultKey": defaultKey})
@@ -252,12 +264,23 @@ func TestReadAssertionVerificationKeysMembers(t *testing.T) {
 	entry := map[string]string{"alg": "HS256", "key": "secret"}
 
 	for name, contents := range map[string]any{
+		"top-level null":         nil,
 		"misspelled default key": map[string]any{"default_key": entry},
 		"unknown member":         map[string]any{"keys": map[string]any{}, "extra": true},
 		"both spellings":         map[string]any{"defaultKey": entry, "DefaultKey": entry},
 		"HS256 per-id key that is PEM text": map[string]any{"keys": map[string]any{
 			"a": map[string]string{"alg": "HS256", "key": "-----BEGIN PUBLIC KEY-----\nMIIB\n-----END PUBLIC KEY-----\n"},
 		}},
+		"empty HS256 per-id secret": map[string]any{"keys": map[string]any{
+			"a": map[string]string{"alg": "HS256", "key": ""},
+		}},
+		"unknown member in per-id entry": map[string]any{"keys": map[string]any{
+			"a": map[string]any{"alg": "HS256", "key": "secret", "extra": true},
+		}},
+		"case-colliding members in per-id entry": map[string]any{"keys": map[string]any{
+			"a": map[string]string{"alg": "HS256", "key": "secret", "Key": "secret"},
+		}},
+		"null per-id entry":  map[string]any{"keys": map[string]any{"x": nil}},
 		"empty per-id entry": map[string]any{"keys": map[string]any{"x": map[string]any{}}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -271,14 +294,41 @@ func TestReadAssertionVerificationKeysMembers(t *testing.T) {
 		"DefaultKey":       map[string]any{"DefaultKey": entry},
 		"Keys":             map[string]any{"Keys": map[string]any{"a": entry}},
 		"empty defaultKey": map[string]any{"defaultKey": map[string]any{}},
+		"null defaultKey":  map[string]any{"defaultKey": nil},
+		"null keys":        map[string]any{"keys": nil},
 		"empty file":       map[string]any{},
 	} {
 		t.Run("accepted: "+name, func(t *testing.T) {
 			keys, err := readAssertionVerificationKeys(writeKeysFile(t, contents))
 			require.NoError(t, err)
-			if name == "empty defaultKey" || name == "empty file" {
+			if name == "empty defaultKey" || name == "null defaultKey" || name == "null keys" || name == "empty file" {
 				assert.True(t, keys.DefaultKey.IsEmpty(), "an empty defaultKey is absent, not invalid")
 			}
+		})
+	}
+}
+
+func TestEncryptRejectsInvalidHS256SigningKey(t *testing.T) {
+	for name, secret := range map[string]string{
+		"PEM text":     "-----BEGIN PUBLIC KEY-----\nMIIB\n-----END PUBLIC KEY-----\n",
+		"empty secret": "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			assertions, err := json.Marshal([]map[string]any{{
+				"id": "assertion1",
+				"signingKey": map[string]string{
+					"alg": "HS256",
+					"key": secret,
+				},
+			}})
+			require.NoError(t, err)
+
+			var out bytes.Buffer
+			err = Handler{}.Encrypt(t.Context(), &out, bytes.NewReader([]byte("plaintext")), EncryptOptions{
+				Assertions: string(assertions),
+			})
+			require.ErrorContains(t, err, "error with assertion signing key")
+			assert.Empty(t, out.Bytes())
 		})
 	}
 }

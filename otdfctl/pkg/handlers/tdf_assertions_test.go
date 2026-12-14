@@ -197,12 +197,16 @@ func TestDecryptAssertionVerificationPolicy(t *testing.T) {
 		{name: "changed assertion unchecked", data: changedAssertion, wantWarning: true},
 		{name: "changed assertion rejected", data: changedAssertion, opts: DecryptOptions{AssertionVerificationKeysFile: perID}, wantError: true},
 		{name: "payload integrity still enforced", data: changedPayload, wantError: true, wantWarning: true},
+		{name: "failed init does not warn", data: external, opts: DecryptOptions{KASAllowList: []string{"https://other.kas.invalid"}}, wantError: true},
+		{name: "out-of-range offset does not warn", data: external, opts: DecryptOptions{RangeOffset: 1 << 20}, wantError: true},
 		{name: "no assertions no warning", data: noAssertions},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			logs.Reset()
 			var out bytes.Buffer
-			tc.opts.KASAllowList = []string{kasKey.GetKasUri()}
+			if tc.opts.KASAllowList == nil {
+				tc.opts.KASAllowList = []string{kasKey.GetKasUri()}
+			}
 			err := h.Decrypt(t.Context(), &out, bytes.NewReader(tc.data), tc.opts)
 			if tc.wantError {
 				require.Error(t, err)

@@ -127,7 +127,7 @@ Each entry under `keys` verifies only the assertion whose `id` is exactly that n
 
 A `defaultKey` applies to every assertion without its own entry, including assertions bound with the payload key, such as the `system-metadata` assertion that Java writers add, so such files fail verification. To check only specific assertions with a configured key, list them under `keys` instead.
 
-When the file contains at least one key, each assertion is verified with its entry under `keys`, otherwise `defaultKey`, otherwise the payload key. Any other top-level member is an error. A key that cannot be used, including an HS256 key given as PEM text, is reported with `reason=configuration-error`. A missing, unreadable, zero-byte, or malformed file is also an error.
+When the file contains at least one key, each assertion is verified with its entry under `keys`, otherwise `defaultKey`, otherwise the payload key. Any unknown member at the top level or inside a key entry is an error. A key that cannot be used, including an empty HS256 secret or an HS256 key given as PEM text, is reported with `reason=configuration-error`. A missing, unreadable, zero-byte, `null`, or malformed file is also an error.
 
 If no verification keys file is provided, or its `keys` map is empty and it has no `defaultKey`, assertion verification is skipped. For a TDF containing assertions, `decrypt` warns on stderr that their contents are untrusted. This also skips assertion hash and payload-binding checks; payload integrity checks still run.
 

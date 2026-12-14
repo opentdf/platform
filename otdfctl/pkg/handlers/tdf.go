@@ -211,9 +211,6 @@ func (h Handler) Decrypt(ctx context.Context, out io.Writer, in io.ReadSeeker, o
 	if err != nil {
 		return err
 	}
-	if disableAssertionVerification && !o.DisableAssertionCheck && len(r.Manifest().Assertions) > 0 {
-		slog.WarnContext(ctx, "assertion verification skipped: no verification keys configured; assertion contents are untrusted")
-	}
 
 	if _, err := r.Seek(o.RangeOffset, io.SeekStart); err != nil {
 		return fmt.Errorf("offset %d is beyond the end of the payload: %w", o.RangeOffset, err)
@@ -224,6 +221,9 @@ func (h Handler) Decrypt(ctx context.Context, out io.Writer, in io.ReadSeeker, o
 	// no bytes, therefore succeeds only when the caller may read the TDF.
 	if err := r.Init(ctx); err != nil {
 		return formatDecryptError(ctx, r.Obligations, err)
+	}
+	if disableAssertionVerification && !o.DisableAssertionCheck && len(r.Manifest().Assertions) > 0 {
+		slog.WarnContext(ctx, "assertion verification skipped: no verification keys configured; assertion contents are untrusted")
 	}
 	if o.RangeLimit != nil {
 		if *o.RangeLimit == 0 {
@@ -316,8 +316,25 @@ func readAssertionVerificationKeys(path string) (sdk.AssertionVerificationKeys, 
 	if err := json.Unmarshal(data, &keys); err != nil {
 		return keys, fmt.Errorf("unable to unmarshal assertion verification keys json: %w", err)
 	}
-	if err := checkVerificationKeysMembers(data); err != nil {
+	rawKeys, rawDefaultKey, err := checkVerificationKeysMembers(data)
+	if err != nil {
 		return keys, fmt.Errorf("assertion verification keys file, reason=configuration-error: %w", err)
+	}
+	if len(rawKeys) > 0 {
+		var entries map[string]json.RawMessage
+		if err := json.Unmarshal(rawKeys, &entries); err != nil {
+			return keys, fmt.Errorf("assertion verification keys file, reason=configuration-error: keys is not a JSON object: %w", err)
+		}
+		for id, raw := range entries {
+			if err := checkAssertionKeyMembers(raw, false); err != nil {
+				return keys, fmt.Errorf("error with assertion verification key for %q, reason=configuration-error: %w", id, err)
+			}
+		}
+	}
+	if len(rawDefaultKey) > 0 {
+		if err := checkAssertionKeyMembers(rawDefaultKey, true); err != nil {
+			return keys, fmt.Errorf("error with default assertion verification key, reason=configuration-error: %w", err)
+		}
 	}
 	for id, key := range keys.Keys {
 		converted, err := correctKeyType(key, true)
@@ -336,26 +353,67 @@ func readAssertionVerificationKeys(path string) (sdk.AssertionVerificationKeys, 
 	return keys, nil
 }
 
-// checkVerificationKeysMembers refuses top-level members of a keys file other
-// than "keys" and "defaultKey". Their names have always been matched without
-// regard to case, so "DefaultKey" is accepted too, but a misspelling such as
-// "default_key" would otherwise be silently ignored, leaving the payload key
-// to verify assertions the file meant to pin.
-func checkVerificationKeysMembers(data []byte) error {
+// checkVerificationKeysMembers refuses non-object JSON (including null) and
+// top-level members of a keys file other than "keys" and "defaultKey". Their
+// names have always been matched without regard to case, so "DefaultKey" is
+// accepted too, but a misspelling such as "default_key" would otherwise be
+// silently ignored, leaving verification skipped or falling back to the
+// payload key.
+func checkVerificationKeysMembers(data []byte) (json.RawMessage, json.RawMessage, error) {
 	var members map[string]json.RawMessage
 	if err := json.Unmarshal(data, &members); err != nil {
+		return nil, nil, fmt.Errorf("not a JSON object: %w", err)
+	}
+	if members == nil {
+		return nil, nil, errors.New("not a JSON object: null")
+	}
+	var rawKeys, rawDefaultKey json.RawMessage
+	seen := map[string]string{}
+	for name, raw := range members {
+		var field string
+		switch {
+		case strings.EqualFold(name, "keys"):
+			field = "keys"
+			rawKeys = raw
+		case strings.EqualFold(name, "defaultKey"):
+			field = "defaultKey"
+			rawDefaultKey = raw
+		default:
+			return nil, nil, fmt.Errorf("unknown member %q; expected \"keys\" and \"defaultKey\"", name)
+		}
+		if other, dup := seen[field]; dup {
+			return nil, nil, fmt.Errorf("members %q and %q both set %q", other, name, field)
+		}
+		seen[field] = name
+	}
+	return rawKeys, rawDefaultKey, nil
+}
+
+// checkAssertionKeyMembers refuses unknown or case-colliding members inside an
+// assertion key entry. Without this check, a misspelled defaultKey entry such
+// as {"algorithm":"HS256","secret":"..."} would unmarshal to an empty
+// sdk.AssertionKey and silently disable verification.
+func checkAssertionKeyMembers(raw json.RawMessage, allowNull bool) error {
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &members); err != nil {
 		return fmt.Errorf("not a JSON object: %w", err)
+	}
+	if members == nil {
+		if allowNull {
+			return nil
+		}
+		return errors.New("not a JSON object: null")
 	}
 	seen := map[string]string{}
 	for name := range members {
 		var field string
 		switch {
-		case strings.EqualFold(name, "keys"):
-			field = "keys"
-		case strings.EqualFold(name, "defaultKey"):
-			field = "defaultKey"
+		case strings.EqualFold(name, "alg"):
+			field = "alg"
+		case strings.EqualFold(name, "key"):
+			field = "key"
 		default:
-			return fmt.Errorf("unknown member %q; expected \"keys\" and \"defaultKey\"", name)
+			return fmt.Errorf("unknown member %q; expected \"alg\" and \"key\"", name)
 		}
 		if other, dup := seen[field]; dup {
 			return fmt.Errorf("members %q and %q both set %q", other, name, field)
@@ -373,6 +431,9 @@ func correctKeyType(assertionKey sdk.AssertionKey, public bool) (interface{}, er
 
 	switch assertionKey.Alg {
 	case sdk.AssertionKeyAlgHS256:
+		if strKey == "" {
+			return nil, errors.New("HS256 key must not be empty")
+		}
 		// The secret is the string's UTF-8 bytes. PEM text is public-key
 		// material, which must never serve as an HMAC secret.
 		if strings.Contains(strKey, "-----BEGIN") {

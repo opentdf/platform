@@ -186,4 +186,4 @@ server:
           alg: ec:secp256r1
           private: {{ .platformKeysDir }}/kas-ec-private.pem
           cert: {{ .platformKeysDir }}/kas-ec-cert.pem
-  port: {{ .platformPort }}
+  port: {{ .serverPort }}

@@ -337,11 +337,6 @@ The multi-strategy ERS config uses two providers:
 **Prerequisites:**
 - Docker (via Colima or Docker Desktop)
 - Go 1.26+
-- JDK (`keytool` required for Keycloak truststore generation)
-
-  ```bash
-  brew install openjdk
-  ```
 
 **1. Set environment variables** (Colima users):
 
@@ -350,12 +345,6 @@ export DOCKER_HOST="unix://$HOME/.colima/default/docker.sock"
 export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock
 export TESTCONTAINERS_RYUK_DISABLED=true
 export PLATFORM_IMAGE=DEBUG
-```
-
-Add `keytool` to PATH if using brew-installed OpenJDK:
-
-```bash
-export PATH="/opt/homebrew/opt/openjdk/bin:$PATH"
 ```
 
 **2. Run the multi-strategy ERS tests:**

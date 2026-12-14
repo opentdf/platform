@@ -355,7 +355,23 @@ runs:
       working-directory: otdf-test-platform
     - name: Spin up platform's containerized resources
       shell: bash
-      run: docker compose up -d --wait --wait-timeout 240
+      run: |
+        # Retry image pulls before bringing the compose stack up so transient
+        # registry/auth errors don't abort the run on the first attempt.
+        attempt=1
+        max_attempts=5
+        sleep_seconds=2
+        until docker compose pull; do
+          status=$?
+          if [ "$attempt" -ge "$max_attempts" ]; then
+            exit "$status"
+          fi
+          echo "docker compose pull attempt ${attempt}/${max_attempts} failed (exit ${status}); retrying in ${sleep_seconds}s" >&2
+          sleep "$sleep_seconds"
+          sleep_seconds=$((sleep_seconds * 2))
+          attempt=$((attempt + 1))
+        done
+        docker compose up -d --wait --wait-timeout 240
       working-directory: otdf-test-platform
     - name: Provision realms/clients/users into idP
       shell: bash

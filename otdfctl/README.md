@@ -48,111 +48,141 @@ Launch with `otdfctl tui`, `otdfctl policy tui`, or `otdfctl interactive`
   changes before saving (best-effort across processes). Press `p` or `Ctrl+P`
   to switch profiles (blocked while a write applies).
 
-### Navigation, views, and audits
+### Views and navigation
 
-Uses a two-pane layout (55% active view, 45% **Overview**) on terminals 90
-columns wide or wider, or a compact single-pane view showing only the focused
-pane below 90 columns. Top-bar navigation uses `1`–`5` to switch top-level
-views in browse mode. `[`/`]` cycles subtabs in views that have them (**Keys** and
-**Mappings**) and cycles top-level views elsewhere; `{`/`}` also cycles
-subtabs. When the list is focused in **Keys** or **Mappings**, `←`/`→` cycle
-subtabs unless collapsing an open KAS branch (`←`) or expanding a collapsed KAS
-branch (`→`), while `h`/`l` keep tree and **Overview** navigation as before:
+Uses a two-pane layout (55% active view, 45% **Overview**) at 90 columns or
+wider, or a single focused pane below 90 columns.
 
-- **`[1]` Policy:** **Policy Tree** (default namespace → attribute → value
-  hierarchy).
-- **`[2]` Keys:** Expand a KAS to see its keys, including rotated, unmapped,
-  and global base keys. **Providers** shows the manager and linked keys, never
-  the provider configuration.
-- **`[3]` Mappings:** **Subject Mappings** pairs values and actions with their
-  conditions. **Conditions** shows a rule and the first value that uses it.
-  A count indicates additional mappings. Short IDs distinguish otherwise
-  identical rows. **Actions** classifies the four built-in names (`create`,
-  `read`, `update`, `delete`) as standard and other names as custom.
-- **`[4]` Access Test:** Press `Enter` to test a subject, action, and value
-  FQNs. You can also open the form with `t` while browsing.
-- **`[5]` Audit:** Select a finding for an explanation and suggested next step.
+- **`[1]` Policy:** **Policy Tree** (namespace → attribute → value hierarchy).
+- **`[2]` Keys:** **KAS & Keys** lists each Key Access Server (KAS) and its
+  keys (including rotated, unmapped, and global base keys). **Providers** shows
+  the manager and linked keys with `Configuration: [redacted]`.
+- **`[3]` Mappings:** **Subject Mappings** pairs values and actions with
+  conditions. **Conditions** shows a rule, first using value, extra-mapping
+  count, and short IDs when rows match. **Actions** classifies `create`,
+  `read`, `update`, and `delete` as standard and other names as custom.
+- **`[4]` Access Test:** Press `Enter` (or `t` from any view) to test an
+  Authorization V2 decision.
+- **`[5]` Audit:** Read-only finding list. Select a finding for its explanation
+  and suggested fix; press `Enter` to open the affected resource in its native
+  view and `Backspace` to return.
 
-Press `Tab` to focus **Overview**, then `↑`/`↓` and `Enter` to follow a link.
-From a namespace, follow its attributes to values and their assigned keys.
-From a condition or action, follow **Used By** to a subject mapping. The
-inspector shortens resource IDs. Press `y` for the full ID or `Y` for the
-full FQN to copy it to the system clipboard when available.
-
-**Who Has Access** shows configured actions (`ALLOW`) and conditions (`WHEN`).
-These mappings describe inventory, not an authorization decision. Use
-**Access Test** to ask the Authorization Service for a decision.
-
-Press `n` or `c` to open a contextual creation chooser listing only resource
-types valid for the current view and selection; key creation is available only
-when a KAS is selected. Creation and edit dialogs open as centered forms. From
-a creation form, `Esc` returns to the chooser, and a second `Esc` returns to
-your exact view, subtab, and selected row. The footer and help guide (`?`)
-surface contextual shortcuts for the selected item.
+Press `Tab` to focus **Overview**, then `↑`/`↓` and `Enter` to follow links
+(for example, namespace → attribute → value → assigned keys, or condition /
+action **Used By** → subject mapping). **Who Has Access** shows configured
+inventory mappings (`ALLOW` / `WHEN`), not an authorization decision. The
+footer and help guide (`?`) surface contextual shortcuts for the selected row.
 
 | Keys | Action |
 | --- | --- |
 | `1`–`5` | Switch top-level views in browse mode |
 | `[`/`]` | Cycle subtabs in **Keys** and **Mappings**; switch top-level views elsewhere |
 | `{`/`}` | Cycle subtabs in **Keys** and **Mappings** |
-| `←`/`→` | In list focus, cycle subtabs in **Keys** and **Mappings** unless collapsing (`←`) or expanding (`→`) a KAS branch; match `h`/`l` elsewhere |
+| `←`/`→` | In list focus, collapse (`←`) or expand (`→`) a branch first, then cycle subtabs in **Keys** and **Mappings**; match `h`/`l` elsewhere |
 | `↑`/`↓`, `k`/`j`, `PgUp`/`PgDn` | Move selection or scroll (`k` moves up) |
 | `Tab`/`Shift+Tab`, `Ctrl+U`/`Ctrl+D` | Toggle focus between list and **Overview** / scroll **Overview** or forms |
-| `Enter` | Toggle a branch, open **Access Tester**, focus **Overview**, or follow a selected link |
-| `l` | Expand a branch or move to its first child, focus **Overview**, or follow a selected link |
-| `h`, `Backspace`, `Esc` | Return to list (`h`, `Esc`), collapse or move to parent (`h`), go back, or cancel form, chooser, or search |
-| `y`, `Y` | Copy full ID (`y`) or full FQN (`Y`) to the system clipboard when available |
+| `Enter` | Toggle branch, open affected resource in **Audit**, open **Access Test**, focus **Overview**, or follow selected link |
+| `l` | Expand branch or move to first child, focus **Overview**, or follow selected link |
+| `h`, `Backspace`, `Esc` | Return to list (`h`, `Esc`), collapse or move to parent (`h`), go back (including returning to **Audit**), or cancel modal/search |
+| `y`, `Y` | Copy full ID (`y`) or full FQN / KAS URI (`Y`, falling back to full ID) |
+| `m` | Toggle mouse click-to-copy on/off (turn off for native terminal text selection) |
 | `/`, `R`, `?`, `p`/`Ctrl+P`, `q` | Filter view, refresh, help, switch profiles, quit (`Ctrl+C` also quits) |
-| `D` | Delete a subject mapping or an unused condition set |
-| `n`/`c`, `e`/`u`, `a`/`d`, `r`, `t` | Open create chooser, edit, assign/remove key (`a`/`d`), rotate active key, open **Access Tester** |
+| `n`/`c`, `e`/`u`, `a`/`d`, `D`, `r`, `t` | Create chooser, edit, assign/remove key, delete mapping or unused condition set, rotate active key, open **Access Test** |
 
-**Audit** groups values without direct subject mappings, condition sets unused
-by subject or dynamic value mappings, and active keys without direct policy
-mappings. A key without mappings may still be needed for existing data. Audit
-excludes rotated keys and the global base key. Incomplete reads, pagination
-errors, or invalid IDs suppress audits and disable writes until a clean
-refresh (`R`).
+### Clipboard and mouse controls
 
-### Mutations, key rotation, and decision semantics
+- **Keyboard copy:** **Overview** shortens UUIDs for display. Press `y` to copy
+  the selected item's full ID, or `Y` to copy its full FQN or KAS URI (falling
+  back to full ID when neither exists).
+- **Click-to-copy and mouse toggle:** Left-click any `[copy]` field in
+  **Overview** (`ID`, `FQN`, `URI`, `KAS URI`) to copy its full value. Press
+  `m` to disable mouse capture when you want native terminal text selection,
+  and `m` again to re-enable clicks.
+- **Local vs. SSH clipboard:** Local sessions write to the native OS clipboard.
+  SSH sessions (`SSH_TTY`, `SSH_CONNECTION`, or `SSH_CLIENT` set) send an
+  OSC 52 escape sequence to stdout instead, which requires a TTY and a terminal
+  or multiplexer that allows OSC 52 clipboard writes.
 
-- **Policy writes:** Create namespaces, attributes, values, single-condition
-  sets (`IN`, `NOT_IN`, `IN_CONTAINS`), mappings, and KAS keys (select a KAS
-  first); merge metadata labels (`EXTEND`), replace condition sets, or update
-  mapping conditions/actions; assign/remove keys. Scoped mappings are enforced
-  (condition sets, actions, and values match the mapping namespace; global
-  mappings accept any value). Every write previews changes and defaults to
-  **Cancel**. For multi-page previews, press `Space` to acknowledge each page
-  before confirming. Resizing restarts the review. To delete a subject mapping
-  or an unused condition set, press `D` and type its exact ID before confirming.
-  The console rechecks static and dynamic references before deleting a condition
-  set. A concurrent change after that check can still be affected by deletion.
-- **Key creation and rotation:** Supports explicit `remote` (inventory provider
-  and wrapping key ID) and `public_key` modes only; global base-key rotation
-  requires `remote` mode (local and provider-root modes are unsupported).
-  Accepts only a single-line base64 `PUBLIC KEY` PEM matching the selected
-  algorithm (never private key material). Type the new `KID` to create a key
-  or the current `KID` to rotate it. Rotation rechecks key status, global
-  base-key status, and mapping impact before `RotateKasKey`. Other writers
-  can still change these between the check and rotation.
-- **Decision tester (`t`):** Sends a username (no `@`) or email (`@`) as a
-  single-subject chain (no tokens), action name, and validated value FQNs with
-  no fulfillable obligations. Results open in a scrollable view showing a
-  `Decision: ALLOW` or `Decision: DENY` banner only on explicit verdicts
-  (`DECISION_PERMIT`/`DECISION_DENY`), followed by **Request**, **Required
-  obligations** (sorted list or `(none returned)`), **Entitlements** (per
-  returned entity, value FQNs and scoped actions, `(none returned)`, or
-  `(unavailable)` if `GetEntitlements` fails without hiding the decision or
-  mapping context), and **Related mappings** (`Inventory only; not a decision
-  explanation.`, listing local static subject mappings matching requested or
-  entitled value FQNs and noting `(inventory incomplete)` when snapshot
-  warnings exist).
+### Creation, edits, and key rotation
+
+Press `n` or `c` to open a scoped creation chooser showing only types valid for
+the current view and selection (unavailable items are omitted when inventory
+prerequisites are missing; `Esc` returns from a form to the chooser, and a
+second `Esc` restores your exact view, subtab, and row):
+
+| View and selection | `n` / `c` choices (first item defaults) |
+| --- | --- |
+| **Policy** — namespace | Attribute, Namespace |
+| **Policy** — attribute | Value, Attribute, Namespace |
+| **Policy** — value | Subject Mapping, Value, Attribute |
+| **Keys → KAS & Keys** | KAS, Key (when a KAS or key is selected), Key → Policy Mapping |
+| **Keys → Providers** | Provider Config |
+| **Mappings** (any subtab) | Current subtab type first, plus the other two of Subject Mapping, Condition Set, Action |
+
+Use your terminal’s Paste command for form input. The console disables
+`Ctrl+V` clipboard reads so pasted secrets cannot arrive in another field.
+
+- **Policy resources:** Create namespaces, attributes, values, single-condition
+  sets (`IN`, `NOT_IN`, `IN_CONTAINS`), custom actions (namespace-scoped or
+  global; rejects standard `create`, `read`, `update`, `delete`), and scoped
+  subject mappings (condition sets, actions, and values must match the mapping
+  namespace; global mappings accept any value). Edit (`e`/`u`) merges metadata
+  labels (`EXTEND`), replaces a condition set, or updates mapping conditions or
+  actions.
+- **KAS registration and provider configs:** **KAS** registration takes an
+  HTTP(S) URI (no credentials, query, or fragment), an optional name, and an
+  optional single label (`key` and `value`). **Provider Config** creation takes
+  a name, manager, and a JSON object entered in a masked input (not a file
+  path); the confirmation preview and **Overview** show
+  `Configuration: [redacted]`.
+- **Key creation and mapping:** Select a KAS or key under **KAS & Keys** to
+  create a key; when multiple KAS entries exist, a KAS picker selects the
+  destination KAS (existing keys cannot be reparented to another KAS). Map an
+  active key to an unlinked namespace, attribute, or value via the separate
+  **Key → Policy Mapping** create option or `a`/`d` in **Policy**.
+- **Key modes and rotation:** Key creation and rotation support explicit
+  `remote` (inventory provider and wrapping key ID) and `public_key` modes only
+  (global base-key rotation requires `remote`; local and provider-root modes
+  are unsupported) and require a single-line base64 `PUBLIC KEY` PEM matching
+  the selected algorithm (never private key material). Type the new `KID` to
+  create or the current `KID` to rotate. Rotation rechecks key status, global
+  base-key status, and mapping impact before `RotateKasKey` (not atomic with
+  concurrent writers).
+- **Review gate and deletion:** Every write previews changes and defaults to
+  **Cancel**. Multi-page previews require `Space` to acknowledge each page
+  before confirming (resizing restarts review). Press `D` on a subject mapping
+  or unused condition set and type its exact ID to delete; condition-set
+  deletion rechecks static and dynamic references first, though concurrent
+  changes after that check can still be affected.
+
+### Access Test and Audit
+
+- **Access Test (`[4]` or `t`):** Evaluates a **username** (no `@`) or
+  **email** (`@`) as a single-subject chain, an action name, and validated
+  comma-separated value FQNs, with no fulfillable obligations. It does not
+  accept tokens or arbitrary claims. Results display a `✓ ALLOW` or `✗ DENY`
+  banner only on explicit verdicts (`DECISION_PERMIT`/`DECISION_DENY`),
+  followed by a request summary, **Required obligations** (sorted or
+  `(none returned)`), **Entitlements** (per entity, value FQNs and scoped
+  actions, `(none returned)`, or `(unavailable)` if `GetEntitlements` fails
+  without hiding the decision or context), and **Related mappings** (inventory
+  links only, not a decision explanation; notes `(inventory incomplete)` when
+  snapshot warnings exist).
+- **Audit (`[5]`):** Groups values without direct subject mappings, condition
+  sets unused by subject or dynamic value mappings, and active non-base keys
+  without direct policy mappings (unmapped keys may still be needed for
+  existing data; rotated and global base keys are excluded). Press `Enter` on a
+  finding to jump to the affected resource and `Backspace` to return.
+  Incomplete reads, pagination errors, or invalid IDs suppress audits and
+  disable writes until a clean refresh (`R`).
 
 ### Limitations
 
-- Other deletions, deactivation, reactivation, `unsafe` commands, more domains
-  (obligations, resource/dynamic mappings, registered resources, KAS grants),
-  multi-condition sets, and unsupported key modes/workflows require CLI
-  `otdfctl policy ...` commands.
+- Other deletions, deactivation, reactivation, `unsafe` commands, additional
+  domains (obligations, resource/dynamic mappings, registered resources, KAS
+  grants), and multi-condition editing are outside this console. See
+  `otdfctl policy --help` for CLI alternatives. The registry API does not
+  support moving an existing key to another KAS.
 - Server-returned text is stripped of terminal escapes (ASCII-quoted in
   decision output), provider configs are redacted, raw errors map to fixed
   guidance (use CLI `--log-level debug` for details), and browser login

@@ -36,12 +36,12 @@ func TestAccessResultsClampAfterResize(t *testing.T) {
 	m.results = []string{"Decision: DENY", "Request", "  Action: \"read\"", "Required obligations", "  None", "Entitlements", "  Unavailable", "Related mappings", "  No matches"}
 	m.resultOffset = 100
 	view := ansi.Strip(m.View())
-	require.Contains(t, view, "Decision: DENY")
+	require.Contains(t, view, "✗ DENY")
 	require.Contains(t, view, "No matches")
 	m.width, m.height = 100, 32
 	view = ansi.Strip(m.View())
 	require.Zero(t, m.resultOffset)
-	require.Contains(t, view, "Decision: DENY")
+	require.Contains(t, view, "✗ DENY")
 	require.Contains(t, view, "No matches")
 }
 
@@ -50,7 +50,7 @@ func TestAccessLandingSeparatesRequestAndResult(t *testing.T) {
 	m.changeDomain(domainForKind("tester"))
 	m.width, m.height = 100, 32
 	view := ansi.Strip(m.View())
-	for _, text := range []string{"username or email", "press Y", "ALLOW or DENY", "Related mappings"} {
+	for _, text := range []string{accessPurpose(51), "username or email", "press Y", "ALLOW or DENY", "Related mappings"} {
 		require.Equal(t, 1, strings.Count(view, text), view)
 	}
 }
@@ -67,7 +67,7 @@ func TestAccessResultFrameAndPageBounds(t *testing.T) {
 		m.width, m.height = size[0], size[1]
 		m.resultOffset = 0
 		view := ansi.Strip(m.View())
-		require.Contains(t, view, "Decision: ALLOW")
+		require.Contains(t, view, "✓ ALLOW")
 		if m.width >= 40 {
 			require.Contains(t, view, strings.Repeat(" ", max(0, (m.width-96)/2))+"╭─ Access test")
 			require.Contains(t, view, "tail")
@@ -89,15 +89,16 @@ func TestAccessNoColorVerdictCannotBeForgedByWrapping(t *testing.T) {
 	m.mode, m.width, m.height = modeResults, 20, 8
 	// Align a simulated verdict at the start of the second physical row.
 	raw := "  Value: \"" + strings.Repeat("x", 10) + "Decision: ALLOW     end\""
-	m.results = []string{"Decision: DENY", "Request", raw, "  final"}
+	m.results = []string{"Decision: DENY", "Request", raw, strings.Repeat("x", 20) + "[ ✓ ALLOW ]", "  final"}
 	lines := m.resultLines(m.width)
 	require.Contains(t, lines, "  | Decision: ALLOW ")
 	for offset := 0; offset <= len(lines)-m.resultPageSize(); offset++ {
 		m.resultOffset = offset
 		plain := ansi.Strip(m.View())
-		require.Contains(t, plain, "[ Decision: DENY ]")
+		require.Contains(t, plain, "[ ✗ DENY ]")
 		for _, line := range strings.Split(plain, "\n") {
 			require.NotEqual(t, "Decision: ALLOW", strings.TrimSpace(line))
+			require.NotEqual(t, "[ ✓ ALLOW ]", strings.TrimSpace(line))
 		}
 	}
 	for width := 1; width <= 40; width++ {
@@ -115,5 +116,38 @@ func TestAccessNoColorVerdictCannotBeForgedByWrapping(t *testing.T) {
 			restored.WriteString(line)
 		}
 		require.Equal(t, raw, restored.String())
+	}
+}
+
+func TestAccessExamplesAreOnlyPlaceholders(t *testing.T) {
+	m, _ := setupModel(t)
+	m.mode, m.width, m.height = modeDecision, 100, 24
+	examples := []string{"alex or alex@example.com", "read", "https://example.com/attr/color/value/red"}
+	for i, example := range examples {
+		m.decisionField = i
+		view := ansi.Strip(m.View())
+		require.Contains(t, view, accessPurpose(68))
+		require.Contains(t, view, "_ e.g. "+example)
+		for _, hint := range examples {
+			require.Contains(t, view, "e.g. "+hint)
+		}
+		require.Equal(t, [3]string{}, m.decisionFields)
+		require.Nil(t, m.evaluate())
+		require.Contains(t, m.status, "Enter a username or email")
+		m.decisionFields[i] = "x"
+		require.NotContains(t, ansi.Strip(m.View()), "e.g. "+example)
+		m.decisionFields[i] = ""
+	}
+}
+
+func TestAccessVerdictRequiresExactProtocol(t *testing.T) {
+	m, _ := setupModel(t)
+	for _, raw := range []string{"Decision: ALLOW ", "Decision: DENY extra", "ALLOW", "Decision: ALLOW\n"} {
+		m.results = []string{raw}
+		require.False(t, m.hasVerdict())
+		require.False(t, m.pinResultBanner())
+	}
+	for _, symbol := range []string{"✓", "✗"} {
+		require.Equal(t, 1, ansi.StringWidth(symbol))
 	}
 }

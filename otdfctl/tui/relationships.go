@@ -10,17 +10,22 @@ import (
 	"github.com/opentdf/platform/otdfctl/tui/console"
 )
 
-type inspectorRow struct{ label, ref string }
+type inspectorRow struct {
+	label, ref string
+	field      copyField
+}
 
 // One ordered stream for display, cursor positions and Enter. Rows without
 // indexed references are informational only.
 type inspector struct {
-	audit    bool
-	rows     []inspectorRow
-	snapshot *console.Snapshot
-	selected *console.Node
-	indexed  map[string]bool
-	ordinals map[string]int
+	audit         bool
+	mouseDisabled bool
+	rows          []inspectorRow
+	copyHits      []copyHit
+	snapshot      *console.Snapshot
+	selected      *console.Node
+	indexed       map[string]bool
+	ordinals      map[string]int
 }
 
 func (d *inspector) text(lines ...string) {
@@ -90,7 +95,14 @@ func (d *inspector) target(n *console.Node, label string) {
 		label = "#" + strconv.Itoa(ordinal) + "  " + label
 	}
 	d.indexed[n.Ref] = false
-	d.rows = append(d.rows, inspectorRow{label: label, ref: n.Ref})
+	row := inspectorRow{label: label, ref: n.Ref}
+	if !d.mouseDisabled && n.Kind == "kas" && d.selected.Kind == "key" && rowName(n) == safeEndpoint(d.selected.KASURI) {
+		if uri := console.ResourceURL(d.selected.KASURI); uri != "" {
+			row.field = copyField{"URI", uri}
+			row.label += " [copy]"
+		}
+	}
+	d.rows = append(d.rows, row)
 	if ordinal > 0 {
 		d.field("  KAS", safeEndpoint(n.KASURI))
 	}
@@ -209,7 +221,7 @@ func (d *inspector) keyDetails(n *console.Node, parents []*console.Node) {
 }
 
 func (m *model) inspect(width int) inspector {
-	d := inspector{snapshot: m.snapshot, indexed: make(map[string]bool)}
+	d := inspector{mouseDisabled: m.mouseDisabled, snapshot: m.snapshot, indexed: make(map[string]bool)}
 	n := m.selectedNode()
 	if n == nil {
 		switch m.domain {
@@ -398,6 +410,7 @@ func wrapInspector(label string, width int) []string {
 }
 
 func (d *inspector) render(width, selected int) (lines []string, positions []int) {
+	d.copyHits = d.copyHits[:0]
 	for _, row := range d.rows {
 		prefix := " "
 		active := false
@@ -410,6 +423,9 @@ func (d *inspector) render(width, selected int) (lines []string, positions []int
 		}
 		for index, part := range wrapInspector(row.label, max(1, width-len(prefix))) {
 			line := prefix + part
+			if row.field.text != "" {
+				d.markCopy(len(lines), line, row.field)
+			}
 			if active {
 				if index == 0 {
 					line = "› " + part

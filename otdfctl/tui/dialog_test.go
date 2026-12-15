@@ -42,6 +42,40 @@ func TestCreateDialogFrame(t *testing.T) {
 	}
 }
 
+func TestThreeChoiceDialogAtMinimumSize(t *testing.T) {
+	m, _ := setupModel(t)
+	m.Update(tea.WindowSizeMsg{Width: 40, Height: 12})
+	m.goTo("a", false)
+	chars(m, "n")
+	key(m, tea.KeyDown)
+	key(m, tea.KeyDown)
+	view := ansi.Strip(m.View())
+	for _, want := range []string{"New resource", "Target: Clearance", "Value", "Attribute", "› Namespace", "enter continue", "esc back", "╯"} {
+		require.Contains(t, view, want)
+	}
+}
+
+func TestCreateDialogContext(t *testing.T) {
+	m, _ := setupModel(t)
+	for _, tc := range []struct{ ref, kind, title, context string }{
+		{"k", "kas", "Create KAS", "Profile: test"},
+		{"", "provider", "Create provider config", "Profile: test"},
+		{"k", "key", "Create key", "From: kid"},
+		{"k", "key-mapping", "Create key → policy mapping", "From: kid"},
+		{"m", "condition", "Create condition set", "From: Mapping"},
+	} {
+		if tc.ref == "" {
+			m.changeDomain(domainForKind("provider"))
+		} else {
+			m.goTo(tc.ref, false)
+		}
+		m.mode = modeEditor
+		m.editorOp = "create:" + tc.kind
+		require.Equal(t, tc.title, m.dialogTitle())
+		require.Equal(t, tc.context, ansi.Strip(m.dialogSubtitle(40)))
+	}
+}
+
 func TestDialogFormResizesAndSanitizes(t *testing.T) {
 	m, _ := setupModel(t)
 	m.mode, m.editorOp, m.editorReturn = modeEditor, "create:namespace", modeCreate

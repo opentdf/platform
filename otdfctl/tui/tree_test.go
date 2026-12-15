@@ -182,9 +182,9 @@ func TestInventoryAndAuditColumns(t *testing.T) {
 		{"action", "read", "read", "TYPE", "Standard", "1"},
 		{"action", "custom", "Engineering / approve", "TYPE", "Custom", "0"},
 		{"provider", "p", "東", "MANAGER", "vault", "1"},
-		{"audit", "v", "No subject mapping", "RESOURCE", "Value: ", ""},
-		{"audit", "k", "Unmapped key", "RESOURCE", "kid", ""},
-		{"audit", "c", "Orphan condition", "RESOURCE", `clientId = "opentdf" #d73c58a6`, ""},
+		{"audit", "v", "Warn No subject mapping", "RESOURCE", "Value: ", ""},
+		{"audit", "k", "Warn Key: no policy map", "RESOURCE", "kid", ""},
+		{"audit", "c", "Info Orphan condition", "RESOURCE", `clientId = `, ""},
 	} {
 		m.domain = domainForKind(tc.domain)
 		for _, width := range []int{1, 21, 32, 53, 75} {
@@ -196,6 +196,9 @@ func TestInventoryAndAuditColumns(t *testing.T) {
 			require.NotContains(t, line, "inactive")
 			if width >= 53 {
 				require.Contains(t, line, tc.name)
+				if tc.ref == "c" {
+					require.Contains(t, line, "#d73c58a6")
+				}
 				if tc.ref == "v" {
 					require.Contains(t, line, "Clearance/Secret")
 				}
@@ -260,6 +263,7 @@ func TestListResourceIDsAndManagerLabels(t *testing.T) {
 	m.domain = domainForKind("provider")
 	cols, _ := columnsFor("provider", 140)
 	for manager, want := range map[string]string{
+		"opentdf.io/basic":             "opentdf.io/basic",
 		"Bearer\tSECRET":               "[redacted]",
 		"Bearer SECRET":                "[redacted]",
 		"password: SECRET":             "[redacted]",

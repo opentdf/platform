@@ -7,7 +7,6 @@ import (
 	"reflect"
 	"strings"
 
-	"github.com/atotto/clipboard"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/opentdf/platform/otdfctl/pkg/handlers"
 	"github.com/opentdf/platform/otdfctl/tui/console"
@@ -25,7 +24,7 @@ type editor interface {
 }
 
 type dependencies struct {
-	copyText     func(string) error
+	clipboard    clipboardWriter
 	load         func(context.Context, *handlers.Handler) (*console.Snapshot, error)
 	evaluate     func(context.Context, *handlers.Handler, string, string, []string, *console.Snapshot) ([]string, error)
 	newEditor    func(string, *console.Node, *console.Snapshot) (editor, error)
@@ -34,7 +33,7 @@ type dependencies struct {
 
 func defaultDependencies() dependencies {
 	return dependencies{
-		copyText:  clipboard.WriteAll,
+		clipboard: systemClipboard(),
 		load:      data.Load,
 		evaluate:  decision.Evaluate,
 		newEditor: func(op string, n *console.Node, s *console.Snapshot) (editor, error) { return manage.New(op, n, s) },
@@ -53,7 +52,7 @@ func Run(ctx context.Context, c console.Connector) error {
 	}
 	m := newModel(ctx, c, defaultDependencies())
 	defer m.shutdown()
-	_, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithContext(ctx)).Run()
+	_, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithContext(ctx)).Run()
 	if err != nil {
 		return errors.New("interactive console stopped")
 	}
@@ -105,6 +104,9 @@ type model struct {
 	clientID                     string
 	status                       string
 	transientNotice, priorNotice string
+	toastID                      uint64
+	mouseDisabled                bool
+	pressed                      *copyPress
 	loading                      bool
 	snapshot                     *console.Snapshot
 	domain                       int
@@ -177,6 +179,8 @@ func (m *model) reset(stop bool) {
 	if m.cancel != nil {
 		m.cancel()
 	}
+	m.pressed = nil
+	m.toastID++
 	m.gen = m.pool.advance(stop)
 	m.lease = nil
 	m.snapshot = nil
@@ -356,7 +360,16 @@ func (m *model) startEditor(op string) tea.Cmd {
 }
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if mouse, ok := msg.(tea.MouseMsg); ok {
+		return m, m.handleMouse(mouse)
+	}
+	m.pressed = nil
 	switch v := msg.(type) {
+	case toastExpiry:
+		if v.id == m.toastID && m.transientNotice == v.notice {
+			m.clearOperationNotice()
+		}
+		return m, nil
 	case tea.WindowSizeMsg:
 		m.width, m.height = max(1, v.Width), max(1, v.Height)
 		if m.mode == modeEditor {

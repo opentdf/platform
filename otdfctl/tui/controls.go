@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"github.com/opentdf/platform/otdfctl/tui/console"
+	"github.com/opentdf/platform/otdfctl/tui/manage"
 )
 
 const lostSelectionNotice = "The selected item is no longer available. Select an item first."
@@ -45,6 +46,8 @@ func (m *model) writeBlock() string {
 		return "Writes are disabled while inventory is incomplete."
 	case m.selectionLost:
 		return lostSelectionNotice
+	case domains[m.domain] == "audit":
+		return "Audit is read-only. Open the resource to make changes."
 	}
 	return ""
 }
@@ -66,49 +69,57 @@ func (m *model) optionsFor(n *console.Node) []createOption {
 	namespace := createOption{"namespace", "Namespace"}
 	attribute := createOption{"attribute", "Attribute"}
 	value := createOption{"value", "Value"}
-	condition := createOption{"condition", "Condition"}
-	mapping := createOption{"mapping", "Subject mapping"}
+	condition := createOption{"condition", "Condition Set"}
+	mapping := createOption{"mapping", "Subject Mapping"}
+	action := createOption{"action", "Action"}
 	kind := domains[m.domain]
 	if n != nil {
-		if n.Ref == "" || m.snapshot.Nodes[n.Ref] != n {
+		if n.Ref == "" || m.snapshot.Nodes[n.Ref] != n || domainForKind(n.Kind) != m.domain {
 			return nil
 		}
 		kind = n.Kind
 	}
-	var options []createOption
+	var choices []createOption
 	switch kind {
 	case "namespace":
-		if n != nil && n.ID != "" {
-			options = append(options, attribute)
-		}
-		return append(options, namespace, condition)
+		choices = []createOption{attribute, namespace}
 	case "attribute":
-		if n.ID != "" {
-			options = append(options, value)
-		}
-		if m.hasParentKind("namespace") {
-			options = append(options, attribute)
-		}
-		return append(options, condition)
-	case "value", "mapping", "condition", "action":
-		if kind == "condition" {
-			options = append(options, condition)
-		}
-		if m.canCreateMapping(n) {
-			options = append(options, mapping)
-		}
-		if kind == "value" || kind == "mapping" {
-			options = append(options, condition)
-		}
-		if kind == "value" && m.hasParentKind("attribute") {
-			options = append(options, value)
-		}
-	case "kas":
-		if n != nil && n.ID != "" && m.completeProviders() {
-			return []createOption{{"key", "Key"}}
-		}
+		choices = []createOption{value, attribute, namespace}
+	case "value":
+		choices = []createOption{mapping, value, attribute}
+	case "mapping":
+		choices = []createOption{mapping, condition, action}
+	case "condition":
+		choices = []createOption{condition, mapping, action}
+	case "action":
+		choices = []createOption{action, mapping, condition}
+	case "kas", "key":
+		choices = []createOption{{"kas", "KAS"}, {"key", "Key"}, {"key-mapping", "Key → Policy Mapping"}}
+	case "provider":
+		choices = []createOption{{"provider", "Provider Config"}}
 	}
-	return options
+	return slices.DeleteFunc(choices, func(option createOption) bool {
+		switch option.kind {
+		case "attribute":
+			if kind == "namespace" {
+				return n == nil || n.ID == ""
+			}
+			return !m.hasParentKind("namespace")
+		case "value":
+			if kind == "attribute" {
+				return n.ID == ""
+			}
+			return !m.hasParentKind("attribute")
+		case "mapping":
+			return !m.canCreateMapping(n)
+		case "action", "key", "key-mapping":
+			// Reuse the editors' inventory validation without initializing or
+			// running a form. This also excludes already-linked key targets.
+			_, err := manage.New("create:"+option.kind, n, m.snapshot)
+			return err != nil
+		}
+		return false
+	})
 }
 
 func (m *model) hasParentKind(kind string) bool {
@@ -160,18 +171,6 @@ func (m *model) canCreateMapping(target *console.Node) bool {
 	return false
 }
 
-func (m *model) completeProviders() bool {
-	seen := make(map[string]bool)
-	for _, ref := range m.snapshot.Roots["provider"] {
-		n := m.snapshot.Nodes[ref]
-		if n == nil || n.Ref != ref || n.Kind != "provider" || n.ID == "" || seen[n.ID] {
-			return false
-		}
-		seen[n.ID] = true
-	}
-	return true
-}
-
 // Hints describe shortcuts, not authorization. The editor revalidates each
 // operation against the snapshot before showing a confirmation.
 func (m *model) actionHints() []string {
@@ -184,7 +183,10 @@ func (m *model) actionHints() []string {
 	}
 	var hints []string
 	n := m.selectedNode()
-	if len(m.optionsFor(n)) > 0 {
+	// Every writable tab has a standalone creation flow except a value
+	// row with no eligible parents. Avoid building forms on each repaint.
+	if n == nil || (n.Ref != "" && m.snapshot.Nodes[n.Ref] == n && domainForKind(n.Kind) == m.domain &&
+		(n.Kind != "value" || len(m.optionsFor(n)) > 0)) {
 		hints = append(hints, "[n] New")
 	}
 	if n == nil || n.ID == "" {

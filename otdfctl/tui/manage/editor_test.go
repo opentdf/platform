@@ -142,7 +142,7 @@ func drainForm(e *Editor, cmd tea.Cmd) {
 func TestKeyConfirmationThroughRealFormInput(t *testing.T) {
 	kas := &console.Node{Ref: "kas", Kind: "kas", ID: "kas-id", KASURI: "https://kas.example"}
 	key := &console.Node{Ref: "key", Kind: "key", ID: "key-id", KID: "old-kid", KASURI: kas.KASURI, Status: "active"}
-	snapshot := &console.Snapshot{Nodes: map[string]*console.Node{kas.Ref: kas, key.Ref: key}}
+	snapshot := &console.Snapshot{Nodes: map[string]*console.Node{kas.Ref: kas, key.Ref: key}, Roots: map[string][]string{"kas": {kas.Ref}}}
 	publicPEM := testPublicPEM(t)
 	enter := tea.KeyMsg{Type: tea.KeyEnter}
 	down := tea.KeyMsg{Type: tea.KeyDown}

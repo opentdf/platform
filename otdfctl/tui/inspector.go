@@ -69,10 +69,28 @@ func (d *inspector) field(label, value string) {
 	}
 }
 
+func (d *inspector) copyable(label, value string) {
+	text := strings.TrimSpace(safeText(value))
+	if text == "" {
+		return
+	}
+	display := shortIDs(text)
+	kind := label
+	if strings.HasSuffix(label, "URI") {
+		kind = "URI"
+		display = safeEndpoint(text)
+	}
+	if d.mouseDisabled {
+		d.field(label, display)
+		return
+	}
+	d.rows = append(d.rows, inspectorRow{label: label + ": " + display + " [copy]", field: copyField{kind, text}})
+}
+
 // Never forward raw provider configuration, duplicated rule text or findings.
 func (d *inspector) overview(n *console.Node, parents []*console.Node) {
 	d.field("Type", inspectorTypes[n.Kind])
-	d.field("ID", n.ID)
+	d.copyable("ID", n.ID)
 	name := inspectorName(n)
 	switch n.Kind {
 	case "mapping", "condition", "action":
@@ -100,7 +118,7 @@ func (d *inspector) overview(n *console.Node, parents []*console.Node) {
 	case "key":
 		d.field("KID", name)
 		if n.KASURI != "" && (len(parents) == 0 || rowName(parents[0]) != safeEndpoint(n.KASURI)) {
-			d.field("KAS URI", safeEndpoint(n.KASURI))
+			d.copyable("KAS URI", console.ResourceURL(n.KASURI))
 		}
 		alg := treeAlgorithm(rowField(n, "Algorithm:"))
 		d.field("Algorithm", strings.ReplaceAll(alg, "_", " "))
@@ -117,30 +135,22 @@ func (d *inspector) overview(n *console.Node, parents []*console.Node) {
 			d.field("Name", name)
 		}
 		if n.Kind == "kas" && n.KASURI != "" {
-			d.field("URI", safeEndpoint(n.KASURI))
+			d.copyable("URI", console.ResourceURL(n.KASURI))
 		}
 		if n.Kind == "provider" {
 			d.field("Manager", rowField(n, "Manager:"))
 			d.field("Configuration", "[redacted]")
 		}
 	}
-	d.field("FQN", n.FQN)
+	d.copyable("FQN", console.ResourceURL(n.FQN))
 	d.field("Status", n.Status)
 }
 
 func (d *inspector) finding(kind string) {
-	var explanation string
-	switch kind {
-	case "value":
-		explanation = "No subject mapping targets this value directly. Test access for the intended subject before adding a mapping."
-	case "condition":
-		explanation = "No subject or dynamic value mapping uses this condition set. Check whether a mapping should reference it before removing it."
-	case "key":
-		explanation = "This active key has no direct policy mappings. Check its intended scope and any existing encrypted data before retiring it."
-	default:
-		return
+	if lines := auditExplanation(kind); len(lines) > 0 {
+		d.text("", accentStyle.Render("Audit Finding"))
+		d.text(lines...)
 	}
-	d.text("", accentStyle.Render("Audit Finding"), explanation)
 }
 
 func (d *inspector) keyFallback() string {

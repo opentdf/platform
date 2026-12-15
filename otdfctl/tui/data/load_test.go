@@ -387,3 +387,15 @@ func TestLoadConditionLiteralDisplay(t *testing.T) {
 	require.Equal(t, []string{`"a\nb"`, `"a b"`, `"a\\nb"`, `"a\u202eb"`, `"a\x1bb"`, `"\"quoted\""`}, clause.QuotedValues())
 	require.Contains(t, n.Details, `.email IN ["a\nb", "a b", "a\\nb", "a\u202eb", "a\x1bb", "\"quoted\""]`)
 }
+
+func TestCheckResourceIDsRejectsLookupFallback(t *testing.T) {
+	n := &console.Node{Kind: "value", ID: "408af0e6-c327-45de-a371-7522d8d8dbf1"}
+	s := &console.Snapshot{Nodes: map[string]*console.Node{"v": n}, Roots: map[string][]string{"audit": {"v"}}}
+	checkResourceIDs(s)
+	require.Empty(t, s.Warnings)
+	require.NotEmpty(t, s.Roots["audit"])
+	n.ID = "https://example.com/attr/color/value/red"
+	checkResourceIDs(s)
+	require.NotEmpty(t, s.Warnings)
+	require.Empty(t, s.Roots["audit"])
+}

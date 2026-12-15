@@ -57,8 +57,17 @@ func (m *model) dialogTitle() string {
 		kind = safeText(n.Kind)
 	}
 	if k, ok := strings.CutPrefix(m.editorOp, "create:"); ok {
-		if k == "mapping" {
+		switch k {
+		case "mapping":
 			k = "subject mapping"
+		case "condition":
+			k = "condition set"
+		case "kas":
+			k = "KAS"
+		case "provider":
+			k = "provider config"
+		case "key-mapping":
+			k = "key → policy mapping"
 		}
 		return "Create " + safeText(k)
 	}
@@ -78,14 +87,16 @@ func (m *model) dialogTitle() string {
 
 func (m *model) dialogSubtitle(width int) string {
 	label, target := "Target: ", domainLabels[m.domain]
-	if m.mode == modeEditor && m.editorOp == "create:namespace" {
+	n := m.selectedNode()
+	creating := m.mode == modeEditor && strings.HasPrefix(m.editorOp, "create:")
+	if creating && (n == nil || m.editorOp == "create:namespace" || m.editorOp == "create:kas" || m.editorOp == "create:provider") {
 		label, target = "Profile: ", "default"
 		if m.lease != nil && m.lease.session.Profile != "" {
 			target = safeText(m.lease.session.Profile)
 		}
-	} else if n := m.selectedNode(); n != nil {
-		target = rowName(n)
-		if m.mode == modeEditor && strings.HasPrefix(m.editorOp, "create:") && m.editorOp != "create:key" {
+	} else if n != nil {
+		target = inspectorName(n)
+		if creating {
 			label = "From: "
 		}
 	}
@@ -113,7 +124,10 @@ func (m *model) dialogView(width, height int) []string {
 		if d.compact {
 			lines = append([]string{subtitle}, lines...)
 		}
-		lines = append(lines, "", accentStyle.Render("↑↓")+" choose  "+accentStyle.Render("enter")+" continue  "+accentStyle.Render("esc")+" back")
+		if len(lines)+1 < d.height {
+			lines = append(lines, "")
+		}
+		lines = append(lines, accentStyle.Render("↑↓")+" choose  "+accentStyle.Render("enter")+" continue  "+accentStyle.Render("esc")+" back")
 	case m.applying:
 		lines = []string{"Waiting for the operation to finish."}
 	case m.editor != nil:

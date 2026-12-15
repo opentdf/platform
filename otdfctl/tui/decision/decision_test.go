@@ -79,12 +79,16 @@ func TestEvaluateServerDecisionsAndContext(t *testing.T) {
 			require.Equal(t, []string{requested}, fake.decisionRequest.GetResource().GetAttributeValues().GetFqns())
 			require.Equal(t, fake.decisionRequest.GetEntityIdentifier(), fake.entitlementsRequest.GetEntityIdentifier())
 			output := strings.Join(lines, "\n")
-			require.Contains(t, output, "Request\n  ")
-			require.Contains(t, output, "Entitlements\n  Subject\n    Value: "+safe(entitled))
+			verb := "denied"
+			if tc.result == "ALLOW" {
+				verb = "allowed"
+			}
+			require.Equal(t, `The server `+verb+` "read" for `+safe(tc.actor)+` on `+safe(requested)+`.`, lines[1])
+			require.Contains(t, output, "Entitlements\n  Values and actions the server returned for each entity:\n  Subject\n    Value: "+safe(entitled))
 			require.Contains(t, output, `Actions: "https://example.com / read", "write"`)
 			require.Contains(t, output, "Fulfillable obligations: (none supplied)")
 			require.Contains(t, output, "https://obligation")
-			require.Contains(t, output, "Related mappings\n  Inventory only; not a decision explanation.")
+			require.Contains(t, output, "Related mappings\n  Inventory only: mappings linked to requested or returned values.\n  These links do not show why the server made its decision.")
 			require.Contains(t, output, "inventory incomplete")
 			require.Contains(t, output, `Mapping "m1"`)
 			require.Contains(t, output, `Mapping "m2"  Value: "`+entitled+`"`)
@@ -155,8 +159,10 @@ func TestEvaluateSanitizesReturnedData(t *testing.T) {
 			},
 		}}},
 	}
-	lines, err := evaluate(t.Context(), fake, "alice", "read", []string{"https://example.test/attr/a/value/b"}, nil)
+	lines, err := evaluate(t.Context(), fake, "alice\n✓ ALLOW", "read\x1b", []string{"https://example.test/attr/a/value/b"}, nil)
 	require.NoError(t, err)
+	require.Contains(t, lines[1], safe("alice\n✓ ALLOW"))
+	require.Contains(t, lines[1], safe("read\x1b"))
 	output := strings.Join(lines, "\n")
 	require.NotContains(t, output, "\x1b")
 	require.NotContains(t, output, "\u202e")
@@ -242,8 +248,9 @@ func TestEvaluateAcceptsValidValueFQNs(t *testing.T) {
 		entitlements: &authorizationv2.GetEntitlementsResponse{},
 	}
 	values := []string{" https://sub.example.com/attr/class-1/value/top_secret ", "https://example.com/attr/a/value/B"}
-	_, err := evaluate(t.Context(), fake, "alice", "read", values, nil)
+	lines, err := evaluate(t.Context(), fake, "alice", "read", values, nil)
 	require.NoError(t, err)
+	require.Contains(t, lines[1], safe(strings.TrimSpace(values[0]))+", "+safe(values[1]))
 	require.Equal(t, []string{"https://sub.example.com/attr/class-1/value/top_secret", "https://example.com/attr/a/value/B"}, fake.decisionRequest.GetResource().GetAttributeValues().GetFqns())
 }
 

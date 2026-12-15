@@ -7,6 +7,14 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
+func accessPurpose(width int) string {
+	const purpose = "Check whether a user can act on a resource."
+	if width >= len(purpose) {
+		return purpose
+	}
+	return "Check what a user can do."
+}
+
 func (m *model) accessIntro(width int, details bool) []string {
 	if reason := m.testerUnavailable(); reason != "" {
 		if details && listWidth(m.width) != 0 {
@@ -25,18 +33,18 @@ func (m *model) accessIntro(width int, details bool) []string {
 			brandStyle.Render("Entitlements"),
 			"Review the values and actions the server returned for each entity.", "",
 			brandStyle.Render("Related mappings"),
-			"These come from inventory. They do not explain the decision.",
+			"Inventory links to requested or returned values, not reasons for the decision.",
 		}
 	}
-	title := "Check a subject’s access"
+	title := "Access Test"
 	if m.height < 12 || width < 38 {
 		title = "Press Enter to test access."
 	}
-	lines := []string{" " + accentStyle.Render(title), ""}
+	lines := []string{" " + accentStyle.Render(title), " " + mutedStyle.Render(accessPurpose(width-2)), ""}
 	for _, field := range [][2]string{
-		{"Subject", "Use a username or email address."},
+		{"Subject", "Enter a username or email, such as alex@example.com."},
 		{"Action", "Use an action name, such as read."},
-		{"Resource", "Supply one or more attribute value FQNs, separated by commas."},
+		{"Resource", "Separate full value FQNs with commas. Example: https://example.com/attr/color/value/red"},
 		{"Finding a value FQN", "In Policy, select a value and press Y to copy its full FQN."},
 	} {
 		lines = append(lines, " "+brandStyle.Render(field[0]))
@@ -68,9 +76,14 @@ func (m *model) decisionView(width, height int) []string {
 	d := m.dialogLayout()
 	framed := width >= 34 && height >= 8
 	if !framed {
-		d.width, d.compact = width, true
+		d.width, d.height, d.compact = width, height, true
 	}
+	subtitle := mutedStyle.Render(accessPurpose(d.width))
 	var lines []string
+	if d.compact && d.height > 6 {
+		lines = append(lines, subtitle)
+	}
+	examples := [...]string{"alex or alex@example.com", "read", "https://example.com/attr/color/value/red"}
 	selected := 0
 	for i, label := range []string{"Username or email", "Action name", "Value FQNs (comma-separated)"} {
 		if i > 0 && !d.compact {
@@ -80,20 +93,28 @@ func (m *model) decisionView(width, height int) []string {
 		if d.width < 8 {
 			prefix = ""
 		}
+		value := m.decisionFields[i]
+		available := d.width - len(prefix)
 		if i == m.decisionField {
 			lines = append(lines, accentStyle.Bold(false).Render("│")+accentStyle.Render(" "+label))
 			selected = len(lines)
-			input := prefix + accessInput(m.decisionFields[i], d.width-len(prefix))
+			input := prefix + accessInput(value, available)
+			if value == "" {
+				input += ansi.Truncate(" e.g. "+examples[i], available-1, "…")
+			}
 			lines = append(lines, selectedStyle.Render(fit(input, d.width)))
 		} else {
-			value := ansi.Truncate(safeText(m.decisionFields[i]), d.width-len(prefix), "…")
+			value = ansi.Truncate(safeText(value), available, "…")
+			if value == "" {
+				value = mutedStyle.Render(ansi.Truncate("e.g. "+examples[i], available, "…"))
+			}
 			lines = append(lines, "  "+label, prefix+value)
 		}
 	}
 	if !framed {
 		return viewport(lines, visibleOffset(selected, 0, height), height, width)
 	}
-	return d.frame(width, height, "Test access", mutedStyle.Render("All three fields are required."), lines)
+	return d.frame(width, height, "Test access", subtitle, lines)
 }
 
 // Results use a wider version of the dialog frame, with the title in the
@@ -131,11 +152,11 @@ func (m *model) resultView(width, height int) []string {
 // The banner counts toward both the page height and the total row count.
 func (m *model) pinResultBanner() bool {
 	d := m.resultLayout(m.width)
-	return m.hasVerdict() && d.height > 1 && d.width >= len(m.results[0])
+	return m.hasVerdict() && d.height > 1 && d.width >= ansi.StringWidth(m.resultBanner())
 }
 
 func (m *model) hasVerdict() bool {
-	return len(m.results) > 0 && (m.results[0] == "Decision: ALLOW" || m.results[0] == "Decision: DENY")
+	return m.resultBanner() != ""
 }
 
 // Never allow quoted data to wrap into an apparent standalone verdict or
@@ -160,6 +181,20 @@ func resultData(raw string, width int) []string {
 	return lines
 }
 
+func (m *model) resultBanner() string {
+	if len(m.results) == 0 {
+		return ""
+	}
+	switch m.results[0] {
+	case "Decision: ALLOW":
+		return "✓ ALLOW"
+	case "Decision: DENY":
+		return "✗ DENY"
+	default:
+		return ""
+	}
+}
+
 func (m *model) resultLines(width int) []string {
 	width = m.resultLayout(width).width
 	if len(m.results) == 0 {
@@ -172,12 +207,12 @@ func (m *model) resultLines(width int) []string {
 		}
 		return wrapLines(lines, width)
 	}
-	banner := m.results[0]
+	banner := m.resultBanner()
 	color := lipgloss.Color("#86E6A9")
-	if banner == "Decision: DENY" {
+	if m.results[0] == "Decision: DENY" {
 		color = "#FF9D99"
 	}
-	if width >= len(banner)+4 {
+	if width >= ansi.StringWidth(banner)+4 {
 		banner = "[ " + banner + " ]"
 	}
 	lines := wrapLines([]string{selectedStyle.Background(color).Render(banner)}, width)

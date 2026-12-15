@@ -59,9 +59,7 @@ func evaluate(ctx context.Context, h authorizationHandler, actor, action string,
 	}
 
 	person := &entity.Entity{EphemeralId: "subject", Category: entity.Entity_CATEGORY_SUBJECT}
-	actorKind := "username"
 	if strings.Contains(actor, "@") {
-		actorKind = "email"
 		person.EntityType = &entity.Entity_EmailAddress{EmailAddress: actor}
 	} else {
 		person.EntityType = &entity.Entity_UserName{UserName: actor}
@@ -83,20 +81,23 @@ func evaluate(ctx context.Context, h authorizationHandler, actor, action string,
 	if id := response.GetDecision().GetEphemeralResourceId(); id != "" && id != req.GetResource().GetEphemeralId() {
 		return nil, errors.New("authorization server returned a decision for a different resource")
 	}
-	var result string
+	var result, verb string
 	switch response.GetDecision().GetDecision() {
 	case authorizationv2.Decision_DECISION_PERMIT:
-		result = "ALLOW"
+		result, verb = "ALLOW", "allowed"
 	case authorizationv2.Decision_DECISION_DENY:
-		result = "DENY"
+		result, verb = "DENY", "denied"
 	default:
 		return nil, errors.New("authorization server returned no recognized decision")
 	}
 	entitlements, err := h.AuthorizationGetEntitlements(ctx, &authorizationv2.GetEntitlementsRequest{EntityIdentifier: entityIdentifier})
 
-	lines := []string{"Decision: " + result, "Request", "  Entity (" + actorKind + "): " + safe(actor), "  Action: " + safe(action)}
-	for _, fqn := range values {
-		lines = append(lines, "  Value: "+safe(fqn))
+	quotedValues := make([]string, len(values))
+	for i, fqn := range values {
+		quotedValues[i] = safe(fqn)
+	}
+	lines := []string{"Decision: " + result,
+		"The server " + verb + " " + safe(action) + " for " + safe(actor) + " on " + strings.Join(quotedValues, ", ") + ".",
 	}
 	obligations := append([]string(nil), response.GetDecision().GetRequiredObligations()...)
 	slices.Sort(obligations)
@@ -113,6 +114,7 @@ func evaluate(ctx context.Context, h authorizationHandler, actor, action string,
 		lines = append(lines, "  (unavailable)")
 		return appendPolicyContext(lines, s, contextValues), nil
 	}
+	lines = append(lines, "  Values and actions the server returned for each entity:")
 	count := 0
 	for _, entitlement := range entitlements.GetEntitlements() {
 		if entitlement == nil {
@@ -231,7 +233,8 @@ func list(items []string, empty string) string {
 func safe(value string) string { return strconv.QuoteToASCII(value) }
 
 func appendPolicyContext(lines []string, s *console.Snapshot, fqns []string) []string {
-	lines = append(lines, "Related mappings", "  Inventory only; not a decision explanation.")
+	lines = append(lines, "Related mappings", "  Inventory only: mappings linked to requested or returned values.",
+		"  These links do not show why the server made its decision.")
 	if s == nil {
 		return append(lines, "  (inventory unavailable)")
 	}

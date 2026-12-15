@@ -47,9 +47,14 @@ func New(operation string, target *console.Node, s *console.Snapshot) (*Editor, 
 	}
 	var p plan
 	var err error
-	if operation == "create:key" || operation == "rotate" {
+	switch operation {
+	case "create:kas", "create:provider", "create:action":
+		p, err = newRegistryPlan(operation, target, s)
+	case "create:key-mapping":
+		p, err = newKeyMappingPlan(target, s)
+	case "create:key", "rotate":
 		p, err = newKeyPlan(operation, target, s)
-	} else {
+	default:
 		p, err = newPolicyPlan(operation, target, s)
 	}
 	if err != nil {
@@ -67,6 +72,12 @@ func (e *Editor) Init() tea.Cmd { return e.form.Init() }
 // Update forwards input to the current form. Escape always invalidates confirmation.
 func (e *Editor) Update(msg tea.Msg) tea.Cmd {
 	if e.cancelled || e.used {
+		return nil
+	}
+	// The textinput Ctrl+V command reads the host clipboard asynchronously;
+	// its reply can arrive after focus leaves a masked field. Terminal paste
+	// arrives synchronously as KeyRunes and stays bound to the current field.
+	if k, ok := msg.(tea.KeyMsg); ok && k.Type == tea.KeyCtrlV {
 		return nil
 	}
 	if k, ok := msg.(tea.KeyMsg); ok && k.Type == tea.KeyEsc {

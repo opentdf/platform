@@ -120,7 +120,7 @@ func (m *model) rows() []treeRow {
 
 func matchesTreeQuery(n *console.Node, query string) bool {
 	// Never let filtering expose credentials, paths or queries hidden by the view.
-	fields := []string{rowName(n), n.FQN, n.Kind, n.ID, n.KID}
+	fields := []string{rowName(n), console.ResourceURL(n.FQN), n.Kind, n.ID, n.KID}
 	if n.KASURI != "" {
 		fields = append(fields, safeEndpoint(n.KASURI))
 	}
@@ -394,6 +394,14 @@ func (m *model) handleKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.closeEditor(m.editorReturn)
 			return m, nil
 		}
+		const pasteHint = "Use your terminal's Paste command, not Ctrl+V."
+		if k == "ctrl+v" {
+			m.status = pasteHint
+			return m, nil
+		}
+		if m.status == pasteHint {
+			m.status = ""
+		}
 		if layout, confirming := m.confirmation(); confirming {
 			switch k {
 			case "ctrl+u":
@@ -492,11 +500,7 @@ func (m *model) handleKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 				break
 			}
 			if len(m.createOptions()) == 0 {
-				if domains[m.domain] == "kas" {
-					m.operationNotice("Select a key access server with complete inventory to create a key.")
-				} else {
-					m.operationNotice("No creation options are available here.")
-				}
+				m.operationNotice("No creation options are available here.")
 				break
 			}
 			m.clearOperationNotice()
@@ -514,7 +518,9 @@ func (m *model) handleKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "t":
 			m.openTester()
 		case "y", "Y":
-			m.copySelection(k == "Y")
+			return m, m.copySelection(k == "Y")
+		case "m":
+			return m, m.toggleMouse()
 		case "1", "2", "3", "4", "5", "[", "]", "{", "}":
 			m.switchView(k)
 		case "tab", "shift+tab":
@@ -558,30 +564,6 @@ func (m *model) handleKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m *model) copySelection(fqn bool) {
-	if m.loading {
-		return
-	}
-	n := m.selectedNode()
-	if n == nil || m.selectionLost {
-		m.operationNotice("Select an item to copy.")
-		return
-	}
-	label, text := "ID", n.ID
-	if fqn {
-		label, text = "FQN", n.FQN
-	}
-	text = safeText(text)
-	switch {
-	case strings.TrimSpace(text) == "":
-		m.operationNotice("No " + label + " available for this item.")
-	case m.deps.copyText == nil || m.deps.copyText(text) != nil:
-		m.operationNotice("Could not copy " + label + " to the clipboard.")
-	default:
-		m.operationNotice("Copied " + label + " to the clipboard.")
-	}
-}
-
 func (m *model) navigateLeft(key string) {
 	m.clearOperationNotice()
 	if m.focus == focusDetails {
@@ -614,6 +596,12 @@ func (m *model) navigateRight(key string) {
 		links := m.links()
 		if m.detailIndex >= 0 && m.detailIndex < len(links) {
 			m.goTo(links[m.detailIndex], true)
+		}
+		return
+	}
+	if enter && domains[m.domain] == "audit" {
+		if n := m.selectedNode(); n != nil && !m.loading && !m.selectionLost && len(m.snapshot.Warnings) == 0 {
+			m.goTo(n.Ref, true)
 		}
 		return
 	}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
+	"slices"
 	"sort"
 	"strings"
 
@@ -41,6 +43,7 @@ type policyHandler interface {
 }
 
 type policyPlan struct {
+	approved                                                     *policyPlan
 	operation                                                    string
 	target                                                       *console.Node
 	snapshot                                                     *console.Snapshot
@@ -54,11 +57,33 @@ type policyPlan struct {
 
 const globalOption = "Global (legacy deployments)"
 
-func inventoryLabel(n *console.Node) string {
-	label := n.Label
+// A redacted origin alone is not a qualified policy path. Fall back to
+// the display name if ResourceURL removed any part of the original FQN.
+func policyFQN(n *console.Node) string {
+	if n.FQN != "" && console.ResourceURL(n.FQN) == n.FQN {
+		return n.FQN
+	}
+	return ""
+}
+
+func policyDisplayName(n *console.Node) string {
+	name := console.SafeText(n.Label)
+	if strings.Contains(name, "://") {
+		name = console.ResourceURL(name)
+	}
+	if name == "" || (name == n.FQN && policyFQN(n) == "") {
+		return n.ID
+	}
+	return name
+}
+
+func inventoryLabel(n *console.Node) string { return inventoryLabelWidth(n, 48) }
+func inventoryLabelWidth(n *console.Node, limit int) string {
+	label := policyDisplayName(n)
+	fqn := policyFQN(n)
 	switch {
-	case (n.Kind == "value" || n.Kind == "attribute") && n.FQN != "":
-		label = strings.TrimPrefix(n.FQN, "https://")
+	case (n.Kind == "value" || n.Kind == "attribute") && fqn != "":
+		label = strings.TrimPrefix(fqn, "https://")
 		label = strings.Replace(label, "/attr/", " / ", 1)
 		label = strings.Replace(label, "/value/", " / ", 1)
 	case label == "" || label == n.ID:
@@ -71,43 +96,117 @@ func inventoryLabel(n *console.Node) string {
 		}
 	}
 	// Keep the leaf visible even on long qualified paths.
-	if width := ansi.StringWidth(label); width > 48 {
-		label = ansi.Truncate(label, 22, "…") + ansi.Cut(label, width-26, width)
+	if width := ansi.StringWidth(label); width > limit {
+		head := limit/2 - 2
+		label = ansi.Truncate(label, head, "…") + ansi.Cut(label, width-(limit-head), width)
 	}
 	return label
 }
 
 func inventorySelect(title string, nodes []*console.Node, dest *string, allowGlobal bool) *huh.Select[string] {
 	opts := make([]huh.Option[string], 0, len(nodes)+1)
-	counts := make(map[string]int, len(nodes))
+
 	if allowGlobal {
 		opts = append(opts, huh.NewOption(globalOption, ""))
-		counts[globalOption]++
 	}
-	start := len(opts)
 	for _, n := range nodes {
 		label := inventoryLabel(n)
-		counts[label]++
 		opts = append(opts, huh.NewOption(label, n.Ref))
 	}
+	start := len(opts) - len(nodes)
+	disambiguateOptions(opts, start, func(i int) string { return nodes[i-start].ID })
+	// Height includes the title. Set it after Value to scroll to the default.
+	return huh.NewSelect[string]().Title(title).Options(opts...).Value(dest).Height(1 + min(3, len(opts)))
+}
+
+func disambiguateOptions(opts []huh.Option[string], start int, idFor func(int) string) {
+	counts := make(map[string]int, len(opts))
+	for _, opt := range opts {
+		counts[opt.Key]++
+	}
 	// Reserve literal labels as well as generated ones, even when IDs share a prefix.
-	for i, n := range nodes {
-		opt := &opts[start+i]
+	for i := start; i < len(opts); i++ {
+		opt := &opts[i]
 		if counts[opt.Key] > 1 {
-			id := n.ID
+			id := idFor(i)
 			if width := ansi.StringWidth(id); width > 8 {
 				id = "…" + ansi.Cut(id, width-8, width)
 			}
 			key := opt.Key + " (" + id + ")"
-			for j := i + 1; counts[key] != 0; j++ {
+			for j := i - start + 1; counts[key] != 0; j++ {
 				key = fmt.Sprintf("%s (#%d)", opt.Key, j)
 			}
 			counts[key]++
 			opt.Key = key
 		}
 	}
-	// Height includes the title. Set it after Value to scroll to the default.
-	return huh.NewSelect[string]().Title(title).Options(opts...).Value(dest).Height(1 + min(3, len(opts)))
+}
+
+// Prefer selected objects and their direct relationships over the first
+// alphabetical match. References are opaque, never derived from IDs.
+func (p *policyPlan) defaultNode(nodes []*console.Node) string {
+	if !oneOf(p.operation, "create:attribute", "create:value", "create:mapping") {
+		return nodes[0].Ref
+	}
+	best, score := nodes[0].Ref, -1
+	scope := p.contextNamespace()
+	for _, n := range nodes {
+		rank := 0
+		if t := p.target; t != nil {
+			switch {
+			case n.Ref == t.Ref:
+				rank = 4
+			case n.Ref == t.Parent || (t.Kind == "mapping" && slices.Contains(t.Links, n.Ref)):
+				rank = 3
+			case n.Parent == t.Ref || n.Kind == "namespace" && n.ID == scope:
+				rank = 2
+			case scope != "" && n.NamespaceID == scope:
+				rank = 1
+			}
+		}
+		if p.operation == "create:mapping" && p.mappingNamespaceMatches(n.Kind, n) {
+			rank += 5
+		}
+		if rank > score {
+			best, score = n.Ref, rank
+		}
+	}
+	return best
+}
+
+func (p *policyPlan) contextNamespace() string {
+	t := p.target
+	if t == nil {
+		return ""
+	}
+	if t.Kind == "namespace" {
+		return t.ID
+	}
+	if t.NamespaceID != "" {
+		return t.NamespaceID
+	}
+	if t.Kind == "value" {
+		t = p.node(t.Parent, "attribute")
+	}
+	if t != nil && t.Kind == "attribute" {
+		if ns := p.node(t.Parent, "namespace"); ns != nil {
+			return ns.ID
+		}
+		return t.NamespaceID
+	}
+	return ""
+}
+
+// Legacy deployments can have scoped values but only global actions and conditions.
+func (p *policyPlan) mappingScopeAvailable(id string) bool {
+	var condition, action bool
+	for _, n := range p.snapshot.Nodes {
+		if n != nil && n.NamespaceID == id && n.ID != "" && n.Ref != "" {
+			condition = condition || n.Kind == "condition"
+			action = action || n.Kind == "action"
+		}
+	}
+	return condition && action
 }
 
 func newPolicyPlan(operation string, target *console.Node, s *console.Snapshot) (*policyPlan, error) {
@@ -139,15 +238,7 @@ func newPolicyPlan(operation string, target *console.Node, s *console.Snapshot) 
 		if len(nodes) == 0 {
 			return errInvalid
 		}
-		*dest = nodes[0].Ref
-		if target != nil && target.Kind == kind {
-			for _, n := range nodes {
-				if n.Ref == target.Ref {
-					*dest = n.Ref
-					break
-				}
-			}
-		}
+		*dest = p.defaultNode(nodes)
 		field := inventorySelect(title, nodes, dest, false)
 		if operation == "create:mapping" && oneOf(kind, "value", "condition", "action") {
 			field.Validate(func(ref string) error {
@@ -174,8 +265,15 @@ func newPolicyPlan(operation string, target *console.Node, s *console.Snapshot) 
 			}
 			return nodes[i].Label < nodes[j].Label
 		})
+		scope := ""
+		if operation == "create:mapping" || target != nil && target.Kind == "namespace" {
+			scope = p.contextNamespace()
+		}
+		if operation == "create:mapping" && scope != "" && !p.mappingScopeAvailable(scope) && p.mappingScopeAvailable("") {
+			scope = ""
+		}
 		for _, n := range nodes {
-			if target != nil && target.Ref == n.Ref {
+			if n.ID == scope {
 				p.namespace = n.Ref
 			}
 		}
@@ -292,7 +390,7 @@ func newPolicyPlan(operation string, target *console.Node, s *console.Snapshot) 
 				if hasAction {
 					options := make([]huh.Option[string], 0, len(nodes))
 					for _, n := range nodes {
-						options = append(options, huh.NewOption(fmt.Sprintf("%s (%s)", n.Label, n.ID), n.Ref))
+						options = append(options, huh.NewOption(fmt.Sprintf("%s (%s)", policyDisplayName(n), n.ID), n.Ref))
 					}
 					multi := huh.NewMultiSelect[string]().Title("Select the complete replacement action list").Options(options...).Value(&p.actionRefs).Validate(func(refs []string) error {
 						if len(refs) == 0 {
@@ -478,10 +576,69 @@ func (p *policyPlan) validate() error {
 	return nil
 }
 
-func (p *policyPlan) Preview() (string, error) {
+// reviewedCopy detaches the exact request inputs from form pointers and the
+// live inventory. Keep only the selected nodes, not the whole policy graph.
+func (p *policyPlan) reviewedCopy() (*policyPlan, error) {
 	if err := p.validate(); err != nil {
+		return nil, err
+	}
+	frozen := *p
+	frozen.form = nil
+	frozen.approved = nil
+	frozen.actionRefs = slices.Clone(p.actionRefs)
+	frozen.snapshot = &console.Snapshot{Nodes: map[string]*console.Node{}}
+	refs := []string{p.parent, p.value, p.condition, p.action, p.namespace, p.key}
+	refs = append(refs, p.actionRefs...)
+	if strings.HasPrefix(p.operation, "create:") {
+		frozen.target = nil
+	}
+	if frozen.target != nil {
+		t := p.target
+		stored := p.node(t.Ref, t.Kind)
+		if stored == nil || stored.ID != t.ID || stored.NamespaceID != t.NamespaceID || t.Ref == "" {
+			return nil, errInvalid
+		}
+		refs = append(refs, t.Ref)
+		if p.operation == "delete" {
+			refs = append(refs, stored.Links...)
+		}
+	}
+	for _, ref := range refs {
+		if ref == "" {
+			continue
+		}
+		n := p.snapshot.Nodes[ref]
+		if n == nil || n.Ref != ref || n.ID == "" {
+			return nil, errInvalid
+		}
+		// Do not retain mutable snapshot slices or unrelated inspector details.
+		frozen.snapshot.Nodes[ref] = &console.Node{
+			Ref: ref, Kind: n.Kind, ID: n.ID, Parent: n.Parent, NamespaceID: n.NamespaceID,
+			Label: policyDisplayName(n), FQN: policyFQN(n), Status: n.Status,
+			KID: n.KID, KASURI: n.KASURI, DynamicUse: n.DynamicUse, Links: slices.Clone(n.Links),
+		}
+	}
+	if frozen.target != nil {
+		frozen.target = frozen.snapshot.Nodes[p.target.Ref]
+	}
+	return &frozen, nil
+}
+
+func (p *policyPlan) Preview() (string, error) {
+	p.approved = nil
+	frozen, err := p.reviewedCopy()
+	if err != nil {
 		return "", err
 	}
+	text, err := frozen.preview()
+	if err != nil {
+		return "", err
+	}
+	p.approved = frozen
+	return text, nil
+}
+
+func (p *policyPlan) preview() (string, error) {
 	switch p.operation {
 	case "delete":
 		return p.deletePreview(), nil
@@ -531,9 +688,21 @@ func (p *policyPlan) subjectSets() []*policy.SubjectSet {
 
 func (p *policyPlan) Apply(ctx context.Context, h *handlers.Handler) error { return p.apply(ctx, h) }
 func (p *policyPlan) apply(ctx context.Context, h policyHandler) error {
-	if err := p.validate(); err != nil {
+	if p.approved == nil {
+		return errUnconfirmed
+	}
+	current, err := p.reviewedCopy()
+	if err != nil {
 		return err
 	}
+	if !reflect.DeepEqual(current, p.approved) {
+		return errInvalid
+	}
+	return p.approved.execute(ctx, h)
+}
+
+// execute receives only validated inputs bound by policy or key-mapping review.
+func (p *policyPlan) execute(ctx context.Context, h policyHandler) error {
 	ext := common.MetadataUpdateEnum_METADATA_UPDATE_ENUM_EXTEND
 	var err error
 	switch p.operation {

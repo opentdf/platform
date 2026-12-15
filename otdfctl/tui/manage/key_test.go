@@ -16,13 +16,18 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/huh"
 	"github.com/opentdf/platform/otdfctl/pkg/handlers"
+	"github.com/opentdf/platform/otdfctl/pkg/profiles"
 	"github.com/opentdf/platform/otdfctl/tui/console"
 	"github.com/opentdf/platform/protocol/go/common"
 	"github.com/opentdf/platform/protocol/go/policy"
 	"github.com/opentdf/platform/protocol/go/policy/kasregistry"
+	"github.com/opentdf/platform/sdk"
+	"github.com/opentdf/platform/sdk/sdkconnect"
+	"github.com/stretchr/testify/require"
 )
 
 type fakeKeyService struct {
+	server              *policy.KeyAccessServer
 	key                 *policy.KasKey
 	base                *policy.SimpleKasKey
 	mappings            *kasregistry.ListKeyMappingsResponse
@@ -35,6 +40,10 @@ type fakeKeyService struct {
 	private             *policy.PrivateKeyCtx
 	provider            string
 	legacy              bool
+}
+
+func (f *fakeKeyService) GetKasRegistryEntry(context.Context, handlers.KasIdentifier) (*policy.KeyAccessServer, error) {
+	return f.server, f.err
 }
 
 func (f *fakeKeyService) CreateKasKey(_ context.Context, kasID, kid string, alg policy.Algorithm, mode policy.KeyMode, pub *policy.PublicKeyCtx, priv *policy.PrivateKeyCtx, provider string, _ *common.MetadataMutable, legacy bool) (*policy.KasKey, error) {
@@ -94,8 +103,8 @@ func testKeyFixture(t *testing.T, base bool) (*keyPlan, *fakeKeyService) {
 }
 
 func TestKeyCreatePublicOnly(t *testing.T) {
-	n := &console.Node{Ref: "kas", Kind: "kas", ID: "kas-uuid", Label: "main"}
-	p, err := newKeyPlan("create:key", n, &console.Snapshot{Nodes: map[string]*console.Node{n.Ref: n}})
+	n := &console.Node{Ref: "kas", Kind: "kas", ID: "kas-uuid", Label: "main", KASURI: "https://kas.example"}
+	p, err := newKeyPlan("create:key", n, &console.Snapshot{Nodes: map[string]*console.Node{n.Ref: n}, Roots: map[string][]string{"kas": {n.Ref}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +113,7 @@ func TestKeyCreatePublicOnly(t *testing.T) {
 	if p.Form() == nil {
 		t.Fatal("missing form")
 	}
-	f := &fakeKeyService{}
+	f := &fakeKeyService{server: &policy.KeyAccessServer{Id: n.ID, Name: n.Label, Uri: n.KASURI}}
 	if err := p.apply(context.Background(), f); err == nil || f.created {
 		t.Fatal("write before preview")
 	}
@@ -263,7 +272,7 @@ func TestRotateWithoutMappings(t *testing.T) {
 func TestRemoteKeyCreationUsesReviewedProvider(t *testing.T) {
 	kas := &console.Node{Ref: "kas", Kind: "kas", ID: "kas-id", Label: "main", KASURI: "https://kas.example"}
 	provider := &console.Node{Ref: "provider", Kind: "provider", ID: "provider-id", Label: "vault"}
-	snapshot := &console.Snapshot{Nodes: map[string]*console.Node{"kas": kas, "provider": provider}, Roots: map[string][]string{"provider": {"provider"}}}
+	snapshot := &console.Snapshot{Nodes: map[string]*console.Node{"kas": kas, "provider": provider}, Roots: map[string][]string{"kas": {"kas"}, "provider": {"provider"}}}
 	p, err := newKeyPlan("create:key", kas, snapshot)
 	if err != nil {
 		t.Fatal(err)
@@ -282,7 +291,7 @@ func TestRemoteKeyCreationUsesReviewedProvider(t *testing.T) {
 			t.Errorf("preview missing %q", part)
 		}
 	}
-	f := &fakeKeyService{}
+	f := &fakeKeyService{server: &policy.KeyAccessServer{Id: kas.ID, Name: kas.Label, Uri: kas.KASURI}}
 	if err := p.apply(context.Background(), f); err != nil {
 		t.Fatal(err)
 	}
@@ -586,8 +595,8 @@ func TestPublicKeyInputHasNoEditorOrLengthLimit(t *testing.T) {
 }
 
 func TestCanonicalPublicPEMSubmittedOnCreate(t *testing.T) {
-	kas := &console.Node{Ref: "kas", Kind: "kas", ID: "kas-id"}
-	p, err := newKeyPlan("create:key", kas, &console.Snapshot{Nodes: map[string]*console.Node{"kas": kas}})
+	kas := &console.Node{Ref: "kas", Kind: "kas", ID: "kas-id", Label: "main", KASURI: "https://kas.example"}
+	p, err := newKeyPlan("create:key", kas, &console.Snapshot{Nodes: map[string]*console.Node{"kas": kas}, Roots: map[string][]string{"kas": {"kas"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -604,11 +613,128 @@ func TestCanonicalPublicPEMSubmittedOnCreate(t *testing.T) {
 	if _, err := p.Preview(); err != nil {
 		t.Fatal(err)
 	}
-	f := &fakeKeyService{}
+	f := &fakeKeyService{server: &policy.KeyAccessServer{Id: kas.ID, Name: kas.Label, Uri: kas.KASURI}}
 	if err := p.apply(context.Background(), f); err != nil {
 		t.Fatal(err)
 	}
 	if !f.created || f.public.GetPem() != canonical {
 		t.Fatal("create did not send canonical public PEM")
+	}
+}
+
+type keyRegistryCapture struct {
+	sdkconnect.KeyAccessServerRegistryServiceClient
+	lookup *kasregistry.GetKeyAccessServerRequest
+	create *kasregistry.CreateKeyRequest
+}
+
+func (c *keyRegistryCapture) GetKeyAccessServer(_ context.Context, req *kasregistry.GetKeyAccessServerRequest) (*kasregistry.GetKeyAccessServerResponse, error) {
+	c.lookup = req
+	return &kasregistry.GetKeyAccessServerResponse{KeyAccessServer: &policy.KeyAccessServer{Id: "second-id", Name: "West", Uri: "https://west.example/kas"}}, nil
+}
+
+func (c *keyRegistryCapture) CreateKey(_ context.Context, req *kasregistry.CreateKeyRequest) (*kasregistry.CreateKeyResponse, error) {
+	c.create = req
+	return &kasregistry.CreateKeyResponse{}, nil
+}
+
+func keyInventory() *console.Snapshot {
+	return &console.Snapshot{Roots: map[string][]string{"kas": {"east", "west"}}, Nodes: map[string]*console.Node{
+		"east":     {Ref: "east", Kind: "kas", ID: "first-id", Label: "East", KASURI: "https://east.example/kas"},
+		"west":     {Ref: "west", Kind: "kas", ID: "second-id", Label: "West", KASURI: "https://west.example/kas", Children: []string{"existing"}},
+		"existing": {Ref: "existing", Kind: "key", Parent: "west", KID: "old-kid", ID: "existing-id", KASURI: "https://west.example/kas"},
+	}}
+}
+
+func TestKeyPickerAssociation(t *testing.T) {
+	for _, ref := range []string{"east", "west", "existing"} {
+		t.Run(ref, func(t *testing.T) {
+			s := keyInventory()
+			e, err := New("create:key", s.Nodes[ref], s)
+			require.NoError(t, err)
+			_ = e.Init()
+			e.Update(tea.WindowSizeMsg{Width: 72, Height: 20})
+			require.Contains(t, e.Controls(), "Key access server")
+			enter, down := tea.KeyMsg{Type: tea.KeyEnter}, tea.KeyMsg{Type: tea.KeyDown}
+			text := func(s string) tea.KeyMsg { return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)} }
+			if ref == "east" {
+				drainForm(e, e.Update(down))
+			}
+			pemText := testPublicPEM(t)
+			for _, msg := range []tea.KeyMsg{enter, text("new-kid"), enter, down, down, enter, down, down, enter, text(pemText), enter} {
+				drainForm(e, e.Update(msg))
+			}
+			require.Contains(t, e.PreviewText(), `KAS ID: "second-id"`)
+			require.Contains(t, e.PreviewText(), `KAS: "West"`)
+			require.Contains(t, e.PreviewText(), `KAS URI: "https://west.example/kas"`)
+			require.NotContains(t, e.PreviewText(), pemText)
+			require.False(t, e.Ready())
+			for _, msg := range []tea.KeyMsg{text("new-kid"), enter, text("y")} {
+				drainForm(e, e.Update(msg))
+			}
+			require.True(t, e.Ready())
+			capture := &keyRegistryCapture{}
+			client := &sdk.SDK{KeyAccessServerRegistry: capture}
+			profile, err := profiles.NewOtdfctlProfileStore(profiles.ProfileDriverMemory, &profiles.ProfileConfig{Name: "test", Endpoint: "https://example.invalid"}, true)
+			require.NoError(t, err)
+			require.NoError(t, profile.SetAuthCredentials(profiles.AuthCredentials{AuthType: profiles.AuthTypeClientCredentials, ClientID: "test", ClientSecret: "test"}))
+			h, err := handlers.New(handlers.WithProfile(profile), handlers.WithSDKFactory(func(string, ...sdk.Option) (*sdk.SDK, error) { return client, nil }))
+			require.NoError(t, err)
+			require.NoError(t, e.Apply(context.Background(), &h))
+			require.Equal(t, "second-id", capture.lookup.GetKasId())
+			require.Equal(t, "second-id", capture.create.GetKasId())
+			require.Equal(t, "new-kid", capture.create.GetKeyId())
+			require.Nil(t, capture.create.GetPrivateKeyCtx())
+			require.Equal(t, "west", s.Nodes["existing"].Parent)
+		})
+	}
+}
+
+func TestKeyPickerRejectsInvalidInventory(t *testing.T) {
+	for name, mutate := range map[string]func(*console.Snapshot){
+		"duplicate ID":      func(s *console.Snapshot) { s.Nodes["east"].ID = "second-id" },
+		"unknown parent":    func(s *console.Snapshot) { s.Nodes["existing"].Parent = "missing" },
+		"mismatched parent": func(s *console.Snapshot) { s.Nodes["existing"].Parent = "east" },
+		"missing root":      func(s *console.Snapshot) { s.Roots["kas"] = []string{"east"} },
+		"userinfo":          func(s *console.Snapshot) { s.Nodes["east"].KASURI = "https://user:secret@example.invalid" },
+		"query":             func(s *console.Snapshot) { s.Nodes["east"].KASURI = "https://example.invalid?token=secret" },
+		"URI label":         func(s *console.Snapshot) { s.Nodes["east"].Label = "https://user:secret@example.invalid" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := keyInventory()
+			mutate(s)
+			_, err := newKeyPlan("create:key", s.Nodes["existing"], s)
+			require.Error(t, err)
+			require.NotContains(t, err.Error(), "secret")
+		})
+	}
+}
+
+func TestKeyPickerRejectsChangedDestination(t *testing.T) {
+	for name, mutate := range map[string]func(*keyPlan, *fakeKeyService){
+		"picker changed":    func(p *keyPlan, _ *fakeKeyService) { p.kasRef = "east" },
+		"unknown selection": func(p *keyPlan, _ *fakeKeyService) { p.kasRef = "unknown" },
+		"stale snapshot":    func(p *keyPlan, _ *fakeKeyService) { p.snapshot.Nodes["west"].ID = "changed" },
+		"partial snapshot":  func(p *keyPlan, _ *fakeKeyService) { p.snapshot.Warnings = []string{"partial"} },
+		"missing server":    func(_ *keyPlan, f *fakeKeyService) { f.server = nil },
+		"changed server":    func(_ *keyPlan, f *fakeKeyService) { f.server.Id = "changed" },
+		"changed name":      func(_ *keyPlan, f *fakeKeyService) { f.server.Name = "changed" },
+		"changed endpoint":  func(_ *keyPlan, f *fakeKeyService) { f.server.Uri = "https://user:secret@example.invalid" },
+		"lookup failed":     func(_ *keyPlan, f *fakeKeyService) { f.err = errors.New("secret") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := keyInventory()
+			p, err := newKeyPlan("create:key", s.Nodes["west"], s)
+			require.NoError(t, err)
+			p.keyID, p.algorithm, p.mode, p.publicPEM = "new-kid", "ec:secp256r1", "public_key", testPublicPEM(t)
+			_, err = p.Preview()
+			require.NoError(t, err)
+			f := &fakeKeyService{server: &policy.KeyAccessServer{Id: "second-id", Name: "West", Uri: "https://west.example/kas"}}
+			mutate(p, f)
+			err = p.apply(context.Background(), f)
+			require.Error(t, err)
+			require.NotContains(t, err.Error(), "secret")
+			require.False(t, f.created || f.rotated)
+		})
 	}
 }

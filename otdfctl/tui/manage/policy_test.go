@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"testing"
 
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/opentdf/platform/otdfctl/pkg/handlers"
 	"github.com/opentdf/platform/otdfctl/tui/console"
 	"github.com/opentdf/platform/protocol/go/common"
 	"github.com/opentdf/platform/protocol/go/policy"
@@ -171,6 +173,9 @@ func TestMetadataUpdatesPreserveOtherFields(t *testing.T) {
 			}
 			p.labelKey = "owner"
 			p.labelValue = "team"
+			if _, err = p.Preview(); err != nil {
+				t.Fatal(err)
+			}
 			f := &fakePolicy{}
 			if err = p.apply(context.Background(), f); err != nil {
 				t.Fatal(err)
@@ -198,6 +203,9 @@ func TestKeyAssignmentsAndRemovals(t *testing.T) {
 					t.Fatal(err)
 				}
 				p.key = "key"
+				if _, err = p.Preview(); err != nil {
+					t.Fatal(err)
+				}
 				f := &fakePolicy{}
 				if err = p.apply(context.Background(), f); err != nil {
 					t.Fatal(err)
@@ -450,8 +458,139 @@ func TestMappingUpdateWithoutCompatibleOptionsStillAllowsMetadata(t *testing.T) 
 	}
 	p.labelKey = "owner"
 	p.labelValue = "team"
+	if _, err = p.Preview(); err != nil {
+		t.Fatal(err)
+	}
 	f := &fakePolicy{}
 	if err = p.apply(context.Background(), f); err != nil || f.call != "mapping:mapping-id" {
 		t.Fatalf("metadata update failed: %v", err)
+	}
+}
+
+func TestPolicyReviewBindsInputs(t *testing.T) {
+	for _, tc := range []struct {
+		name, operation, target string
+		change                  func(*policyPlan)
+	}{
+		{"namespace name", "create:namespace", "", func(p *policyPlan) { p.name = "another.example" }},
+		{"attribute namespace", "create:attribute", "namespace", func(p *policyPlan) { p.snapshot.Nodes[p.parent].ID = "new-namespace" }},
+		{"attribute rule", "create:attribute", "namespace", func(p *policyPlan) { p.rule = "ANY_OF" }},
+		{"value attribute", "create:value", "attribute", func(p *policyPlan) { p.snapshot.Nodes[p.parent].ID = "new-attribute" }},
+		{"value name", "create:value", "attribute", func(p *policyPlan) { p.name = "changed" }},
+		{"condition values", "create:condition", "namespace", func(p *policyPlan) { p.values = "other" }},
+		{"mapping action", "create:mapping", "value", func(p *policyPlan) { p.snapshot.Nodes[p.action].ID = "new-action" }},
+		{"mapping condition", "create:mapping", "value", func(p *policyPlan) { p.snapshot.Nodes[p.condition].ID = "new-condition" }},
+		{"mapping value", "create:mapping", "value", func(p *policyPlan) { p.snapshot.Nodes[p.value].ID = "new-value" }},
+		{"same ID alternate ref", "create:mapping", "value", func(p *policyPlan) {
+			v := *p.snapshot.Nodes[p.value]
+			v.Ref = "alternate"
+			p.snapshot.Nodes[v.Ref] = &v
+			p.value = v.Ref
+		}},
+		{"metadata", "update", "value", func(p *policyPlan) { p.labelValue = "changed" }},
+		{"action slice", "update", "mapping", func(p *policyPlan) { p.actionRefs[0] = "another-action" }},
+		{"assignment key", "assign", "namespace", func(p *policyPlan) { p.snapshot.Nodes[p.key].ID = "new-key" }},
+		{"assignment target", "assign", "attribute", func(p *policyPlan) { p.target.ID = "new-target" }},
+		{"replacement target", "assign", "value", func(p *policyPlan) { n := *p.target; n.ID = "new-id"; p.snapshot.Nodes[n.Ref] = &n }},
+		{"removal key", "remove", "value", func(p *policyPlan) { p.snapshot.Nodes[p.key].ID = "new-key" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := policySnapshot()
+			if tc.operation == "remove" {
+				s.Nodes[tc.target].Links = []string{"key"}
+			}
+			p, err := newPolicyPlan(tc.operation, s.Nodes[tc.target], s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch tc.operation {
+			case "create:namespace":
+				p.name = "domain.example"
+			case "create:attribute", "create:value":
+				p.name = "role"
+			case "create:condition":
+				p.selector = ".email"
+				p.values = "alice"
+			case "update":
+				if tc.target == "mapping" {
+					p.change = "actions"
+					p.actionRefs = []string{"action"}
+					other := *s.Nodes["action"]
+					other.Ref = "another-action"
+					s.Nodes[other.Ref] = &other
+				} else {
+					p.labelKey = "owner"
+					p.labelValue = "team"
+				}
+			}
+			f := &fakePolicy{}
+			if err = p.apply(context.Background(), f); err == nil || f.call != "" {
+				t.Fatal("write before review")
+			}
+			if _, err = p.Preview(); err != nil {
+				t.Fatal(err)
+			}
+			tc.change(p)
+			if err = p.validate(); err != nil {
+				t.Fatalf("test must exercise a still-valid change: %v", err)
+			}
+			if err = p.apply(context.Background(), f); err == nil || f.call != "" {
+				t.Fatal("changed request reached handler", f.call)
+			}
+		})
+	}
+}
+
+func TestPolicyFailedReviewRevokesApproval(t *testing.T) {
+	p, err := newPolicyPlan("create:value", nil, policySnapshot())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.name = "first"
+	if _, err = p.Preview(); err != nil {
+		t.Fatal(err)
+	}
+	p.name = ""
+	if _, err = p.Preview(); err == nil {
+		t.Fatal("bad review accepted")
+	}
+	p.name = "first"
+	f := &fakePolicy{}
+	if err = p.apply(context.Background(), f); err == nil || f.call != "" {
+		t.Fatal("reused old review")
+	}
+}
+
+// Exercise the Editor approval boundary without using a live Handler.
+type mockPolicyEditorPlan struct {
+	*policyPlan
+	fake *fakePolicy
+}
+
+func (p mockPolicyEditorPlan) Apply(ctx context.Context, _ *handlers.Handler) error {
+	return p.apply(ctx, p.fake)
+}
+
+func TestPolicyEditorRejectsChangedAssignment(t *testing.T) {
+	s := policySnapshot()
+	e, err := New("assign", s.Nodes["value"], s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fakePolicy{}
+	e.plan = mockPolicyEditorPlan{e.plan.(*policyPlan), f}
+	drainForm(e, e.Init())
+	drainForm(e, e.Update(tea.KeyMsg{Type: tea.KeyEnter}))
+	if e.PreviewText() == "" || e.Ready() {
+		t.Fatal("missing negative confirmation", e.View())
+	}
+	drainForm(e, e.Update(tea.KeyMsg{Type: tea.KeyRight}))
+	drainForm(e, e.Update(tea.KeyMsg{Type: tea.KeyEnter}))
+	if !e.Ready() {
+		t.Fatal("confirmation did not complete", e.View())
+	}
+	s.Nodes["key"].ID = "changed-key-id"
+	if err = e.Apply(context.Background(), &handlers.Handler{}); err != errFailed || f.call != "" || e.Ready() {
+		t.Fatal(err, f.call, e.Ready())
 	}
 }

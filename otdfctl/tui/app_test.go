@@ -263,7 +263,7 @@ func TestDecisionInputEvaluationAndResultIsolation(t *testing.T) {
 	require.Equal(t, "read", gotAction)
 	require.Equal(t, []string{"fqn:one", "fqn:two"}, gotFQNs)
 	require.Equal(t, modeResults, m.mode)
-	require.Contains(t, m.View(), "Decision: ALLOW")
+	require.Contains(t, ansi.Strip(m.View()), "✓ ALLOW")
 	key(m, tea.KeyEsc)
 	require.Equal(t, modeDecision, m.mode)
 	oldGen := m.gen
@@ -802,7 +802,7 @@ func TestResultPagingKeepsVerdictAndEveryRow(t *testing.T) {
 	}
 	for _, first := range []int{0, 5, 10, 12} {
 		frame := ansi.Strip(m.View())
-		require.Contains(t, frame, "Decision: DENY")
+		require.Contains(t, frame, "✗ DENY")
 		require.Contains(t, frame, fmt.Sprintf("row-%02d", first))
 		require.Contains(t, frame, fmt.Sprintf("row-%02d", first+4))
 		key(m, tea.KeyPgDown)

@@ -328,6 +328,12 @@ func (m *model) browseFooter(width int) string {
 			open = ""
 		}
 	}
+	if domains[m.domain] == "audit" && m.focus == focusTree {
+		open = ""
+		if m.selectedNode() != nil && !m.loading && !m.selectionLost && len(m.snapshot.Warnings) == 0 {
+			open = "[enter] Open resource"
+		}
+	}
 	primary := open
 	var hints []string
 	if len(viewGroups[m.viewIndex()]) > 1 {
@@ -338,19 +344,19 @@ func (m *model) browseFooter(width int) string {
 	if scroll != "" {
 		hints = append(hints, scroll)
 	}
+	if n := m.selectedNode(); n != nil && !m.selectionLost && !m.loading {
+		if strings.TrimSpace(safeText(n.ID)) != "" {
+			hints = append(hints, "[y] Copy ID")
+		}
+		if alt := primaryOrAlternate(n, true); alt.label != "ID" {
+			hints = append(hints, "[Y] Copy "+alt.label)
+		}
+	}
 	if domains[m.domain] != "tester" {
 		hints = append(hints, m.actionHints()...)
 	}
 	hints = append(hints, "[tab] Focus")
 	if domains[m.domain] != "tester" {
-		if n := m.selectedNode(); n != nil && !m.selectionLost && !m.loading {
-			if strings.TrimSpace(safeText(n.ID)) != "" {
-				hints = append(hints, "[y] Copy ID")
-			}
-			if strings.TrimSpace(safeText(n.FQN)) != "" {
-				hints = append(hints, "[Y] Copy FQN")
-			}
-		}
 		hints = append(hints, "[/] Search")
 	}
 	hints = append(hints, "[R] Refresh", "[q] Quit")
@@ -445,7 +451,9 @@ func (m *model) helpLines(width int) []string {
 		"h / l          Navigate tree or leave / follow details",
 		"Backspace      Go back",
 		"Ctrl+U/D       Scroll details or form",
-		"y / Y          Copy full ID / full FQN when available",
+		"y / Y          Copy ID / FQN or KAS URI (falls back to ID)",
+		"m              Toggle click-to-copy for native text selection",
+		"Enter in Audit Open the affected resource; Backspace returns",
 		"/              Filter domain",
 		"R              Refresh inventory",
 		"n,c / e,u      New / edit",

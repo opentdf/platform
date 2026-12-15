@@ -4,7 +4,6 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
-	"github.com/opentdf/platform/otdfctl/tui/console"
 )
 
 // Column widths include the gap before the next column.
@@ -72,14 +71,14 @@ func columnsFor(domain string, width int) (treeColumns, string) {
 		if width < 12 {
 			return c, ansi.Truncate(" RESOURCE", width, "…")
 		}
-		c.name = 22
-		if width < 32 {
+		c.name = 25
+		if width < auditCompactWidth {
 			c.name = 7
 			c.summary = width - c.name
 			return c, c.line(" TYPE", "", "", "", "RESOURCE")
 		}
 		c.summary = width - c.name
-		return c, c.line("   FINDING", "", "", "", "RESOURCE")
+		return c, c.line(" SEV  FINDING", "", "", "", "RESOURCE")
 	case "tester":
 		return c, ""
 	}
@@ -159,49 +158,6 @@ func (c treeColumns) inventoryLine(name, detail, count string) string {
 	return treeCell(name, c.name) + treeCell(detail, c.detail) + countCell(count, c.summary)
 }
 
-func (m *model) auditLine(c treeColumns, prefix, ref string, n *console.Node) string {
-	finding, category, resource := "Finding", "Other", shortIDs(rowName(n))
-	compact := c.name+c.summary < 32
-	switch n.Kind {
-	case "value":
-		finding, category = "No subject mapping", "Value"
-		if !compact {
-			label := "Value: "
-			if c.summary < 13 {
-				label = "Val: "
-			}
-			space := c.summary - len(label)
-			if path := mappingPath(n, m.snapshot.Nodes, space); ansi.StringWidth(path) <= space {
-				resource = path
-			}
-			resource = label + resource
-		}
-	case "key":
-		finding, category = "Unmapped key", "Key"
-		resource = shortIDs(m.describeRow(n).name)
-	case "condition":
-		finding, category = "Orphan condition", "Cond."
-		tag := c.tags[ref]
-		if tag == "" {
-			tag = conditionTag(n)
-		}
-		resource = compactCondition(n)
-		if c.name+c.summary < 47 && c.tags[ref] != "" {
-			resource = strings.TrimSpace(tag) + " " + resource
-		} else if !compact && c.summary >= 20 {
-			resource = ansi.Truncate(resource, max(1, c.summary-ansi.StringWidth(tag)), "…") + tag
-		}
-	}
-	if compact {
-		marker := ansi.Cut(prefix, 0, 1)
-		if c.summary == 0 {
-			return ansi.Truncate(marker+resource, c.name, "…")
-		}
-		prefix, finding = marker, category
-	}
-	return c.line(prefix+finding, "", "", "", resource)
-}
-
 func (m *model) treeLine(c treeColumns, row treeRow, selected bool) string {
 	icon := "·"
 	if row.hasChildren {
@@ -217,7 +173,7 @@ func (m *model) treeLine(c treeColumns, row treeRow, selected bool) string {
 	prefix := marker + strings.Repeat("  ", min(row.depth, 12)) + icon + " "
 	n := m.snapshot.Nodes[row.ref]
 	if domains[m.domain] == "audit" {
-		return m.auditLine(c, prefix, row.ref, n)
+		return m.auditLine(c, marker, row.ref, n)
 	}
 	switch n.Kind {
 	case "condition":
@@ -289,6 +245,16 @@ func (m *model) treeHeaders(width, height int) (treeColumns, []string) {
 	var headers []string
 	if tabs := m.subTabs(width); tabs != "" {
 		headers = append(headers, fit(tabs, width))
+	}
+	if domains[m.domain] == "audit" && height > len(headers)+2 {
+		purpose := "Find unmapped values, keys and orphan conditions."
+		if width < len(purpose) {
+			purpose = "Review gaps in policy mappings."
+		}
+		if width < len(purpose) {
+			purpose = "Check mapping gaps"
+		}
+		headers = append(headers, fit(mutedStyle.Render(ansi.Truncate(purpose, width, "…")), width))
 	}
 	if title != "" && height > len(headers)+1 {
 		headers = append(headers, fit(mutedStyle.Render(title), width))

@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"errors"
 	"slices"
 	"strconv"
 	"testing"
@@ -421,50 +420,6 @@ func TestInspectorDirectionalJumpAndReturn(t *testing.T) {
 	require.Zero(t, m.viewIndex())
 }
 
-func TestBrowseCopySelection(t *testing.T) {
-	m, _ := setupModel(t)
-	var copied []string
-	m.deps.copyText = func(text string) error { copied = append(copied, text); return nil }
-	const id = "12345678-abcd-4321-9876-123456789abc"
-	const fqn = "https://example/attr/clearance/value/" + id
-	m.goTo("v", false)
-	n := m.selectedNode()
-	n.ID = "\x1b[31m" + id + "\x1b[0m\r\n"
-	n.FQN = fqn + "\u202e\t"
-	m.status = "Prior warning"
-	chars(m, "y")
-	require.Contains(t, m.status, "Copied ID")
-	key(m, tea.KeyTab)
-	require.Equal(t, "Prior warning", m.status)
-	chars(m, "Y")
-	require.Contains(t, m.status, "Copied FQN")
-	n.FQN = ""
-	chars(m, "Y")
-	require.Contains(t, m.status, "No FQN")
-	chars(m, "/")
-	chars(m, "y")
-	chars(m, "Y")
-	require.Equal(t, "yY", m.searchDraft)
-	key(m, tea.KeyEsc)
-	require.Equal(t, []string{id, fqn}, copied)
-	m.deps.copyText = func(string) error { return errors.New("private error details") }
-	chars(m, "y")
-	require.Contains(t, m.status, "Could not copy ID")
-	require.NotContains(t, m.status, "private")
-}
-
-func TestCopyWhileLoadingPreservesFailure(t *testing.T) {
-	m, _ := setupModel(t)
-	const failure = "Operation failed. Refresh to check the current inventory."
-	m.loading, m.status = true, failure
-	m.deps.copyText = func(string) error { t.Fatal("clipboard invoked while loading"); return nil }
-	for _, binding := range []string{"y", "Y"} {
-		chars(m, binding)
-		require.Equal(t, failure, m.status)
-		require.Empty(t, m.transientNotice)
-	}
-}
-
 func TestTreePageStepMatchesViewport(t *testing.T) {
 	for _, tc := range []struct {
 		domain              string
@@ -573,39 +528,59 @@ func TestCreateOptionsRespectSelectionAndScope(t *testing.T) {
 		require.Equal(t, want, got)
 		require.Equal(t, len(want) > 0, slices.Contains(m.actionHints(), "[n] New"))
 	}
-	check("attribute", "namespace", "condition")
+	check("attribute", "namespace")
 	m.goTo("a", false)
-	check("value", "attribute", "condition")
+	check("value", "attribute", "namespace")
 	m.goTo("v", false)
-	check("condition", "value")
+	check("value", "attribute")
 	nodes := m.snapshot.Nodes
 	nodes["v"].NamespaceID = "n-id"
 	nodes["c"] = &console.Node{Ref: "c", Kind: "condition", ID: "c-id"}
 	nodes["read"] = &console.Node{Ref: "read", Kind: "action", ID: "read-id"}
-	check("mapping", "condition", "value") // Global actions and conditions accept any value.
+	check("mapping", "value", "attribute") // Global actions and conditions accept any value.
 	nodes["read"].NamespaceID = "n-id"
-	check("condition", "value")
+	check("value", "attribute")
 	nodes["c"].NamespaceID = "n-id"
-	check("mapping", "condition", "value")
+	check("mapping", "value", "attribute")
 	m.goTo("m", false)
-	check("mapping", "condition")
+	check("mapping", "condition", "action")
 	nodes["read"].ID = ""
-	check("condition")
+	check("condition", "action")
 	m.goTo("k", false)
-	check()
-	chars(m, "n")
-	require.Equal(t, modeBrowse, m.mode)
-	nodes["s"] = &console.Node{Ref: "s", Kind: "kas", ID: "s-id"}
+	check("kas")
+	nodes["s"] = &console.Node{Ref: "s", Kind: "kas", ID: "s-id", KASURI: "https://kas.test"}
 	m.snapshot.Roots["kas"] = []string{"s"}
 	m.goTo("s", false)
-	check("key")
+	check("kas", "key")
 	m.snapshot.Roots["provider"] = []string{"missing"}
-	check()
+	check("kas")
 	m.changeDomain(domainForKind("provider"))
-	check()
+	check("provider")
 	m.changeDomain(domainForKind("namespace"))
 	m.snapshot.Nodes = nil
-	check("namespace", "condition")
+	check("namespace")
 	m.snapshot.Warnings = []string{"incomplete"}
 	check()
+}
+
+func TestAuditOpensAffectedResourceAndReturns(t *testing.T) {
+	for _, tc := range []struct{ ref, domain string }{{"v", "namespace"}, {"k", "kas"}, {"c", "condition"}} {
+		m, _ := setupModel(t)
+		s := m.snapshot
+		s.Nodes["c"] = &console.Node{Kind: "condition", ID: "cond-id", Ref: "c", Label: "Orphan"}
+		s.Roots["condition"] = []string{"c"}
+		s.Roots["audit"] = []string{"v", "c", "k"}
+		chars(m, "5")
+		require.True(t, m.selectRef(tc.ref))
+		require.Contains(t, m.browseFooter(100), "[enter] Open resource")
+		key(m, tea.KeyEnter)
+		require.Equal(t, tc.domain, domains[m.domain])
+		require.Equal(t, tc.ref, m.selectedNode().Ref)
+		key(m, tea.KeyBackspace)
+		require.Equal(t, "audit", domains[m.domain])
+		require.Equal(t, tc.ref, m.selectedNode().Ref)
+		m.loading = true
+		key(m, tea.KeyEnter)
+		require.Equal(t, "audit", domains[m.domain])
+	}
 }

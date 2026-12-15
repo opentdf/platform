@@ -86,6 +86,11 @@ func (x captureDynamicMappings) ListDynamicValueMappings(_ context.Context, r *d
 	return &dynamicvaluemapping.ListDynamicValueMappingsResponse{Pagination: &policy.PageResponse{}}, nil
 }
 
+const (
+	readActionID  = "408af0e6-c327-45de-a371-7522d8d8dbf1"
+	writeActionID = "16d6e489-d1ec-4277-be90-bb11dd81b319"
+)
+
 type captureActions struct {
 	sdkconnect.ActionServiceClient
 	c *requestCapture
@@ -96,9 +101,9 @@ func (x captureActions) ListActions(_ context.Context, r *actions.ListActionsReq
 	require.Empty(x.c.t, r.GetNamespaceId())
 	require.Empty(x.c.t, r.GetNamespaceFqn())
 	if r.GetPagination().GetOffset() == 0 {
-		return &actions.ListActionsResponse{ActionsStandard: []*policy.Action{{Id: "read", Name: "read"}}, Pagination: &policy.PageResponse{NextOffset: 1, Total: 2}}, nil
+		return &actions.ListActionsResponse{ActionsStandard: []*policy.Action{{Id: readActionID, Name: "read"}}, Pagination: &policy.PageResponse{NextOffset: 1, Total: 2}}, nil
 	}
-	return &actions.ListActionsResponse{ActionsCustom: []*policy.Action{{Id: "write", Name: "write"}}, Pagination: &policy.PageResponse{CurrentOffset: 1, Total: 2}}, nil
+	return &actions.ListActionsResponse{ActionsCustom: []*policy.Action{{Id: writeActionID, Name: "write"}}, Pagination: &policy.PageResponse{CurrentOffset: 1, Total: 2}}, nil
 }
 
 type captureKAS struct {
@@ -161,5 +166,5 @@ func TestLoadUsesUnfilteredHandlerRequestsAndDefaultLimit(t *testing.T) {
 	for _, kind := range []string{"namespaces", "attributes", "mappings", "conditions", "dynamic value mappings", "actions", "kas", "keys", "key mappings", "providers"} {
 		require.NotEmpty(t, c.offsets[kind], kind)
 	}
-	require.ElementsMatch(t, []string{"action:read", "action:write"}, s.Roots["action"])
+	require.ElementsMatch(t, []string{"action:" + readActionID, "action:" + writeActionID}, s.Roots["action"])
 }

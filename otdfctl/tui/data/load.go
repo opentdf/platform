@@ -10,6 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
 	"github.com/opentdf/platform/otdfctl/pkg/handlers"
 	"github.com/opentdf/platform/otdfctl/tui/console"
 	"github.com/opentdf/platform/protocol/go/common"
@@ -46,7 +47,23 @@ func Load(ctx context.Context, h *handlers.Handler) (*console.Snapshot, error) {
 	if h == nil || h.Direct() == nil {
 		return nil, errors.New("inventory connection unavailable")
 	}
-	return load(ctx, h)
+	s, err := load(ctx, h)
+	if err == nil {
+		checkResourceIDs(s)
+	}
+	return s, err
+}
+
+// Some handlers interpret a non-UUID identifier as a name or FQN. Never
+// authorize writes or report absence from ambiguous server identities.
+func checkResourceIDs(s *console.Snapshot) {
+	for _, n := range s.Nodes {
+		if _, err := uuid.Parse(n.ID); err != nil {
+			s.Warnings = append(s.Warnings, "Invalid resource ID in inventory")
+			delete(s.Roots, "audit")
+			return
+		}
+	}
 }
 
 type page[T any] struct {

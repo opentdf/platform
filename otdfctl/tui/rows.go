@@ -72,6 +72,9 @@ func managerEndpoint(value string) string {
 // Manager is a string, not a closed enum. Keep ordinary names intact and
 // treat URI-shaped labels like KAS endpoints, never as raw configuration.
 func managerLabel(value string) string {
+	if value == "opentdf.io/basic" {
+		return value
+	}
 	if strings.Contains(value, "://") {
 		return managerEndpoint(value)
 	}

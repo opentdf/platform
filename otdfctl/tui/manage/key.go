@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
+	"slices"
 	"sort"
 	"strings"
 
@@ -25,6 +27,9 @@ import (
 type keyPlan struct {
 	operation     string
 	target        console.Node
+	snapshot      *console.Snapshot
+	servers       []*console.Node
+	kasRef        string
 	impact        keyImpact
 	keyID         string
 	algorithm     string
@@ -43,6 +48,7 @@ type keyImpact struct {
 }
 
 type keyParameters struct {
+	kas                                       keyDestination
 	kid, publicPEM, providerID, wrappingKeyID string
 	algorithm                                 policy.Algorithm
 	mode                                      policy.KeyMode
@@ -65,8 +71,8 @@ func newKeyPlan(operation string, target *console.Node, s *console.Snapshot) (*k
 	p := &keyPlan{operation: operation, target: *stored, algorithm: "rsa:2048", providers: providers}
 	switch operation {
 	case "create:key":
-		if stored.Kind != "kas" || stored.ID == "" {
-			return nil, errors.New("select a KAS to create a key")
+		if err := p.initDestinations(s, target); err != nil {
+			return nil, err
 		}
 	case "rotate":
 		if stored.Kind != "key" || stored.ID == "" || stored.KID == "" || stored.KASURI == "" || stored.Status != "active" {
@@ -81,6 +87,72 @@ func newKeyPlan(operation string, target *console.Node, s *console.Snapshot) (*k
 		return nil, errors.New("unsupported key operation")
 	}
 	return p, nil
+}
+
+type keyDestination struct {
+	ref, id, label, uri string
+}
+
+func destination(n *console.Node) keyDestination {
+	label := n.Label
+	if label == "" || label == n.ID {
+		label = n.KASURI
+	}
+	return keyDestination{n.Ref, n.ID, label, n.KASURI}
+}
+
+func (p *keyPlan) initDestinations(s *console.Snapshot, target *console.Node) error {
+	if target.Label != p.target.Label || target.Parent != p.target.Parent || !clean(target.ID) {
+		return errInvalid
+	}
+	switch target.Kind {
+	case "kas":
+		p.kasRef = target.Ref
+	case "key":
+		p.kasRef = target.Parent
+	default:
+		return errInvalid
+	}
+	p.snapshot = s
+	ids := make(map[string]bool)
+	for _, ref := range s.Roots["kas"] {
+		n := s.Nodes[ref]
+		if ref == "" || n == nil || n.Ref != ref || n.Kind != "kas" || n.Parent != "" || !clean(n.ID) || ids[n.ID] {
+			return errInvalid
+		}
+		// An unnamed registry entry uses the URI as its display label.
+		u, err := url.Parse(n.KASURI)
+		if err != nil || !clean(n.KASURI) || u.Scheme == "" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
+			(n.Label != "" && (!clean(n.Label) || (strings.Contains(n.Label, "://") && n.Label != n.KASURI))) {
+			return errInvalid
+		}
+		ids[n.ID] = true
+		copy := *n
+		p.servers = append(p.servers, &copy)
+	}
+	kas, err := p.selectedKAS()
+	if err != nil || kas.uri != target.KASURI {
+		return errInvalid
+	}
+	return nil
+}
+
+func (p *keyPlan) selectedKAS() (keyDestination, error) {
+	source := p.snapshot.Nodes[p.target.Ref]
+	if len(p.snapshot.Warnings) != 0 || source == nil || source.Kind != p.target.Kind || source.Parent != p.target.Parent || destination(source) != destination(&p.target) {
+		return keyDestination{}, errInvalid
+	}
+	for _, server := range p.servers {
+		if server.Ref != p.kasRef {
+			continue
+		}
+		n := p.snapshot.Nodes[p.kasRef]
+		if !slices.Contains(p.snapshot.Roots["kas"], p.kasRef) || n == nil || n.Kind != "kas" || n.Parent != "" || destination(n) != destination(server) {
+			break
+		}
+		return destination(server), nil
+	}
+	return keyDestination{}, errors.New("select a KAS from the current inventory")
 }
 
 func keyProviders(s *console.Snapshot) (map[string]string, error) {
@@ -137,7 +209,11 @@ func (p *keyPlan) Form() *huh.Form {
 	for _, id := range ids {
 		providers = append(providers, huh.NewOption(fmt.Sprintf("%q (%q)", p.providers[id], id), id))
 	}
-	return huh.NewForm(huh.NewGroup(
+	var groups []*huh.Group
+	if len(p.servers) > 1 {
+		groups = append(groups, huh.NewGroup(inventorySelect("Key access server (KAS)", p.servers, &p.kasRef, false)))
+	}
+	groups = append(groups, huh.NewGroup(
 		huh.NewInput().Title("New key ID").Value(&p.keyID).Validate(validateKeyID),
 		huh.NewSelect[string]().Title("Algorithm").Options(
 			huh.NewOption("RSA 2048", "rsa:2048"),
@@ -169,6 +245,7 @@ func (p *keyPlan) Form() *huh.Form {
 			return err
 		}),
 	))
+	return huh.NewForm(groups...)
 }
 
 func (p *keyPlan) validateMode(mode string) error {
@@ -193,6 +270,14 @@ func validateKeyID(id string) error {
 }
 
 func (p *keyPlan) parameters() (keyParameters, error) {
+	var kas keyDestination
+	if p.operation == "create:key" {
+		var err error
+		kas, err = p.selectedKAS()
+		if err != nil {
+			return keyParameters{}, err
+		}
+	}
 	if err := validateKeyID(p.keyID); err != nil {
 		return keyParameters{}, err
 	}
@@ -246,7 +331,7 @@ func (p *keyPlan) parameters() (keyParameters, error) {
 	if utils.ValidatePublicKeyPEM(canonical, alg) != nil {
 		return keyParameters{}, errors.New("public key PEM must match the selected algorithm")
 	}
-	return keyParameters{kid: p.keyID, algorithm: alg, mode: mode, providerID: providerID, wrappingKeyID: wrappingKeyID, publicPEM: base64.StdEncoding.EncodeToString(canonical), fingerprint: sha256.Sum256(block.Bytes)}, nil
+	return keyParameters{kas: kas, kid: p.keyID, algorithm: alg, mode: mode, providerID: providerID, wrappingKeyID: wrappingKeyID, publicPEM: base64.StdEncoding.EncodeToString(canonical), fingerprint: sha256.Sum256(block.Bytes)}, nil
 }
 
 func (p *keyPlan) Preview() (string, error) {
@@ -264,7 +349,7 @@ func (p *keyPlan) Preview() (string, error) {
 	}
 	modeDetails := fmt.Sprintf("Replacement mode: %s\nProvider ID: %q\nRemote wrapping key ID: %q\nPublic key SHA-256: %x\nNo private key material is supplied; ensure the KAS can decrypt with this key.", p.mode, provider, wrappingKey, params.fingerprint)
 	if p.operation == "create:key" {
-		return fmt.Sprintf("Create key\nKAS ID: %q\nKAS: %q\nKAS URI: %q\nNew KID: %q\nAlgorithm: %s\n%s\nNamespace mappings: 0\nAttribute mappings: 0\nValue mappings: 0\nBase key: no (new key)", p.target.ID, p.target.Label, p.target.KASURI, params.kid, p.algorithm, modeDetails), nil
+		return fmt.Sprintf("Create key\nKAS ID: %q\nKAS: %q\nKAS URI: %q\nNew KID: %q\nAlgorithm: %s\n%s\nNamespace mappings: 0\nAttribute mappings: 0\nValue mappings: 0\nBase key: no (new key)", params.kas.id, params.kas.label, params.kas.uri, params.kid, p.algorithm, modeDetails), nil
 	}
 	oldMode := p.target.KeyMode
 	if oldMode == "" {
@@ -275,6 +360,7 @@ func (p *keyPlan) Preview() (string, error) {
 
 // keyService is also the fake boundary for verifying the fail-closed sequence.
 type keyService interface {
+	GetKasRegistryEntry(context.Context, handlers.KasIdentifier) (*policy.KeyAccessServer, error)
 	CreateKasKey(context.Context, string, string, policy.Algorithm, policy.KeyMode, *policy.PublicKeyCtx, *policy.PrivateKeyCtx, string, *common.MetadataMutable, bool) (*policy.KasKey, error)
 	GetKasKey(context.Context, string, *kasregistry.KasKeyIdentifier) (*policy.KasKey, error)
 	GetBaseKey(context.Context) (*policy.SimpleKasKey, error)
@@ -304,7 +390,16 @@ func (p *keyPlan) apply(ctx context.Context, svc keyService) error {
 		private = &policy.PrivateKeyCtx{KeyId: params.wrappingKeyID}
 	}
 	if p.operation == "create:key" {
-		_, err = svc.CreateKasKey(ctx, p.target.ID, params.kid, params.algorithm, params.mode, public, private, params.providerID, nil, false)
+		kas := p.approved.kas
+		server, err := svc.GetKasRegistryEntry(ctx, handlers.KasIdentifier{ID: kas.id})
+		label := server.GetName()
+		if label == "" || label == kas.id {
+			label = server.GetUri()
+		}
+		if err != nil || server.GetId() != kas.id || server.GetUri() != kas.uri || label != kas.label {
+			return errors.New("KAS changed or could not be verified; reload before creating a key")
+		}
+		_, err = svc.CreateKasKey(ctx, kas.id, params.kid, params.algorithm, params.mode, public, private, params.providerID, nil, false)
 		if err != nil {
 			return errors.New("could not create key")
 		}

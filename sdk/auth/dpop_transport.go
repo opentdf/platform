@@ -3,6 +3,7 @@ package auth
 import (
 	"bytes"
 	"context"
+	"crypto"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
@@ -15,9 +16,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/lestrrat-go/jwx/v3/jwk"
+	"github.com/lestrrat-go/jwx/v2/jwk"
 	"github.com/lestrrat-go/jwx/v3/jws"
 	"github.com/lestrrat-go/jwx/v3/jwt"
+	"github.com/opentdf/platform/sdk/internal/signing"
 )
 
 // DPoPTransport wraps each go standard net/http RoundTripper request with DPoP (RFC 9449)
@@ -31,6 +33,14 @@ type DPoPTransport struct {
 	// DPoPKey is the private key used to sign DPoP proofs.
 	DPoPKey jwk.Key
 
+	// Signer and Algorithm configure a signing identity without a JOSE library.
+	// Set either Signer or DPoPKey, and do not mutate either after first use.
+	Signer    crypto.Signer
+	Algorithm string
+	keyOnce   sync.Once
+	key       *signing.Key
+	keyErr    error
+
 	// TokenSource provides access tokens for resource requests.
 	// For resource requests (any URL other than TokenEndpoint), the transport
 	// sets Authorization: DPoP <token> and includes the ath claim binding the
@@ -41,6 +51,10 @@ type DPoPTransport struct {
 	// Authorization: Bearer <token> and sends no DPoP proof, matching the
 	// credential interceptor so a bearer token source is not forced onto DPoP.
 	TokenSource AccessTokenSource
+
+	// CredentialSource obtains tokens without exposing key or token-library types.
+	// Configure either CredentialSource or the legacy TokenSource.
+	CredentialSource AccessTokenCredentialSource
 
 	// TokenEndpoint is the OAuth token endpoint URL.
 	// Requests to this endpoint are treated as token requests
@@ -68,11 +82,11 @@ var _ http.RoundTripper = (*DPoPTransport)(nil)
 
 // RoundTrip implements http.RoundTripper, adding DPoP proofs to requests.
 func (t *DPoPTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if t.DPoPKey == nil {
+	if err := t.initializeKey(); err != nil {
 		if req.Body != nil {
 			_ = req.Body.Close()
 		}
-		return nil, errors.New("DPoP transport has no signing key")
+		return nil, fmt.Errorf("failed to add DPoP proof: %w", err)
 	}
 
 	base := t.Base
@@ -96,14 +110,14 @@ func (t *DPoPTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 	isTokenRequest := t.isTokenEndpointRequest(req2.URL)
 	var credential AccessTokenCredential
-	if !isTokenRequest && t.TokenSource != nil {
+	if !isTokenRequest && t.hasTokenSource() {
 		var err error
 		credential, err = t.resourceCredential(req2.Context(), base)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get access token: %w", err)
 		}
 	}
-	usesDPoP := isTokenRequest || credential.Type == TokenTypeDPoP || t.TokenSource == nil
+	usesDPoP := isTokenRequest || credential.Type == TokenTypeDPoP || !t.hasTokenSource()
 
 	// Buffer the body and install GetBody on the clone so a DPoP-Nonce retry
 	// can replay it. ConnectRPC/gRPC clients set Body and ContentLength but
@@ -190,7 +204,7 @@ func (t *DPoPTransport) retryWithNonce(
 	}
 
 	var credential AccessTokenCredential
-	if !isTokenRequest && t.TokenSource != nil {
+	if !isTokenRequest && t.hasTokenSource() {
 		var err error
 		credential, err = t.resourceCredential(req3.Context(), base)
 		if err != nil {
@@ -217,7 +231,7 @@ func (t *DPoPTransport) retryWithNonce(
 // A Bearer credential sets Authorization without a proof. DPoP credentials
 // produce a proof bound to the access token via the ath claim.
 func (t *DPoPTransport) addDPoPProof(req *http.Request, nonce string, isTokenRequest bool, credential AccessTokenCredential) error {
-	if !isTokenRequest && t.TokenSource != nil {
+	if !isTokenRequest && t.hasTokenSource() {
 		if credential.Type != TokenTypeDPoP {
 			// A bearer token is not sender-constrained: send no ath and no proof.
 			// Drop any inherited DPoP header so a bearer request never carries a
@@ -246,7 +260,7 @@ func (t *DPoPTransport) addDPoPProof(req *http.Request, nonce string, isTokenReq
 	// For resource requests (not token endpoint), bind the proof to the access
 	// token via the ath claim.
 	accessToken := string(credential.Token)
-	if !isTokenRequest && t.TokenSource != nil {
+	if !isTokenRequest && t.hasTokenSource() {
 		// Calculate ath = base64url(SHA-256(access_token))
 		h := sha256.New()
 		h.Write([]byte(accessToken))
@@ -259,27 +273,17 @@ func (t *DPoPTransport) addDPoPProof(req *http.Request, nonce string, isTokenReq
 		return fmt.Errorf("failed to build DPoP token: %w", err)
 	}
 
-	publicKey, err := t.DPoPKey.PublicKey()
-	if err != nil {
-		return fmt.Errorf("failed to get public key: %w", err)
+	if err := t.initializeKey(); err != nil {
+		return err
 	}
-
 	headers := jws.NewHeaders()
-	if err := headers.Set(jws.JWKKey, publicKey); err != nil {
-		return fmt.Errorf("failed to set jwk header: %w", err)
+	if err := headers.Set(jws.JWKKey, t.key.Public); err != nil {
+		return err
 	}
 	if err := headers.Set(jws.TypeKey, "dpop+jwt"); err != nil {
-		return fmt.Errorf("failed to set typ header: %w", err)
+		return err
 	}
-	alg, ok := t.DPoPKey.Algorithm()
-	if !ok {
-		return errors.New("DPoP key has no signature algorithm")
-	}
-	if err := headers.Set(jws.AlgorithmKey, alg); err != nil {
-		return fmt.Errorf("failed to set alg header: %w", err)
-	}
-
-	signedToken, err := jwt.Sign(token, jwt.WithKey(alg, t.DPoPKey, jws.WithProtectedHeaders(headers)))
+	signedToken, err := t.key.Sign(token, headers)
 	if err != nil {
 		return fmt.Errorf("failed to sign DPoP token: %w", err)
 	}
@@ -301,6 +305,9 @@ func (t *DPoPTransport) addDPoPProof(req *http.Request, nonce string, isTokenReq
 // original transport behavior and matching the credential interceptor's default.
 func (t *DPoPTransport) resourceCredential(ctx context.Context, base http.RoundTripper) (AccessTokenCredential, error) {
 	client := &http.Client{Transport: base, Timeout: t.tokenFetchTimeout}
+	if t.CredentialSource != nil {
+		return t.CredentialSource.AccessTokenCredential(ctx, client)
+	}
 	if cs, ok := t.TokenSource.(AccessTokenCredentialSource); ok {
 		return cs.AccessTokenCredential(ctx, client)
 	}
@@ -487,6 +494,39 @@ func readKnownLengthBody(body io.Reader, length int64) ([]byte, error) {
 // misclassified as resource requests (adding an ath claim and Authorization
 // header to the token exchange itself).
 func NewDPoPHTTPClient(baseClient *http.Client, dpopKey jwk.Key, tokenSource AccessTokenSource, tokenEndpoint string) (*http.Client, error) {
+	return newDPoPHTTPClient(baseClient, &DPoPTransport{DPoPKey: dpopKey, TokenSource: tokenSource, TokenEndpoint: tokenEndpoint})
+}
+
+// NewDPoPHTTPClientWithSigner creates a DPoP client using a standard Go signer.
+// The signer must keep the same public key for the lifetime of its bound tokens.
+func NewDPoPHTTPClientWithSigner(baseClient *http.Client, signer crypto.Signer, algorithm string, tokenSource AccessTokenCredentialSource, tokenEndpoint string) (*http.Client, error) {
+	t := &DPoPTransport{Signer: signer, Algorithm: algorithm, CredentialSource: tokenSource, TokenEndpoint: tokenEndpoint}
+	if err := t.initializeKey(); err != nil {
+		return nil, err
+	}
+	return newDPoPHTTPClient(baseClient, t)
+}
+
+func (t *DPoPTransport) initializeKey() error {
+	t.keyOnce.Do(func() {
+		if t.CredentialSource != nil && t.TokenSource != nil {
+			t.keyErr = errors.New("configure either CredentialSource or TokenSource")
+			return
+		}
+		if t.Signer != nil && t.DPoPKey != nil {
+			t.keyErr = errors.New("configure either Signer or DPoPKey")
+			return
+		}
+		if t.Signer != nil || t.Algorithm != "" {
+			t.key, t.keyErr = signing.New(t.Signer, t.Algorithm)
+		} else {
+			t.key, t.keyErr = signing.FromLegacy(t.DPoPKey)
+		}
+	})
+	return t.keyErr
+}
+
+func newDPoPHTTPClient(baseClient *http.Client, dpopTransport *DPoPTransport) (*http.Client, error) {
 	if baseClient == nil {
 		baseClient = http.DefaultClient
 	}
@@ -496,14 +536,10 @@ func NewDPoPHTTPClient(baseClient *http.Client, dpopKey jwk.Key, tokenSource Acc
 		transport = http.DefaultTransport
 	}
 
-	dpopTransport := &DPoPTransport{
-		Base:              transport,
-		DPoPKey:           dpopKey,
-		TokenSource:       tokenSource,
-		TokenEndpoint:     tokenEndpoint,
-		tokenFetchTimeout: baseClient.Timeout,
-		nonceCache:        make(map[string]string),
-	}
+	dpopTransport.Base = transport
+	dpopTransport.tokenFetchTimeout = baseClient.Timeout
+	dpopTransport.nonceCache = make(map[string]string)
+	tokenEndpoint := dpopTransport.TokenEndpoint
 
 	// Validate and cache the parsed endpoint up front so isTokenEndpointRequest
 	// never has to swallow a parse error at request time.
@@ -522,4 +558,8 @@ func NewDPoPHTTPClient(baseClient *http.Client, dpopKey jwk.Key, tokenSource Acc
 		Jar:           baseClient.Jar,
 		Timeout:       baseClient.Timeout,
 	}, nil
+}
+
+func (t *DPoPTransport) hasTokenSource() bool {
+	return t.TokenSource != nil || t.CredentialSource != nil
 }

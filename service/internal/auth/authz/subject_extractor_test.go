@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 
+	legacyjwt "github.com/lestrrat-go/jwx/v2/jwt"
+
 	"github.com/lestrrat-go/jwx/v3/jwt"
 	"github.com/opentdf/platform/service/logger"
 	platformauthz "github.com/opentdf/platform/service/pkg/authz"
@@ -14,7 +16,7 @@ type staticRoleProvider struct {
 	roles []string
 }
 
-func (p staticRoleProvider) Roles(_ context.Context, _ jwt.Token, _ platformauthz.RoleRequest) ([]string, error) {
+func (p staticRoleProvider) Roles(_ context.Context, _ legacyjwt.Token, _ platformauthz.RoleRequest) ([]string, error) {
 	return p.roles, nil
 }
 

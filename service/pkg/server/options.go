@@ -453,3 +453,8 @@ func WithAdditionalAuditTypeRegistrations(registrations audit.TypeRegistrations)
 		return c
 	}
 }
+
+// WithAuthZClaimsRoleProvider sets a role provider using Platform-owned claims.
+func WithAuthZClaimsRoleProvider(provider authz.ClaimsRoleProvider) StartOptions {
+	return WithAuthZRoleProvider(authz.AdaptClaimsRoleProvider(provider))
+}

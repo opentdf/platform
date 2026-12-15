@@ -118,7 +118,11 @@ func (a *Assertion) Sign(hash, sig string, key AssertionKey) error {
 	if err != nil {
 		return fmt.Errorf("invalid assertion signing algorithm: %w", err)
 	}
-	signedTok, err := jwt.Sign(tok, jwt.WithKey(alg, key.Key))
+	material, err := assertionKeyMaterial(key.Key)
+	if err != nil {
+		return fmt.Errorf("invalid assertion signing key: %w", err)
+	}
+	signedTok, err := jwt.Sign(tok, jwt.WithKey(alg, material))
 	if err != nil {
 		return fmt.Errorf("signing assertion failed: %w", err)
 	}
@@ -153,7 +157,11 @@ func (a Assertion) Verify(key AssertionKey) (string, string, error) {
 	if err != nil {
 		return "", "", fmt.Errorf("%w: invalid assertion verification algorithm: %w", errAssertionVerifyKeyFailure, err)
 	}
-	tok, err := jwt.Parse([]byte(a.Binding.Signature), jwt.WithKey(alg, key.Key))
+	material, err := assertionKeyMaterial(key.Key)
+	if err != nil {
+		return "", "", fmt.Errorf("%w: %w", errAssertionVerifyKeyFailure, err)
+	}
+	tok, err := jwt.Parse([]byte(a.Binding.Signature), jwt.WithKey(alg, material))
 	if err != nil {
 		return "", "", fmt.Errorf("%w: %w", errAssertionVerifyKeyFailure, err)
 	}

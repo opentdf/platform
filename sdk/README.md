@@ -195,6 +195,58 @@ The SDK supports multiple authentication methods:
 sdk.WithClientCredentials("client-id", "client-secret", []string{"scope1", "scope2"})
 ```
 
+**DPoP signing keys:**
+
+Use `WithDPoPAlgorithm` for a generated key, `WithDPoPKeyPEM` for a PEM key,
+or `WithDPoPSigner` for a standard Go `crypto.Signer`. For example:
+
+```go
+package main
+
+import (
+    "crypto/ecdsa"
+    "crypto/elliptic"
+    "crypto/rand"
+    "log"
+
+    "github.com/opentdf/platform/sdk"
+)
+
+func main() {
+    key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+    if err != nil {
+        log.Fatal(err)
+    }
+    client, err := sdk.New("https://platform.example.com",
+        sdk.WithClientCredentials("client-id", "client-secret", nil),
+        sdk.WithDPoPSigner(key, sdk.ES256),
+    )
+    if err != nil {
+        log.Fatal(err)
+    }
+    defer client.Close()
+}
+```
+
+`WithDPoPSigner` supports ES256/384/512 and RS256/384/512 and rejects
+conflicting key options or an algorithm that does not match the key. The
+signer must support concurrent calls and keep the same public key for the
+client's lifetime. Create a new SDK client when rotating the key so cached
+access tokens, DPoP proofs, and signed KAS requests stay bound to that key.
+Opaque signers do not need to export private material.
+
+For standalone HTTP clients, use `auth.NewDPoPHTTPClientWithSigner` with an
+`auth.AccessTokenCredentialSource`; token acquisition is separate from signing.
+The `auth/oauth` package provides `NewClientSecretCredentials`,
+`NewSigningCredentials`, and exchange functions ending in `WithSigner`.
+
+Existing JWK entry points, including `WithDPoPJWK`, `MakeToken`, and the original
+OAuth and HTTP-client functions, retain their **jwx v2** contracts. They remain
+supported without deprecation; callers do not need to migrate to jwx v3.
+New integrations should use the signer APIs to avoid depending on a jwx version.
+Legacy `MakeToken` callbacks require an exportable key; SDK-managed requests use
+the signer directly.
+
 **Early Token Renewal:**
 
 Use `sdk.WithTokenExpirationBuffer(90 * time.Second)` to renew SDK-managed tokens

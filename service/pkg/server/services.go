@@ -20,6 +20,7 @@ import (
 	"github.com/opentdf/platform/service/internal/server"
 	"github.com/opentdf/platform/service/kas"
 	logging "github.com/opentdf/platform/service/logger"
+	publicauth "github.com/opentdf/platform/service/pkg/auth"
 	"github.com/opentdf/platform/service/pkg/cache"
 	"github.com/opentdf/platform/service/pkg/config"
 	"github.com/opentdf/platform/service/pkg/db"
@@ -233,24 +234,27 @@ func startServices(ctx context.Context, params startServicesParams) error {
 			}
 
 			var accessTokenVerifier authn.AccessTokenVerifier
+			var claimsVerifier publicauth.ClaimsVerifier
 			if otdf != nil && otdf.AuthN != nil {
 				accessTokenVerifier = otdf.AuthN.AccessTokenVerifier()
+				claimsVerifier = otdf.AuthN.ClaimsVerifier()
 			}
 
 			err = svc.Start(ctx, serviceregistry.RegistrationParams{
-				Config:                 cfg.Services[svc.GetNamespace()],
-				Security:               &cfg.Security,
-				Logger:                 svcLogger,
-				DBClient:               svcDBClient,
-				SDK:                    client,
-				WellKnownConfig:        wellknown.RegisterConfiguration,
-				RegisterReadinessCheck: registerReadinessCheck,
-				OTDF:                   otdf, // TODO: REMOVE THIS
-				Tracer:                 tracer,
-				AccessTokenVerifier:    accessTokenVerifier,
-				NewCacheClient:         createCacheClient,
-				KeyManagerCtxFactories: keyManagerCtxFactories,
-				AuthzResolverRegistry:  scopedAuthzRegistry,
+				Config:                    cfg.Services[svc.GetNamespace()],
+				Security:                  &cfg.Security,
+				Logger:                    svcLogger,
+				DBClient:                  svcDBClient,
+				SDK:                       client,
+				WellKnownConfig:           wellknown.RegisterConfiguration,
+				RegisterReadinessCheck:    registerReadinessCheck,
+				OTDF:                      otdf, // TODO: REMOVE THIS
+				Tracer:                    tracer,
+				AccessTokenVerifier:       accessTokenVerifier,
+				AccessTokenClaimsVerifier: claimsVerifier,
+				NewCacheClient:            createCacheClient,
+				KeyManagerCtxFactories:    keyManagerCtxFactories,
+				AuthzResolverRegistry:     scopedAuthzRegistry,
 			})
 			if err != nil {
 				return err

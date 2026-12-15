@@ -1,13 +1,16 @@
 package sdk
 
 import (
+	"crypto"
 	"crypto/rsa"
 	"crypto/tls"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"time"
 
 	"connectrpc.com/connect"
+	legacy "github.com/lestrrat-go/jwx/v2/jwk"
 	"github.com/lestrrat-go/jwx/v3/jwk"
 	"github.com/opentdf/platform/lib/ocrypto"
 	"github.com/opentdf/platform/sdk/auth"
@@ -52,6 +55,9 @@ type config struct {
 	kasSessionKey                      *ocrypto.RsaKeyPair
 	dpopKey                            *ocrypto.RsaKeyPair
 	dpopJWK                            jwk.Key
+	dpopSigner                         crypto.Signer
+	dpopSignerAlgorithm                SigningAlgorithm
+	dpopKeyError                       error
 	dpopAlgorithm                      SigningAlgorithm
 	dpopKeyPEM                         []byte
 	ipc                                bool
@@ -278,8 +284,25 @@ func WithDPoPKeyPEM(pemBytes []byte) Option {
 // WithDPoPJWK enables DPoP using a pre-built JWK private key. The JWK must have its
 // Algorithm field set. This is the lowest-level DPoP key injection; prefer
 // WithDPoPAlgorithm or WithDPoPKeyPEM for most use cases.
-func WithDPoPJWK(key jwk.Key) Option {
+func WithDPoPJWK(key legacy.Key) Option {
 	return func(c *config) {
-		c.dpopJWK = key
+		if key == nil {
+			c.dpopJWK = nil
+			c.dpopKeyError = nil
+			return
+		}
+		data, err := json.Marshal(key)
+		if err == nil {
+			c.dpopJWK, err = jwk.ParseKey(data)
+		}
+		c.dpopKeyError = err
 	}
+}
+
+// WithDPoPSigner uses a fixed signing key without exposing a JOSE library type.
+// The signer must support concurrent calls and retain the same public key for
+// the SDK's lifetime. Create a new SDK when rotating a token-bound key.
+// Supported algorithms are ES256/384/512 and RS256/384/512.
+func WithDPoPSigner(signer crypto.Signer, algorithm SigningAlgorithm) Option {
+	return func(c *config) { c.dpopSigner = signer; c.dpopSignerAlgorithm = algorithm }
 }

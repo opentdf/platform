@@ -14,10 +14,10 @@ import (
 	"testing"
 
 	"connectrpc.com/connect"
-	"github.com/lestrrat-go/jwx/v3/jwa"
-	"github.com/lestrrat-go/jwx/v3/jwk"
-	"github.com/lestrrat-go/jwx/v3/jws"
-	"github.com/lestrrat-go/jwx/v3/jwt"
+	"github.com/lestrrat-go/jwx/v2/jwa"
+	"github.com/lestrrat-go/jwx/v2/jwk"
+	"github.com/lestrrat-go/jwx/v2/jws"
+	"github.com/lestrrat-go/jwx/v2/jwt"
 	"github.com/opentdf/platform/protocol/go/kas"
 	"github.com/opentdf/platform/protocol/go/kas/kasconnect"
 	"github.com/opentdf/platform/sdk/httputil"
@@ -29,10 +29,10 @@ func setupTokenAddingInterceptor(t *testing.T) (TokenAddingInterceptor, jwk.Key)
 	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err, "error generating key")
 
-	key, err := jwk.Import(privateKey)
+	key, err := jwk.FromRaw(privateKey)
 	require.NoError(t, err, "error getting raw key")
 
-	err = key.Set(jwk.AlgorithmKey, jwa.RS256())
+	err = key.Set(jwk.AlgorithmKey, jwa.RS256)
 	require.NoError(t, err, "error setting the algorithm on the JWK")
 
 	ts := DPoPFakeTokenSource{
@@ -52,9 +52,7 @@ func setupTokenAddingInterceptor(t *testing.T) (TokenAddingInterceptor, jwk.Key)
 func checkAccessAndDpopTokens(t *testing.T, accessToken []string, dpopToken []string, key jwk.Key) {
 	assert.ElementsMatch(t, accessToken, []string{"DPoP thisisafakeaccesstoken"})
 	require.Len(t, dpopToken, 1, "incorrect dpop token headers")
-	keyAlg, present := key.Algorithm()
-	assert.True(t, present, "key has no algorithm")
-	alg, ok := keyAlg.(jwa.SignatureAlgorithm)
+	alg, ok := key.Algorithm().(jwa.SignatureAlgorithm)
 	assert.True(t, ok, "got a bad signing algorithm")
 
 	thisDpopToken := dpopToken[0]
@@ -65,7 +63,7 @@ func checkAccessAndDpopTokens(t *testing.T, accessToken []string, dpopToken []st
 	require.Len(t, parsedSignature.Signatures(), 1, "incorrect number of signatures")
 
 	sig := parsedSignature.Signatures()[0]
-	tokenKey, ok := jwtField(sig.ProtectedHeaders(), "jwk")
+	tokenKey, ok := sig.ProtectedHeaders().Get("jwk")
 	require.True(t, ok, "didn't get jwk token key")
 	tkkey, ok := tokenKey.(jwk.Key)
 	require.True(t, ok, "wrong type for jwk token key", tokenKey)
@@ -74,13 +72,13 @@ func checkAccessAndDpopTokens(t *testing.T, accessToken []string, dpopToken []st
 	ktp, _ := key.Thumbprint(crypto.SHA256)
 	assert.Equal(t, tp, ktp, "got the wrong key from the token")
 
-	parsedToken, _ := jwt.ParseInsecure([]byte(thisDpopToken))
+	parsedToken, _ := jwt.Parse([]byte(thisDpopToken), jwt.WithVerify(false))
 
-	method, ok := jwtField(parsedToken, "htm")
+	method, ok := parsedToken.Get("htm")
 	require.True(t, ok, "error getting htm claim")
 	assert.Equal(t, http.MethodPost, method, "got a bad method")
 
-	path, ok := jwtField(parsedToken, "htu")
+	path, ok := parsedToken.Get("htu")
 	require.True(t, ok, "error getting htu claim")
 	assert.Equal(t, "/kas.AccessService/PublicKey", path, "got a bad path")
 
@@ -88,7 +86,7 @@ func checkAccessAndDpopTokens(t *testing.T, accessToken []string, dpopToken []st
 	h.Write([]byte("thisisafakeaccesstoken"))
 	expectedHash := base64.URLEncoding.WithPadding(base64.NoPadding).EncodeToString(h.Sum(nil))
 
-	ath, ok := jwtField(parsedToken, "ath")
+	ath, ok := parsedToken.Get("ath")
 	require.True(t, ok, "error getting ath claim")
 	assert.Equal(t, expectedHash, ath, "invalid ath claim in token")
 }
@@ -130,9 +128,9 @@ func TestAddingTokensToOutgoingRequest_Connect_BearerToken(t *testing.T) {
 func TestAddingTokensToOutgoingRequest_Connect_UsesAtomicCredential(t *testing.T) {
 	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)
-	key, err := jwk.Import(privateKey)
+	key, err := jwk.FromRaw(privateKey)
 	require.NoError(t, err)
-	require.NoError(t, key.Set(jwk.AlgorithmKey, jwa.RS256()))
+	require.NoError(t, key.Set(jwk.AlgorithmKey, jwa.RS256))
 
 	for _, tc := range []struct {
 		name              string

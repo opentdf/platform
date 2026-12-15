@@ -2,23 +2,29 @@ package auth
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"sync"
 	"time"
 
 	"github.com/lestrrat-go/httprc/v3"
+	legacyjwt "github.com/lestrrat-go/jwx/v2/jwt"
 	"github.com/lestrrat-go/jwx/v3/jwk"
 	"github.com/lestrrat-go/jwx/v3/jws"
 	"github.com/lestrrat-go/jwx/v3/jwt"
+	"github.com/opentdf/platform/service/internal/authcontext"
 	"github.com/opentdf/platform/service/logger"
+	publicauth "github.com/opentdf/platform/service/pkg/auth"
 )
 
 var errNilTokenVerifier = errors.New("access token verifier is not configured")
 
+const authenticationStartupTimeout = 30 * time.Second
+
 // AccessTokenVerifier validates raw access tokens.
 type AccessTokenVerifier interface {
-	VerifyAccessToken(ctx context.Context, tokenRaw string) (jwt.Token, error)
+	VerifyAccessToken(ctx context.Context, tokenRaw string) (legacyjwt.Token, error)
 }
 
 // TokenVerifier validates access tokens against the platform's configured IdP.
@@ -36,7 +42,10 @@ func newTokenVerifier(ctx context.Context, cfg AuthNConfig, log *logger.Logger) 
 		return nil, nil, err
 	}
 
-	oidcConfig, err := DiscoverOIDCConfiguration(ctx, cfg.Issuer, log)
+	// Bound initial network requests independently of the refresh workers' lifetime.
+	startupCtx, cancelStartup := context.WithTimeout(ctx, authenticationStartupTimeout)
+	defer cancelStartup()
+	oidcConfig, err := DiscoverOIDCConfiguration(startupCtx, cfg.Issuer, log)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -65,21 +74,27 @@ func newTokenVerifier(ctx context.Context, cfg AuthNConfig, log *logger.Logger) 
 		}
 	}()
 
-	if err := cache.Register(ctx, oidcConfig.JwksURI, jwk.WithMinInterval(cacheInterval)); err != nil {
+	// Register must not wait for a successful background fetch: failures would
+	// otherwise be hidden until the context expires. Refresh reports them directly.
+	if err := cache.Register(startupCtx, oidcConfig.JwksURI, jwk.WithMinInterval(cacheInterval), jwk.WithWaitReady(false)); err != nil {
 		return nil, nil, err
 	}
 
-	if _, err := cache.Refresh(ctx, oidcConfig.JwksURI); err != nil {
+	initialKeys, err := cache.Refresh(startupCtx, oidcConfig.JwksURI)
+	if err != nil {
 		return nil, nil, err
 	}
+	if initialKeys.Len() == 0 {
+		return nil, nil, errors.New("identity provider JWKS contains no keys")
+	}
 
-	cachedKeySet, err := cache.CachedSet(oidcConfig.JwksURI)
+	resource, err := cache.LookupResource(startupCtx, oidcConfig.JwksURI)
 	if err != nil {
 		return nil, nil, err
 	}
 
 	verifier := &TokenVerifier{
-		cachedKeySet:      cachedKeySet,
+		cachedKeySet:      jwk.NewCachedSet(resource),
 		cache:             cache,
 		oidcConfiguration: cfg,
 		log:               log,
@@ -122,7 +137,7 @@ func (a *Authentication) AccessTokenVerifier() AccessTokenVerifier {
 		return nil
 	}
 
-	return a.tokenVerifier
+	return legacyTokenVerifier{verifier: a.tokenVerifier}
 }
 
 // VerifyAccessToken validates the provided raw JWT and returns the parsed token on success.
@@ -144,4 +159,38 @@ func (v *TokenVerifier) VerifyAccessToken(ctx context.Context, tokenRaw string) 
 	}
 
 	return token, nil
+}
+
+// ClaimsVerifier exposes signature-verified claims without a JWT library type.
+func (a *Authentication) ClaimsVerifier() publicauth.ClaimsVerifier {
+	if a == nil || a.tokenVerifier == nil {
+		return nil
+	}
+	return legacyTokenVerifier{verifier: a.tokenVerifier}
+}
+
+type legacyTokenVerifier struct{ verifier *TokenVerifier }
+
+func (v legacyTokenVerifier) VerifyAccessToken(ctx context.Context, raw string) (legacyjwt.Token, error) {
+	token, err := v.verifier.VerifyAccessToken(ctx, raw)
+	if err != nil {
+		return nil, err
+	}
+	converted := authcontext.LegacyToken(token)
+	if converted == nil {
+		return nil, errors.New("failed to convert verified token claims")
+	}
+	return converted, nil
+}
+
+func (v legacyTokenVerifier) VerifyClaims(ctx context.Context, raw string) (publicauth.Claims, error) {
+	token, err := v.verifier.VerifyAccessToken(ctx, raw)
+	if err != nil {
+		return publicauth.Claims{}, err
+	}
+	payload, err := json.Marshal(token)
+	if err != nil {
+		return publicauth.Claims{}, err
+	}
+	return publicauth.ParseClaimsJSON(payload)
 }

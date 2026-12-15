@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/opentdf/platform/service/internal/authcontext"
+
 	"connectrpc.com/connect"
 	"github.com/creasty/defaults"
 	"github.com/lestrrat-go/jwx/v3/jwa"
@@ -165,7 +167,7 @@ type kasRecord struct {
 // recordRewrap records a Rewrap call and reports whether the call should fail.
 func (r *kasRecord) recordRewrap(ctx context.Context) bool {
 	r.rewraps.Add(1)
-	r.dpopKey = ctxAuth.GetJWKFromContext(ctx, logger.CreateTestLogger())
+	r.dpopKey = authcontext.GetJWKFromContext(ctx, logger.CreateTestLogger())
 	inbound := true
 	r.clientID, _ = ctxAuth.GetClientIDFromContext(ctx, inbound)
 	r.authzClientID, _ = authz.ClientIDFromContext(ctx)
@@ -229,7 +231,7 @@ func (s *AuthSuite) standardRoleToken() jwt.Token {
 // authenticates as tok.
 func acceptAnyToken(auth *Authentication, tok jwt.Token) {
 	auth._testCheckTokenFunc = func(ctx context.Context, _ []string, _ receiverInfo, _ []string) (jwt.Token, context.Context, error) {
-		return tok, ctxAuth.ContextWithAuthNInfo(ctx, nil, tok, "raw-token"), nil
+		return tok, authcontext.ContextWithAuthNInfo(ctx, nil, tok, "raw-token"), nil
 	}
 }
 
@@ -542,7 +544,7 @@ func (s *AuthSuite) Test_ConnectAuthN_Streaming() {
 			var captured []string
 			auth._testCheckTokenFunc = func(ctx context.Context, _ []string, ri receiverInfo, _ []string) (jwt.Token, context.Context, error) {
 				captured = ri.m
-				return tok, ctxAuth.ContextWithAuthNInfo(ctx, nil, tok, "raw-token"), nil
+				return tok, authcontext.ContextWithAuthNInfo(ctx, nil, tok, "raw-token"), nil
 			}
 			var called atomic.Bool
 			server := stack.upload(auth, &called)

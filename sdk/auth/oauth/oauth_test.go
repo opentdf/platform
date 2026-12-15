@@ -10,8 +10,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lestrrat-go/jwx/v3/jwa"
-	"github.com/lestrrat-go/jwx/v3/jwk"
+	"github.com/opentdf/platform/sdk/internal/signing"
+	"github.com/stretchr/testify/require"
+
+	"github.com/lestrrat-go/jwx/v2/jwa"
+	"github.com/lestrrat-go/jwx/v2/jwk"
+	"github.com/lestrrat-go/jwx/v2/jws"
+	"github.com/lestrrat-go/jwx/v2/jwt"
 )
 
 func mustGenerateRSAKey(t *testing.T) *rsa.PrivateKey {
@@ -112,11 +117,11 @@ func Test_Token_ProcessResponse_DefaultsExpirationBuffer(t *testing.T) {
 func TestGetTokenExchangeRequest_SubjectTokenType(t *testing.T) {
 	makeKey := func(t *testing.T) jwk.Key {
 		t.Helper()
-		raw, err := jwk.Import(mustGenerateRSAKey(t))
+		raw, err := jwk.FromRaw(mustGenerateRSAKey(t))
 		if err != nil {
 			t.Fatalf("jwk.FromRaw: %v", err)
 		}
-		if err := raw.Set(jwk.AlgorithmKey, jwa.RS256()); err != nil {
+		if err := raw.Set(jwk.AlgorithmKey, jwa.RS256); err != nil {
 			t.Fatalf("set algorithm: %v", err)
 		}
 		return raw
@@ -125,6 +130,8 @@ func TestGetTokenExchangeRequest_SubjectTokenType(t *testing.T) {
 	parseForm := func(t *testing.T, info TokenExchangeInfo) url.Values {
 		t.Helper()
 		key := makeKey(t)
+		resolved, err := signing.FromLegacy(key)
+		require.NoError(t, err)
 		req, err := getTokenExchangeRequest(
 			t.Context(),
 			"https://idp.example.com/token",
@@ -132,7 +139,7 @@ func TestGetTokenExchangeRequest_SubjectTokenType(t *testing.T) {
 			[]string{"openid"},
 			ClientCredentials{ClientID: "test-client", ClientAuth: "test-secret"},
 			info,
-			&key,
+			resolved,
 		)
 		if err != nil {
 			t.Fatalf("getTokenExchangeRequest: %v", err)
@@ -176,4 +183,41 @@ func TestGetTokenExchangeRequest_SubjectTokenType(t *testing.T) {
 			t.Error("subject_token_type must not be empty")
 		}
 	})
+}
+
+func TestClientSigningCredentialsPreserveLegacyKeys(t *testing.T) {
+	rsaKey := mustGenerateRSAKey(t)
+	secret := []byte("01234567890123456789012345678901")
+	for _, tc := range []struct {
+		name              string
+		raw               any
+		algorithm         jwa.SignatureAlgorithm
+		explicitAlgorithm bool
+	}{
+		{"default RSA", rsaKey, jwa.RS256, false},
+		{"symmetric client assertion", secret, jwa.HS256, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			key, err := jwk.FromRaw(tc.raw)
+			require.NoError(t, err)
+			require.NoError(t, key.Set(jwk.KeyIDKey, "client-key"))
+			if tc.explicitAlgorithm {
+				require.NoError(t, key.Set(jwk.AlgorithmKey, tc.algorithm))
+			}
+			signed, err := signClientAssertion("client", "https://idp.example/token", key)
+			require.NoError(t, err)
+			token, err := jwt.Parse(signed, jwt.WithKey(tc.algorithm, tc.raw), jwt.WithAudience("https://idp.example/token"), jwt.WithIssuer("client"))
+			require.NoError(t, err)
+			require.Equal(t, "client", token.Subject())
+			msg, err := jws.Parse(signed)
+			require.NoError(t, err)
+			require.Equal(t, "client-key", msg.Signatures()[0].ProtectedHeaders().KeyID())
+		})
+	}
+	credentials, err := NewSigningCredentials("client", rsaKey, "RS256", "stable-key")
+	require.NoError(t, err)
+	signed, err := signClientAssertion(credentials.ClientID, "https://idp.example/token", credentials.ClientAuth)
+	require.NoError(t, err)
+	_, err = jwt.Parse(signed, jwt.WithKey(jwa.RS256, &rsaKey.PublicKey))
+	require.NoError(t, err)
 }

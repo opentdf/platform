@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -221,4 +222,80 @@ func TestTokenVerifier_Close(t *testing.T) {
 	require.NoError(t, verifier.Close(t.Context()))
 	cancel()
 	require.NoError(t, verifier.Close(t.Context()))
+}
+
+func TestNewTokenVerifier_InitialJWKSFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"unavailable", http.StatusServiceUnavailable, "unavailable"},
+		{"invalid JSON", http.StatusOK, "invalid"},
+		{"empty key set", http.StatusOK, `{"keys":[]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var issuer string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == DiscoveryPath {
+					assert.NoError(t, json.NewEncoder(w).Encode(map[string]string{"issuer": issuer, "jwks_uri": issuer + "/jwks"}))
+					return
+				}
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer server.Close()
+			issuer = server.URL
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			verifier, err := NewTokenVerifier(ctx, AuthNConfig{Issuer: issuer, Audience: "test", CacheRefresh: "15m"}, logger.CreateTestLogger())
+			require.Error(t, err)
+			require.Nil(t, verifier)
+			require.NotErrorIs(t, err, context.DeadlineExceeded, "initial fetch error must reach the caller before its deadline")
+		})
+	}
+}
+
+func TestNewTokenVerifier_RefreshSurvivesInitialization(t *testing.T) {
+	var issuer string
+	var fetches atomic.Int32
+	_, publicKey := newTokenVerifierKeyPair(t)
+	keySet := jwk.NewSet()
+	require.NoError(t, keySet.AddKey(publicKey))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == DiscoveryPath {
+			assert.NoError(t, json.NewEncoder(w).Encode(map[string]string{"issuer": issuer, "jwks_uri": issuer + "/jwks"}))
+			return
+		}
+		fetches.Add(1)
+		assert.NoError(t, json.NewEncoder(w).Encode(keySet))
+	}))
+	defer server.Close()
+	issuer = server.URL
+	verifier, err := NewTokenVerifier(t.Context(), AuthNConfig{Issuer: issuer, Audience: "test", CacheRefresh: "20ms"}, logger.CreateTestLogger())
+	require.NoError(t, err)
+	defer func() { require.NoError(t, verifier.Close(t.Context())) }()
+	initial := fetches.Load()
+	refreshCtx, cancelRefresh := context.WithTimeout(t.Context(), time.Second)
+	defer cancelRefresh()
+	_, err = verifier.cache.Refresh(refreshCtx, issuer+"/jwks")
+	require.NoError(t, err)
+	require.Greater(t, fetches.Load(), initial)
+}
+
+func TestTokenVerifier_PublicCompatibilityAndClaims(t *testing.T) {
+	fixture := newTokenVerifierFixture(t)
+	verifier, err := NewTokenVerifier(t.Context(), AuthNConfig{Issuer: fixture.server.URL, Audience: "test-audience", CacheRefresh: "15m"}, logger.CreateTestLogger())
+	require.NoError(t, err)
+	authenticator := &Authentication{tokenVerifier: verifier}
+	raw := fixture.signToken(t, fixture.server.URL, "test-audience", fixture.privateKey)
+	legacy, err := authenticator.AccessTokenVerifier().VerifyAccessToken(t.Context(), raw)
+	require.NoError(t, err)
+	require.Equal(t, "user-123", legacy.Subject())
+	claims, err := authenticator.ClaimsVerifier().VerifyClaims(t.Context(), raw)
+	require.NoError(t, err)
+	require.Equal(t, "user-123", claims.Subject())
+	invalid := fixture.signToken(t, fixture.server.URL, "wrong-audience", fixture.privateKey)
+	_, err = authenticator.ClaimsVerifier().VerifyClaims(t.Context(), invalid)
+	require.Error(t, err)
 }

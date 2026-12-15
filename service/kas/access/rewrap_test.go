@@ -24,6 +24,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/opentdf/platform/service/internal/authcontext"
+
 	"connectrpc.com/connect"
 	connectv2 "connectrpc.com/connect/v2"
 	"github.com/google/uuid"
@@ -40,7 +42,6 @@ import (
 	"github.com/opentdf/platform/service/internal/security"
 	"github.com/opentdf/platform/service/logger"
 	"github.com/opentdf/platform/service/logger/audit"
-	ctxAuth "github.com/opentdf/platform/service/pkg/auth"
 	"github.com/opentdf/platform/service/pkg/config"
 	"github.com/opentdf/platform/service/trust"
 	"github.com/stretchr/testify/assert"
@@ -579,7 +580,7 @@ func TestParseAndVerifyRequest(t *testing.T) {
 				require.NoError(t, err, "couldn't get JWK from key")
 				err = key.Set(jwk.AlgorithmKey, jwa.RS256()) // Check the error return value
 				require.NoError(t, err, "failed to set algorithm key")
-				ctx = ctxAuth.ContextWithAuthNInfo(ctx, key, mockJWT(t), bearer)
+				ctx = authcontext.ContextWithAuthNInfo(ctx, key, mockJWT(t), bearer)
 			}
 
 			md := metadata.New(map[string]string{"token": bearer})
@@ -630,7 +631,7 @@ func Test_SignedRequestBody_When_Bad_Signature_Expect_Failure(t *testing.T) {
 
 	err = key.Set(jwk.AlgorithmKey, jwa.NoSignature())
 	require.NoError(t, err, "failed to set algorithm key")
-	ctx = ctxAuth.ContextWithAuthNInfo(ctx, key, mockJWT(t), string(jwtStandard(t)))
+	ctx = authcontext.ContextWithAuthNInfo(ctx, key, mockJWT(t), string(jwtStandard(t)))
 
 	md := metadata.New(map[string]string{"token": string(jwtWrongKey(t))})
 	ctx = metadata.NewIncomingContext(ctx, md)

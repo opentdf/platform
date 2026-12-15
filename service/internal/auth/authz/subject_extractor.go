@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lestrrat-go/jwx/v3/jwt"
+	"github.com/opentdf/platform/service/internal/authcontext"
 	"github.com/opentdf/platform/service/internal/jwtclaims"
 	"github.com/opentdf/platform/service/logger"
 	platformauthz "github.com/opentdf/platform/service/pkg/authz"
@@ -120,7 +121,7 @@ func (e SubjectExtractor) ClaimsForRequest(ctx context.Context, token jwt.Token,
 
 	var roles []string
 	var err error
-	roles, err = e.roleProvider.Roles(ctx, token, req)
+	roles, err = e.roleProvider.Roles(ctx, authcontext.LegacyToken(token), req)
 	if err != nil {
 		return platformauthz.RequestClaims{}, err
 	}

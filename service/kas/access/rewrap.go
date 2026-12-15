@@ -20,6 +20,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/opentdf/platform/service/internal/authcontext"
+
 	"connectrpc.com/connect/v2"
 	"github.com/lestrrat-go/jwx/v3/jwa"
 	"github.com/lestrrat-go/jwx/v3/jwk"
@@ -210,7 +212,7 @@ func (p *Provider) parseSRT(ctx context.Context, srt string) (jwt.Token, string,
 			"unable to validate or parse token",
 			slog.Any("error", err),
 			slog.Int("srt_length", len(srt)),
-			jwkThumbprintAttr(ctxAuth.GetJWKFromContext(ctx, p.Logger)),
+			jwkThumbprintAttr(authcontext.GetJWKFromContext(ctx, p.Logger)),
 		)
 		return nil, "", err401("could not parse token")
 	}
@@ -425,7 +427,7 @@ func (p *Provider) extractSRTBody(ctx context.Context, headers http.Header, in *
 	}
 
 	// get dpop public key from context
-	dpopJWK := ctxAuth.GetJWKFromContext(ctx, p.Logger)
+	dpopJWK := authcontext.GetJWKFromContext(ctx, p.Logger)
 
 	srt := in.GetSignedRequestToken()
 	requireVerification := dpopJWK != nil
@@ -611,7 +613,7 @@ func extractPolicyBinding(policyBinding interface{}) (string, error) {
 func getEntityInfo(ctx context.Context, logger *logger.Logger) (*entityInfo, error) {
 	info := new(entityInfo)
 
-	token := ctxAuth.GetAccessTokenFromContext(ctx, logger)
+	token := authcontext.GetAccessTokenFromContext(ctx, logger)
 	if token == nil {
 		return nil, err401("missing access token")
 	}

@@ -21,6 +21,11 @@ import (
 	"testing"
 	"time"
 
+	legacykey "github.com/lestrrat-go/jwx/v2/jwk"
+
+	legacyjwt "github.com/lestrrat-go/jwx/v2/jwt"
+	"github.com/opentdf/platform/service/internal/authcontext"
+
 	"connectrpc.com/connect"
 	"github.com/creasty/defaults"
 	"github.com/lestrrat-go/jwx/v3/jwa"
@@ -58,7 +63,7 @@ type staticProvider struct {
 	err   error
 }
 
-func (p staticProvider) Roles(_ context.Context, _ jwt.Token, _ authz.RoleRequest) ([]string, error) {
+func (p staticProvider) Roles(_ context.Context, _ legacyjwt.Token, _ authz.RoleRequest) ([]string, error) {
 	if p.err != nil {
 		return nil, p.err
 	}
@@ -117,7 +122,7 @@ func (f *FakeAccessServiceServer) LegacyPublicKey(_ context.Context, _ *connect.
 
 func (f *FakeAccessServiceServer) Rewrap(ctx context.Context, req *connect.Request[kas.RewrapRequest]) (*connect.Response[kas.RewrapResponse], error) {
 	f.accessToken = req.Header()["Authorization"]
-	f.dpopKey = ctxAuth.GetJWKFromContext(ctx, logger.CreateTestLogger())
+	f.dpopKey = authcontext.GetJWKFromContext(ctx, logger.CreateTestLogger())
 	inbound := true
 	f.clientID, _ = ctxAuth.GetClientIDFromContext(ctx, inbound)
 	f.authzClientID, _ = authz.ClientIDFromContext(ctx)
@@ -134,11 +139,19 @@ func (fts *FakeTokenSource) AccessToken(context.Context, *http.Client) (sdkauth.
 	return sdkauth.AccessToken(fts.accessToken), nil
 }
 
-func (fts *FakeTokenSource) MakeToken(f func(jwk.Key) ([]byte, error)) ([]byte, error) {
+func (fts *FakeTokenSource) MakeToken(f func(legacykey.Key) ([]byte, error)) ([]byte, error) {
 	if fts.key == nil {
 		return nil, errors.New("no such key")
 	}
-	return f(fts.key)
+	data, err := json.Marshal(fts.key)
+	if err != nil {
+		return nil, err
+	}
+	key, err := legacykey.ParseKey(data)
+	if err != nil {
+		return nil, err
+	}
+	return f(key)
 }
 
 func (fake FakeAccessTokenSource) AccessToken() (sdkauth.AccessToken, error) {
@@ -813,14 +826,14 @@ func (s *AuthSuite) Test_ConnectAuthNInterceptor_Streaming_ValidTokenEnrichesCon
 	// Stub checkToken to bypass DPoP validation and enrich the context the way the
 	// real implementation does, so the handler can read the authenticated token.
 	s.auth._testCheckTokenFunc = func(ctx context.Context, _ []string, _ receiverInfo, _ []string) (jwt.Token, context.Context, error) {
-		return tok, ctxAuth.ContextWithAuthNInfo(ctx, nil, tok, "raw-token"), nil
+		return tok, authcontext.ContextWithAuthNInfo(ctx, nil, tok, "raw-token"), nil
 	}
 	s.T().Cleanup(func() { s.auth._testCheckTokenFunc = nil })
 
 	interceptor := s.auth.ConnectAuthNInterceptor()
 	var handlerToken jwt.Token
 	next := func(ctx context.Context, _ connect.StreamingHandlerConn) error {
-		handlerToken = ctxAuth.GetAccessTokenFromContext(ctx, s.auth.logger)
+		handlerToken = authcontext.GetAccessTokenFromContext(ctx, s.auth.logger)
 		return nil
 	}
 	conn := newFakeStreamingHandlerConn("/kas.AccessService/Rewrap")
@@ -845,7 +858,7 @@ func (s *AuthSuite) Test_ConnectAuthNInterceptor_Streaming_SetsNonceHeaderWhenRe
 	// Bypass DPoP proof validation; on success the interceptor still issues a
 	// fresh nonce on the stream response for the client's next request.
 	auth._testCheckTokenFunc = func(ctx context.Context, _ []string, _ receiverInfo, _ []string) (jwt.Token, context.Context, error) {
-		return tok, ctxAuth.ContextWithAuthNInfo(ctx, nil, tok, "raw-token"), nil
+		return tok, authcontext.ContextWithAuthNInfo(ctx, nil, tok, "raw-token"), nil
 	}
 
 	interceptor := auth.ConnectAuthNInterceptor()
@@ -977,7 +990,7 @@ func (s *AuthSuite) Test_ConnectAuthNInterceptor_RequiresHeaderWithExistingConte
 	}
 
 	req := connect.NewRequest[string](nil)
-	ctx := ctxAuth.ContextWithAuthNInfo(s.T().Context(), nil, jwt.New(), "raw-token")
+	ctx := authcontext.ContextWithAuthNInfo(s.T().Context(), nil, jwt.New(), "raw-token")
 
 	_, err := interceptor.WrapUnary(next)(ctx, req)
 
@@ -1805,7 +1818,7 @@ func (s *AuthSuite) Test_Allowing_Auth_With_No_DPoP() {
 
 	_, ctx, err := auth.checkToken(s.T().Context(), []string{"Bearer " + string(signedTok)}, receiverInfo{}, nil)
 	s.Require().NoError(err)
-	s.Require().Nil(ctxAuth.GetJWKFromContext(ctx, logger.CreateTestLogger()))
+	s.Require().Nil(authcontext.GetJWKFromContext(ctx, logger.CreateTestLogger()))
 }
 
 func (s *AuthSuite) Test_PublicPath_Matches() {

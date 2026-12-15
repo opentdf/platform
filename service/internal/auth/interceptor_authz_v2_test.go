@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/opentdf/platform/service/internal/authcontext"
+
 	"connectrpc.com/connect"
 	connectv2 "connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
@@ -14,7 +16,6 @@ import (
 	"github.com/opentdf/platform/protocol/go/policy/attributes/attributesconnectv2"
 	internalauthz "github.com/opentdf/platform/service/internal/auth/authz"
 	"github.com/opentdf/platform/service/internal/server/memhttp"
-	ctxAuth "github.com/opentdf/platform/service/pkg/auth"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
 )
@@ -40,7 +41,7 @@ func (f *fakeAttributesV2) UpdateAttribute(ctx context.Context, req *attributes.
 func withAccessToken(token jwt.Token) connectv2.ServerInterceptor {
 	return func(next connectv2.ServerFunc) connectv2.ServerFunc {
 		return func(ctx context.Context, spec connectv2.Spec, stream connectv2.ServerStream) error {
-			return next(ctxAuth.ContextWithAuthNInfo(ctx, nil, token, "raw-token"), spec, stream)
+			return next(authcontext.ContextWithAuthNInfo(ctx, nil, token, "raw-token"), spec, stream)
 		}
 	}
 }

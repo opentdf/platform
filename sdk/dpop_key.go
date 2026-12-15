@@ -12,6 +12,7 @@ import (
 
 	"github.com/lestrrat-go/jwx/v3/jwa"
 	"github.com/lestrrat-go/jwx/v3/jwk"
+	"github.com/opentdf/platform/sdk/internal/signing"
 )
 
 // validDPoPAlgs is the single source of truth for the JWS algorithms permitted
@@ -269,4 +270,33 @@ func selectDPoPKey(c *config) (jwk.Key, error) {
 	default:
 		return nil, nil
 	}
+}
+
+// resolveDPoPSigner resolves once; callers share the result for the token lifetime.
+func resolveDPoPSigner(c *config) (*signing.Key, error) {
+	if c.dpopKeyError != nil {
+		return nil, c.dpopKeyError
+	}
+	if c.dpopSigner != nil || c.dpopSignerAlgorithm != "" {
+		if c.dpopJWK != nil || len(c.dpopKeyPEM) != 0 || c.dpopKey != nil || c.dpopAlgorithm != "" {
+			return nil, errors.New("WithDPoPSigner cannot be combined with other DPoP key options")
+		}
+		if !c.dpopSignerAlgorithm.Valid() {
+			return nil, fmt.Errorf("unsupported DPoP algorithm %q", c.dpopSignerAlgorithm)
+		}
+		return signing.New(c.dpopSigner, string(c.dpopSignerAlgorithm))
+	}
+	key, err := resolveDPoPKey(c)
+	if err != nil || key == nil {
+		return nil, err
+	}
+	return signing.FromJWK(key)
+}
+
+func defaultDPoPSigner() (*signing.Key, error) {
+	key, err := generateDPoPKeyForAlg(ES256)
+	if err != nil {
+		return nil, err
+	}
+	return signing.FromJWK(key)
 }

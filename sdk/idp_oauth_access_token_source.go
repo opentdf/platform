@@ -5,9 +5,10 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/lestrrat-go/jwx/v3/jwk"
+	legacy "github.com/lestrrat-go/jwx/v2/jwk"
 	"github.com/opentdf/platform/lib/ocrypto"
 	"github.com/opentdf/platform/sdk/auth"
+	"github.com/opentdf/platform/sdk/internal/signing"
 	"golang.org/x/oauth2"
 )
 
@@ -15,7 +16,7 @@ import (
 type OAuthAccessTokenSource struct {
 	source         oauth2.TokenSource
 	scopes         []string
-	dpopKey        jwk.Key
+	dpopKey        *signing.Key
 	asymDecryption ocrypto.AsymDecryption
 	dpopPEM        string
 }
@@ -73,15 +74,29 @@ func (t *OAuthAccessTokenSource) AccessTokenCredential(_ context.Context, _ *htt
 	}, nil
 }
 
-func (t *OAuthAccessTokenSource) MakeToken(tokenMaker func(jwk.Key) ([]byte, error)) ([]byte, error) {
-	return tokenMaker(t.dpopKey)
+func (t *OAuthAccessTokenSource) MakeToken(tokenMaker func(legacy.Key) ([]byte, error)) ([]byte, error) {
+	key, err := t.dpopKey.LegacyKey()
+	if err != nil {
+		return nil, err
+	}
+	return tokenMaker(key)
 }
 
 // newOAuthAccessTokenSourceFromJWK creates an OAuthAccessTokenSource using a pre-built JWK key.
-func newOAuthAccessTokenSourceFromJWK(source oauth2.TokenSource, scopes []string, key jwk.Key) *OAuthAccessTokenSource {
+func newOAuthAccessTokenSourceFromJWK(source oauth2.TokenSource, scopes []string, key *signing.Key) *OAuthAccessTokenSource {
 	return &OAuthAccessTokenSource{
 		source:  cachingTokenSource(source),
 		scopes:  scopes,
 		dpopKey: key,
 	}
+}
+
+// DPoPProof signs a request proof using the key bound to this token source.
+func (t *OAuthAccessTokenSource) DPoPProof(method, target, token, nonce string) (string, error) {
+	return t.dpopKey.DPoPProof(method, target, token, nonce)
+}
+
+// SignRequest signs a KAS request using the key bound to this token source.
+func (t *OAuthAccessTokenSource) SignRequest(body []byte) ([]byte, error) {
+	return t.dpopKey.SignRequest(body)
 }

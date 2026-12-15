@@ -8,9 +8,10 @@ import (
 	"maps"
 	"reflect"
 
+	"github.com/opentdf/platform/service/internal/authcontext"
+
 	dotnotation "github.com/opentdf/platform/service/internal/dotnotation"
 	"github.com/opentdf/platform/service/internal/jwtclaims"
-	ctxAuth "github.com/opentdf/platform/service/pkg/auth"
 )
 
 func (a *Logger) buildLogEntry(ctx context.Context, event *EventObject) map[string]any {
@@ -24,7 +25,7 @@ func (a *Logger) applyJWTClaimEnrichment(ctx context.Context, entry map[string]a
 		return
 	}
 
-	token := ctxAuth.GetAccessTokenFromContext(ctx, a.logger)
+	token := authcontext.GetAccessTokenFromContext(ctx, a.logger)
 	if token == nil {
 		return
 	}

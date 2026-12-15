@@ -22,6 +22,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/opentdf/platform/service/internal/authcontext"
+
 	"connectrpc.com/connect"
 	"github.com/bmatcuk/doublestar"
 	"github.com/lestrrat-go/jwx/v3/jwa"
@@ -796,7 +798,7 @@ func (a Authentication) ConnectAuthZInterceptor() connect.Interceptor {
 					return next(ctx, req)
 				}
 
-				token := ctxAuth.GetAccessTokenFromContext(ctx, a.logger)
+				token := authcontext.GetAccessTokenFromContext(ctx, a.logger)
 				if token == nil {
 					return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("missing access token in context"))
 				}
@@ -821,7 +823,7 @@ func (a Authentication) ConnectAuthZInterceptor() connect.Interceptor {
 					return next(ctx, conn)
 				}
 
-				token := ctxAuth.GetAccessTokenFromContext(ctx, a.logger)
+				token := authcontext.GetAccessTokenFromContext(ctx, a.logger)
 				if token == nil {
 					return connect.NewError(connect.CodeUnauthenticated, errors.New("missing access token in context"))
 				}
@@ -943,7 +945,7 @@ func (a *Authentication) IPCMetadataClientInterceptor(log *logger.Logger) connec
 			}
 			req.Header().Add(canonicalIPCHeaderAccessToken, authToken)
 
-			parsed := ctxAuth.GetAccessTokenFromContext(ctx, log)
+			parsed := authcontext.GetAccessTokenFromContext(ctx, log)
 			if a == nil || a.ipcTokens == nil || parsed == nil {
 				return next(ctx, req)
 			}
@@ -984,7 +986,7 @@ func (a Authentication) IPCUnaryServerInterceptor() connect.UnaryInterceptorFunc
 // ConnectUnaryServerInterceptor auth middleware for validation.
 func (a Authentication) rehydrateIPCAuthContext(ctx context.Context, ref string) (context.Context, error) {
 	l := a.logger
-	if ctxAuth.GetAccessTokenFromContext(ctx, l) != nil && ctxAuth.GetRawAccessTokenFromContext(ctx, l) != "" {
+	if authcontext.GetAccessTokenFromContext(ctx, l) != nil && ctxAuth.GetRawAccessTokenFromContext(ctx, l) != "" {
 		return ctx, nil
 	}
 
@@ -999,7 +1001,7 @@ func (a Authentication) rehydrateIPCAuthContext(ctx context.Context, ref string)
 	}
 
 	if parsed := a.ipcTokens.take(ref, rawToken); parsed != nil {
-		return ctxAuth.ContextWithAuthNInfo(ctx, ctxAuth.GetJWKFromContext(ctx, l), parsed, rawToken), nil
+		return authcontext.ContextWithAuthNInfo(ctx, authcontext.GetJWKFromContext(ctx, l), parsed, rawToken), nil
 	}
 
 	parsed, err := jwt.ParseInsecure([]byte(rawToken))
@@ -1010,7 +1012,7 @@ func (a Authentication) rehydrateIPCAuthContext(ctx context.Context, ref string)
 		return ctx, fmt.Errorf("rehydrate IPC access token from metadata: %w", err)
 	}
 
-	return ctxAuth.ContextWithAuthNInfo(ctx, ctxAuth.GetJWKFromContext(ctx, l), parsed, rawToken), nil
+	return authcontext.ContextWithAuthNInfo(ctx, authcontext.GetJWKFromContext(ctx, l), parsed, rawToken), nil
 }
 
 func rawAccessTokenFromIncomingMetadata(md metadata.MD) string {
@@ -1391,7 +1393,7 @@ func (a *Authentication) checkToken(ctx context.Context, authHeader []string, dp
 	if !tokenHasCNF && !a.enforceDPoP {
 		// this condition is not quite tight because it's possible that the `cnf` claim may
 		// come from token introspection
-		ctx = ctxAuth.ContextWithAuthNInfo(ctx, nil, accessToken, tokenRaw)
+		ctx = authcontext.ContextWithAuthNInfo(ctx, nil, accessToken, tokenRaw)
 		return accessToken, ctx, nil
 	}
 	dpopKey, err := a.validateDPoP(accessToken, tokenRaw, dpopInfo, dpopHeader)
@@ -1407,7 +1409,7 @@ func (a *Authentication) checkToken(ctx context.Context, authHeader []string, dp
 		a.logger.WarnContext(ctx, "failed to validate dpop", slog.Any("err", err))
 		return nil, nil, &DPoPProofError{err: err}
 	}
-	ctx = ctxAuth.ContextWithAuthNInfo(ctx, dpopKey, accessToken, tokenRaw)
+	ctx = authcontext.ContextWithAuthNInfo(ctx, dpopKey, accessToken, tokenRaw)
 	return accessToken, ctx, nil
 }
 

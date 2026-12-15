@@ -10,11 +10,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/opentdf/platform/service/internal/authcontext"
+
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
 	"github.com/lestrrat-go/jwx/v3/jwt"
 	"github.com/opentdf/platform/protocol/go/authorization"
-	ctxAuth "github.com/opentdf/platform/service/pkg/auth"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -493,7 +494,7 @@ func TestAuditJWTClaimMappingsApplyToPolicyAudit(t *testing.T) {
 	token, rawToken := createTestJWTForAudit(t)
 
 	logEntry, _ := doWithLogger(t, func(ctx context.Context) context.Context {
-		return ctxAuth.ContextWithAuthNInfo(ctx, nil, token, rawToken)
+		return authcontext.ContextWithAuthNInfo(ctx, nil, token, rawToken)
 	}, func(ctx context.Context, l *Logger) {
 		require.NoError(t, l.ApplyConfig(Config{
 			JWTClaimMappings: []JWTClaimMapping{
@@ -519,7 +520,7 @@ func TestAuditJWTClaimMappingsCanWriteToEntityMetadata(t *testing.T) {
 	token, rawToken := createTestJWTForAudit(t)
 
 	logEntry, _ := doWithLogger(t, func(ctx context.Context) context.Context {
-		return ctxAuth.ContextWithAuthNInfo(ctx, nil, token, rawToken)
+		return authcontext.ContextWithAuthNInfo(ctx, nil, token, rawToken)
 	}, func(ctx context.Context, l *Logger) {
 		require.NoError(t, l.ApplyConfig(Config{
 			JWTClaimMappings: []JWTClaimMapping{
@@ -545,7 +546,7 @@ func TestAuditJWTClaimMappingsCoverNamedAndUnnamedPaths(t *testing.T) {
 	token, rawToken := createTestJWTForAudit(t)
 
 	logEntry, _ := doWithLogger(t, func(ctx context.Context) context.Context {
-		return ctxAuth.ContextWithAuthNInfo(ctx, nil, token, rawToken)
+		return authcontext.ContextWithAuthNInfo(ctx, nil, token, rawToken)
 	}, func(ctx context.Context, l *Logger) {
 		require.NoError(t, l.ApplyConfig(Config{
 			JWTClaimMappings: []JWTClaimMapping{
@@ -590,7 +591,7 @@ func TestAuditJWTClaimMappingsLeaveReservedFieldsUntouched(t *testing.T) {
 	token, rawToken := createTestJWTForAudit(t)
 
 	logEntry, _ := doWithLogger(t, func(ctx context.Context) context.Context {
-		return ctxAuth.ContextWithAuthNInfo(ctx, nil, token, rawToken)
+		return authcontext.ContextWithAuthNInfo(ctx, nil, token, rawToken)
 	}, func(ctx context.Context, l *Logger) {
 		require.NoError(t, l.ApplyConfig(Config{
 			JWTClaimMappings: []JWTClaimMapping{

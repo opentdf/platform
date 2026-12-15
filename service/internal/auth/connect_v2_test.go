@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"sync/atomic"
 
+	"github.com/opentdf/platform/service/internal/authcontext"
+
 	"connectrpc.com/connect"
 	connectv2 "connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
@@ -152,7 +154,7 @@ func (s *AuthSuite) Test_IPCReusesParsedAccessToken() {
 			if err := stream.Receive(&emptypb.Empty{}); err != nil {
 				return err
 			}
-			received = ctxAuth.GetAccessTokenFromContext(ctx, auth.logger)
+			received = authcontext.GetAccessTokenFromContext(ctx, auth.logger)
 			return stream.Send(&emptypb.Empty{})
 		},
 	})
@@ -164,7 +166,7 @@ func (s *AuthSuite) Test_IPCReusesParsedAccessToken() {
 	s.Require().NoError(err)
 	raw, err := jwt.Sign(parsed, jwt.WithInsecureNoSignature())
 	s.Require().NoError(err)
-	ctx := ctxAuth.ContextWithAuthNInfo(s.T().Context(), nil, parsed, string(raw))
+	ctx := authcontext.ContextWithAuthNInfo(s.T().Context(), nil, parsed, string(raw))
 	_, err = client.CallUnary(ctx, connect.NewRequest(&emptypb.Empty{}))
 	s.Require().NoError(err)
 	s.Same(parsed, received, "the IPC handler should reuse the authenticated token")

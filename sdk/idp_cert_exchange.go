@@ -7,10 +7,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lestrrat-go/jwx/v3/jwk"
+	legacy "github.com/lestrrat-go/jwx/v2/jwk"
 	"github.com/opentdf/platform/lib/ocrypto"
 	"github.com/opentdf/platform/sdk/auth"
 	"github.com/opentdf/platform/sdk/auth/oauth"
+	"github.com/opentdf/platform/sdk/internal/signing"
 )
 
 type CertExchangeTokenSource struct {
@@ -21,7 +22,7 @@ type CertExchangeTokenSource struct {
 	tokenMutex            *sync.Mutex
 	info                  oauth.CertExchangeInfo
 	token                 *oauth.Token
-	key                   jwk.Key
+	key                   *signing.Key
 	tokenExpirationBuffer time.Duration
 }
 
@@ -55,7 +56,7 @@ func (c *CertExchangeTokenSource) AccessTokenCredential(ctx context.Context, _ *
 	defer c.tokenMutex.Unlock()
 
 	if c.token == nil || c.token.ShouldRenew() {
-		tok, err := oauth.DoCertExchange(ctx, c.IdpEndpoint, c.info, c.credentials, c.key)
+		tok, err := oauth.DoCertExchangeWithSigner(ctx, c.IdpEndpoint, c.info, c.credentials, c.key.Signer, c.key.Algorithm.String())
 		if err != nil {
 			return auth.AccessTokenCredential{}, err
 		}
@@ -70,8 +71,12 @@ func (c *CertExchangeTokenSource) AccessTokenCredential(ctx context.Context, _ *
 	}, nil
 }
 
-func (c *CertExchangeTokenSource) MakeToken(tokenMaker func(jwk.Key) ([]byte, error)) ([]byte, error) {
-	return tokenMaker(c.key)
+func (c *CertExchangeTokenSource) MakeToken(tokenMaker func(legacy.Key) ([]byte, error)) ([]byte, error) {
+	key, err := c.key.LegacyKey()
+	if err != nil {
+		return nil, err
+	}
+	return tokenMaker(key)
 }
 
 // newCertExchangeTokenSourceFromJWK creates a CertExchangeTokenSource using a pre-built JWK key.
@@ -80,7 +85,7 @@ func newCertExchangeTokenSourceFromJWK(
 	info oauth.CertExchangeInfo,
 	credentials oauth.ClientCredentials,
 	idpTokenEndpoint string,
-	key jwk.Key,
+	key *signing.Key,
 	buffer time.Duration,
 ) (auth.AccessTokenSource, error) {
 	return &CertExchangeTokenSource{
@@ -92,4 +97,14 @@ func newCertExchangeTokenSourceFromJWK(
 		key:                   key,
 		tokenExpirationBuffer: buffer,
 	}, nil
+}
+
+// DPoPProof signs a request proof using the key bound to this token source.
+func (c *CertExchangeTokenSource) DPoPProof(method, target, token, nonce string) (string, error) {
+	return c.key.DPoPProof(method, target, token, nonce)
+}
+
+// SignRequest signs a KAS request using the key bound to this token source.
+func (c *CertExchangeTokenSource) SignRequest(body []byte) ([]byte, error) {
+	return c.key.SignRequest(body)
 }

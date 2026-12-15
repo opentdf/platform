@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	legacyjwt "github.com/lestrrat-go/jwx/v2/jwt"
+
 	"github.com/lestrrat-go/jwx/v3/jwt"
 	"github.com/opentdf/platform/service/internal/auth/authz"
 	"github.com/opentdf/platform/service/logger"
@@ -21,7 +23,7 @@ type staticRoleProvider struct {
 	err   error
 }
 
-func (p staticRoleProvider) Roles(_ context.Context, _ jwt.Token, _ platformauthz.RoleRequest) ([]string, error) {
+func (p staticRoleProvider) Roles(_ context.Context, _ legacyjwt.Token, _ platformauthz.RoleRequest) ([]string, error) {
 	if p.err != nil {
 		return nil, p.err
 	}
@@ -33,7 +35,7 @@ type recordingRoleProvider struct {
 	req   platformauthz.RoleRequest
 }
 
-func (p *recordingRoleProvider) Roles(_ context.Context, _ jwt.Token, req platformauthz.RoleRequest) ([]string, error) {
+func (p *recordingRoleProvider) Roles(_ context.Context, _ legacyjwt.Token, req platformauthz.RoleRequest) ([]string, error) {
 	p.req = req
 	return p.roles, nil
 }

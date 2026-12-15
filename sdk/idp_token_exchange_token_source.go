@@ -6,10 +6,11 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/lestrrat-go/jwx/v3/jwk"
+	legacy "github.com/lestrrat-go/jwx/v2/jwk"
 	"github.com/opentdf/platform/lib/ocrypto"
 	"github.com/opentdf/platform/sdk/auth"
 	"github.com/opentdf/platform/sdk/auth/oauth"
+	"github.com/opentdf/platform/sdk/internal/signing"
 )
 
 type IDPTokenExchangeTokenSource struct {
@@ -44,7 +45,7 @@ func (i *IDPTokenExchangeTokenSource) AccessTokenCredential(ctx context.Context,
 	defer i.tokenMutex.Unlock()
 
 	if i.token == nil || i.token.ShouldRenew() {
-		tok, err := oauth.DoTokenExchange(ctx, client, i.idpTokenEndpoint.String(), i.scopes, i.credentials, i.TokenExchangeInfo, i.dpopKey)
+		tok, err := oauth.DoTokenExchangeWithSigner(ctx, client, i.idpTokenEndpoint.String(), i.scopes, i.credentials, i.TokenExchangeInfo, i.dpopKey.Signer, i.dpopKey.Algorithm.String())
 		if err != nil {
 			return auth.AccessTokenCredential{}, err
 		}
@@ -59,7 +60,7 @@ func (i *IDPTokenExchangeTokenSource) AccessTokenCredential(ctx context.Context,
 	}, nil
 }
 
-func (i *IDPTokenExchangeTokenSource) MakeToken(keyMaker func(jwk.Key) ([]byte, error)) ([]byte, error) {
+func (i *IDPTokenExchangeTokenSource) MakeToken(keyMaker func(legacy.Key) ([]byte, error)) ([]byte, error) {
 	return i.IDPAccessTokenSource.MakeToken(keyMaker)
 }
 
@@ -70,7 +71,7 @@ func newIDPTokenExchangeTokenSourceFromJWK(
 	credentials oauth.ClientCredentials,
 	idpTokenEndpoint string,
 	scopes []string,
-	key jwk.Key,
+	key *signing.Key,
 	buffer time.Duration,
 ) (*IDPTokenExchangeTokenSource, error) {
 	idpSource, err := newIDPAccessTokenSourceFromJWK(credentials, idpTokenEndpoint, scopes, key, buffer)

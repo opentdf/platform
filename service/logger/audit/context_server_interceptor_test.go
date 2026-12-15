@@ -5,12 +5,13 @@ import (
 	"net"
 	"testing"
 
+	"github.com/opentdf/platform/service/internal/authcontext"
+
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
 	"github.com/lestrrat-go/jwx/v3/jwt"
 	sdkAudit "github.com/opentdf/platform/sdk/audit"
 	"github.com/opentdf/platform/service/internal/server/realip"
-	ctxAuth "github.com/opentdf/platform/service/pkg/auth"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -44,7 +45,7 @@ func TestContextServerInterceptorUsesResolvedIP(t *testing.T) {
 func TestContextServerInterceptorIgnoresForwardedActorHeader(t *testing.T) {
 	token, err := jwt.NewBuilder().Subject("verified-subject").Build()
 	require.NoError(t, err)
-	ctx := ctxAuth.ContextWithAuthNInfo(t.Context(), nil, token, "raw-token")
+	ctx := authcontext.ContextWithAuthNInfo(t.Context(), nil, token, "raw-token")
 	req := connect.NewRequest(&struct{}{})
 	req.Header().Set(sdkAudit.ActorIDHeaderKey.String(), "spoofed-subject") //nolint:staticcheck // regression test for the deprecated spoofable header
 

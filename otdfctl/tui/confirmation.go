@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 )
@@ -17,68 +18,138 @@ type confirmationLayout struct {
 	usable            bool
 }
 
+// A View can be buffered and superseded before reaching the terminal. For
+// long previews it only identifies which lines Space may acknowledge.
+type previewReview struct {
+	text                       string
+	width, height              int
+	offset                     int
+	renderedStart, renderedEnd int
+	controls                   []string
+	acknowledged               []bool
+}
+
+const (
+	reviewNotice = "Review the entire preview before confirming."
+	resizeNotice = "Resize the terminal to review and confirm."
+)
+
 func (m *model) confirmation() (confirmationLayout, bool) {
 	e, ok := m.editor.(confirmationEditor)
-	if !ok || e.PreviewText() == "" {
+	if !ok {
+		m.review = previewReview{}
 		return confirmationLayout{}, false
 	}
 	text := e.PreviewText()
-	preview := wrapLines(plainLines(text), m.width)
-	if text != m.previewText || m.width != m.previewWidth {
-		m.previewText, m.previewWidth = text, m.width
-		m.previewControls = nil
-		m.previewSeen = make([]bool, len(preview))
-		m.previewOffset = 0
+	if text == "" {
+		m.review = previewReview{}
+		return confirmationLayout{}, false
 	}
-	controls := wrapLines(plainLines(e.Controls()), m.width)
-	for len(controls) > 0 && strings.TrimSpace(controls[0]) == "" {
-		controls = controls[1:]
+	d := m.dialogLayout()
+	preview := wrapLines(plainLines(text), d.width)
+	if text != m.review.text || m.width != m.review.width || m.height != m.review.height {
+		m.review = previewReview{text: text, width: m.width, height: m.height, acknowledged: make([]bool, len(preview))}
 	}
-	for len(controls) > 0 && strings.TrimSpace(controls[len(controls)-1]) == "" {
-		controls = controls[:len(controls)-1]
-	}
-	height := max(0, m.height-4-len(controls))
+	controls := formLines(e.Controls(), d.width, true)
+	height := max(0, d.height-len(controls))
 	usable := m.width >= 40 && m.height >= 12 && len(controls) > 0 && height > 0
+	if !usable || !slices.Equal(m.review.controls, controls) {
+		m.review.controls = nil
+		m.review.renderedEnd = 0
+	}
 	return confirmationLayout{preview: preview, controls: controls, height: height, usable: usable}, true
 }
 
 func (m *model) reviewComplete(layout confirmationLayout) bool {
-	if !layout.usable || len(m.previewSeen) != len(layout.preview) || !slices.Equal(m.previewControls, layout.controls) {
-		return false
-	}
-	for _, seen := range m.previewSeen {
-		if !seen {
-			return false
-		}
-	}
-	return true
+	return layout.usable && len(m.review.acknowledged) == len(layout.preview) &&
+		!slices.Contains(m.review.acknowledged, false) && slices.Equal(m.review.controls, layout.controls)
 }
 
-// confirmationView records only lines actually included in an outer render.
-// Scrolling over unseen lines cannot satisfy review, and resizing width starts
-// review again because the wrapped line boundaries have changed.
+func (m *model) acknowledgePreview(layout confirmationLayout) {
+	r := &m.review
+	end := min(len(layout.preview), r.offset+layout.height)
+	if !layout.usable || r.offset != r.renderedStart || end != r.renderedEnd || !slices.Equal(r.controls, layout.controls) {
+		return
+	}
+	for i := r.offset; i < end; i++ {
+		r.acknowledged[i] = true
+	}
+	if next := slices.Index(r.acknowledged, false); next >= 0 {
+		r.offset = min(next, len(layout.preview)-layout.height)
+		r.renderedEnd = 0
+	}
+}
+
 func (m *model) confirmationView(width, height int, layout confirmationLayout) []string {
-	if !layout.usable {
-		return viewport([]string{"Resize to review and confirm.", "Minimum terminal: 40 columns × 12 rows.", "Confirmation controls also need room."}, 0, height, width)
+	if !layout.usable || layout.height+len(layout.controls) > height {
+		return []string{"Resize to review and confirm.", "The controls need more room."}
 	}
-	m.previewOffset = clamp(m.previewOffset, 0, max(0, len(layout.preview)-layout.height))
-	for i := m.previewOffset; i < min(len(layout.preview), m.previewOffset+layout.height); i++ {
-		m.previewSeen[i] = true
+	r := &m.review
+	r.offset = clamp(r.offset, 0, max(0, len(layout.preview)-layout.height))
+	r.renderedStart = r.offset
+	r.renderedEnd = min(len(layout.preview), r.offset+layout.height)
+	r.controls = slices.Clone(layout.controls)
+	if len(layout.preview) <= layout.height {
+		// A single page needs no extra key before using the confirmation form.
+		m.acknowledgePreview(layout)
 	}
-	m.previewControls = append([]string(nil), layout.controls...)
-	if m.reviewComplete(layout) && m.status == "Review the entire preview before confirming." {
+	complete := m.reviewComplete(layout)
+	if m.status == resizeNotice || (m.status == reviewNotice && complete) {
 		m.status = ""
 	}
-	lines := viewport(layout.preview, m.previewOffset, layout.height, width)
-	for _, line := range layout.controls {
-		lines = append(lines, fit(line, width))
+	lines := slices.Clone(layout.preview[r.offset:r.renderedEnd])
+	if len(lines) < layout.height {
+		lines = append(lines, "")
 	}
-	return lines
+	controls := slices.Clone(layout.controls)
+	if complete {
+		styleForm(controls, width)
+	} else {
+		for i, line := range controls {
+			if rest, ok := strings.CutPrefix(line, "┃"); ok {
+				line = "│" + rest
+			}
+			controls[i] = mutedStyle.Render(line)
+		}
+	}
+	return append(lines, controls...)
 }
 
 func (m *model) scrollPreview(delta int, layout confirmationLayout) {
 	if !layout.usable {
 		return
 	}
-	m.previewOffset = clamp(m.previewOffset+delta, 0, max(0, len(layout.preview)-layout.height))
+	r := &m.review
+	next := clamp(r.offset+delta, 0, max(0, len(layout.preview)-layout.height))
+	if next != r.offset {
+		r.offset = next
+		r.renderedEnd = 0
+	}
+}
+
+func (m *model) reviewFooter(layout confirmationLayout, back string) string {
+	if !layout.usable {
+		return back
+	}
+	if !m.reviewComplete(layout) {
+		count := 0
+		for _, ack := range m.review.acknowledged {
+			if ack {
+				count++
+			}
+		}
+		progress := fmt.Sprintf("%d/%d", count, len(layout.preview))
+		full := "Space acknowledge page  " + progress + " lines  " + back
+		if len(full) > m.width {
+			full = "Space acknowledge  " + progress + "  esc back"
+		}
+		if len(full) > m.width {
+			full = "Space review  " + progress
+		}
+		return fitHints(m.width, []string{full, "PgUp/PgDn scroll"})
+	}
+	if len(layout.preview) > layout.height {
+		return fitHints(m.width, []string{"Reviewed", back, "PgUp/PgDn scroll"})
+	}
+	return back
 }

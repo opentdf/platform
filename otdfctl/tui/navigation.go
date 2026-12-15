@@ -371,24 +371,28 @@ func (m *model) handleKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.modalOffset = min(m.helpLimit(), m.modalOffset+1)
 		}
 	case modeCreate:
+		options := m.createOptions()
+		if m.createIndex < 0 || m.createIndex >= len(options) {
+			m.mode = modeBrowse
+			return m, nil
+		}
+		m.clearOperationNotice()
 		switch k {
 		case "esc":
 			m.mode = modeBrowse
 		case "up", "k":
 			m.createIndex = max(0, m.createIndex-1)
 		case "down", "j":
-			m.createIndex = min(len(createKinds)-1, m.createIndex+1)
+			m.createIndex = min(len(options)-1, m.createIndex+1)
 		case "enter":
-			return m, m.startEditor("create:" + createKinds[m.createIndex])
+			return m, m.startEditor("create:" + options[m.createIndex].kind)
 		}
 	case modeEditor:
 		if m.applying {
 			return m, nil
 		}
-		if k == "esc" && !m.applying {
-			m.editor = nil
-			m.editorID++
-			m.mode = modeBrowse
+		if k == "esc" {
+			m.closeEditor(m.editorReturn)
 			return m, nil
 		}
 		if layout, confirming := m.confirmation(); confirming {
@@ -407,9 +411,12 @@ func (m *model) handleKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			if !m.reviewComplete(layout) {
-				m.status = "Review the entire preview before confirming."
 				if !layout.usable {
-					m.status = "Resize the terminal to review and confirm."
+					m.status = resizeNotice
+				} else if k == " " && !key.Paste {
+					m.acknowledgePreview(layout)
+				} else {
+					m.status = reviewNotice
 				}
 				return m, nil
 			}
@@ -480,20 +487,16 @@ func (m *model) handleKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.operationNotice(reason)
 				break
 			}
-			m.createIndex, m.mode = 0, modeCreate
-			target := domains[m.domain]
-			if n := m.selectedNode(); n != nil {
-				target = n.Kind
-			}
-			if target == "kas" {
-				target = "key"
-			}
-			for i, kind := range createKinds {
-				if kind == target {
-					m.createIndex = i
-					break
+			if len(m.createOptions()) == 0 {
+				if domains[m.domain] == "kas" {
+					m.operationNotice("Select a key access server with complete inventory to create a key.")
+				} else {
+					m.operationNotice("No creation options are available here.")
 				}
+				break
 			}
+			m.clearOperationNotice()
+			m.createIndex, m.mode = 0, modeCreate
 		case "u", "e":
 			return m, m.startEditor("update")
 		case "a":

@@ -63,11 +63,21 @@ or `[`/`]`), and `{`/`}` cycles subtabs in **Keys** and **Mappings**:
 - **`[4]` Access Test:** **Access Tester** (open with `Enter` or global `t`).
 - **`[5]` Audit:** Review unused resources and unmapped values.
 
-**Overview** shows item metadata, **Who Has Access** summaries, **Assigned
-Keys** (direct versus parent-level key assignments and base-key fallback), and
-navigable **Jumps** targets for parent, child, and related items. Display text
-abbreviates UUIDs; press `y` or `Y` to copy the selected item's full ID or full
-FQN to the system clipboard when available. The footer and help guide (`?`)
+**Overview** displays item metadata and direct (not transitive) navigable links:
+namespaces link to their attributes with a mapped-value summary, attributes to
+values, values to readable **Who Has Access** subject mappings, each KAS to its
+keys, and keys to **Policy Mappings** grouped by kind (**Namespace**,
+**Attribute**, **Value**). Policy items also show **Assigned Keys** context
+(direct and parent-level key assignments plus base-key fallback). Press `Tab`
+to focus **Overview**, use `↑`/`↓` to select a link, and press `Enter` to
+follow it. The inspector shortens resource IDs. Press `y` or `Y` to copy the
+selected item's full ID or full FQN to the system clipboard when available.
+
+Press `n` or `c` to open a contextual creation chooser listing only resource
+types valid for the current view and selection; key creation is available only
+when a KAS is selected. Creation and edit dialogs open as centered forms. From
+a creation form, `Esc` returns to the chooser, and a second `Esc` returns to
+your exact view, subtab, and selected row. The footer and help guide (`?`)
 surface contextual shortcuts for the selected item.
 
 | Keys | Action |
@@ -77,11 +87,11 @@ surface contextual shortcuts for the selected item.
 | `Tab`/`Shift+Tab`, `Ctrl+U`/`Ctrl+D` | Toggle focus between list and **Overview** / scroll **Overview** or forms |
 | `Enter` | Toggle a branch, open **Access Tester**, focus **Overview**, or follow a selected link |
 | `→`/`l` | Expand a branch or move to its first child, focus **Overview**, or follow a selected link |
-| `←`/`h`, `Backspace`, `Esc` | Return to list, collapse/move to parent, or go back / cancel modal or search |
+| `←`/`h`, `Backspace`, `Esc` | Return to list, collapse/move to parent, go back, or cancel form, chooser, or search |
 | `y`, `Y` | Copy full ID (`y`) or full FQN (`Y`) to the system clipboard when available |
 | `/`, `R`, `?`, `p`/`Ctrl+P`, `q` | Filter view, refresh, help, switch profiles, quit (`Ctrl+C` also quits) |
 | `D` | Delete a subject mapping or an unused condition set |
-| `c`/`n`, `u`/`e`, `a`/`d`, `r`, `t` | Create, update, assign/remove key (`a`/`d`), rotate active key, open **Access Tester** |
+| `n`/`c`, `e`/`u`, `a`/`d`, `r`, `t` | Open create chooser, edit, assign/remove key (`a`/`d`), rotate active key, open **Access Tester** |
 
 **Audit** flags values without subject mappings, condition sets unused by
 subject or dynamic value mappings, and active keys without direct policy
@@ -97,9 +107,10 @@ clean refresh (`R`).
   mapping conditions/actions; assign/remove keys. Scoped mappings are enforced
   (condition sets, actions, and values match the mapping namespace; global
   mappings accept any value). Every write previews changes and defaults to
-  **Cancel** (`Esc` cancels). To delete a subject mapping or an unused
-  condition set, press `D` and type its exact ID before confirming. The
-  console rechecks static and dynamic references before deleting a condition
+  **Cancel**. For multi-page previews, press `Space` to acknowledge each page
+  before confirming. Resizing restarts the review. To delete a subject mapping
+  or an unused condition set, press `D` and type its exact ID before confirming.
+  The console rechecks static and dynamic references before deleting a condition
   set. A concurrent change after that check can still be affected by deletion.
 - **Key creation and rotation:** Supports explicit `remote` (inventory provider
   and wrapping key ID) and `public_key` modes only; global base-key rotation

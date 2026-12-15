@@ -28,6 +28,7 @@ type plan interface {
 type Editor struct {
 	plan        plan
 	form        *huh.Form
+	size        tea.WindowSizeMsg
 	expectedKID string
 	typedKID    string
 	confirmed   bool
@@ -77,12 +78,7 @@ func (e *Editor) Update(msg tea.Msg) tea.Cmd {
 		return nil
 	}
 	if size, ok := msg.(tea.WindowSizeMsg); ok {
-		if size.Width > 0 {
-			e.form.WithWidth(size.Width)
-		}
-		if size.Height > 0 {
-			e.form.WithHeight(size.Height)
-		}
+		e.resize(size)
 	}
 	_, cmd := e.form.Update(msg)
 	if e.form.State == huh.StateAborted {
@@ -125,7 +121,23 @@ func (e *Editor) Update(msg tea.Msg) tea.Cmd {
 	}
 	fields = append(fields, huh.NewConfirm().Title("Apply this change?").Affirmative("Apply").Negative("Cancel").Value(&e.confirmed))
 	e.form = huh.NewForm(huh.NewGroup(fields...))
+	e.resize(e.size)
 	return e.form.Init()
+}
+
+func (e *Editor) resize(size tea.WindowSizeMsg) {
+	if size.Width > 0 {
+		e.size.Width = size.Width
+		e.form.WithWidth(size.Width)
+	}
+	if size.Height > 0 {
+		// Match dialog.editorSize even when confirmation starts without a resize.
+		if e.confirming {
+			size.Height = max(10, size.Height)
+		}
+		e.size.Height = size.Height
+		e.form.WithHeight(size.Height)
+	}
 }
 
 func (e *Editor) View() string {

@@ -91,7 +91,7 @@ func TestTesterEnterAndEditorAliases(t *testing.T) {
 	m.goTo("a", false)
 	chars(m, "n")
 	require.Equal(t, modeCreate, m.mode)
-	require.Equal(t, "attribute", createKinds[m.createIndex])
+	require.Equal(t, "value", m.createOptions()[m.createIndex].kind)
 	key(m, tea.KeyEsc)
 	m.deps.newEditor = func(op string, n *console.Node, _ *console.Snapshot) (editor, error) {
 		require.Equal(t, "update", op)
@@ -409,4 +409,111 @@ func TestHelpScrollStopsAtLastPage(t *testing.T) {
 	m.height = 100
 	key(m, tea.KeyPgDown)
 	require.Zero(t, m.modalOffset)
+}
+
+func TestCreateEscapeReturnsThroughChooserToFilteredSubtab(t *testing.T) {
+	m, _ := setupModel(t)
+	for _, ref := range []string{"first", "second"} {
+		m.snapshot.Nodes[ref] = &console.Node{Ref: ref, ID: ref, Kind: "condition", Label: "Team " + ref}
+		m.snapshot.Roots["condition"] = append(m.snapshot.Roots["condition"], ref)
+	}
+	m.snapshot.Nodes["read"] = &console.Node{Ref: "read", ID: "read", Kind: "action"}
+	chars(m, "3")
+	chars(m, "}")
+	chars(m, "/")
+	chars(m, "Team")
+	key(m, tea.KeyEnter)
+	key(m, tea.KeyDown)
+	key(m, tea.KeyTab)
+	assertBrowser := func() {
+		t.Helper()
+		require.Equal(t, modeBrowse, m.mode)
+		require.Equal(t, 2, m.viewIndex())
+		require.Equal(t, "condition", domains[m.domain])
+		require.Equal(t, "Team", m.query)
+		require.Equal(t, 1, m.treeIndex)
+		require.Equal(t, "second", m.selectedNode().Ref)
+		require.Equal(t, focusDetails, m.focus)
+	}
+	assertBrowser()
+	e := &fakeEditor{}
+	m.deps.newEditor = func(_ string, n *console.Node, _ *console.Snapshot) (editor, error) {
+		require.Equal(t, "second", n.Ref)
+		return e, nil
+	}
+	chars(m, "n")
+	require.Equal(t, modeCreate, m.mode)
+	require.Equal(t, "condition", m.createOptions()[m.createIndex].kind)
+	key(m, tea.KeyDown)
+	key(m, tea.KeyEnter)
+	require.Equal(t, modeEditor, m.mode)
+	require.Equal(t, "create:mapping", m.editorOp)
+	require.Equal(t, m.editorSize(), e.updates[0])
+	m.Update(tea.WindowSizeMsg{Width: 68, Height: 20})
+	require.Equal(t, m.editorSize(), e.updates[1])
+	late := editorMsg{m.gen, m.editorID, tea.KeyMsg{Type: tea.KeyEnter}}
+	key(m, tea.KeyEsc)
+	require.Equal(t, modeCreate, m.mode)
+	require.Nil(t, m.editor)
+	require.Equal(t, 1, m.createIndex)
+	require.Equal(t, "mapping", m.createOptions()[m.createIndex].kind)
+	key(m, tea.KeyEsc)
+	assertBrowser()
+	chars(m, "e")
+	require.Equal(t, modeEditor, m.mode)
+	require.Equal(t, "update", m.editorOp)
+	m.Update(late)
+	require.False(t, m.applying)
+	key(m, tea.KeyEsc)
+	assertBrowser()
+}
+
+func TestCreateOptionsRespectSelectionAndScope(t *testing.T) {
+	m, _ := setupModel(t)
+	check := func(want ...string) {
+		t.Helper()
+		var got []string
+		for _, option := range m.createOptions() {
+			got = append(got, option.kind)
+			_, err := defaultDependencies().newEditor("create:"+option.kind, m.selectedNode(), m.snapshot)
+			require.NoError(t, err, option.kind)
+		}
+		require.Equal(t, want, got)
+		require.Equal(t, len(want) > 0, slices.Contains(m.actionHints(), "[n] New"))
+	}
+	check("attribute", "namespace", "condition")
+	m.goTo("a", false)
+	check("value", "attribute", "condition")
+	m.goTo("v", false)
+	check("condition", "value")
+	nodes := m.snapshot.Nodes
+	nodes["v"].NamespaceID = "n-id"
+	nodes["c"] = &console.Node{Ref: "c", Kind: "condition", ID: "c-id"}
+	nodes["read"] = &console.Node{Ref: "read", Kind: "action", ID: "read-id"}
+	check("mapping", "condition", "value") // Global actions and conditions accept any value.
+	nodes["read"].NamespaceID = "n-id"
+	check("condition", "value")
+	nodes["c"].NamespaceID = "n-id"
+	check("mapping", "condition", "value")
+	m.goTo("m", false)
+	check("mapping", "condition")
+	nodes["read"].ID = ""
+	check("condition")
+	m.goTo("k", false)
+	check()
+	chars(m, "n")
+	require.Equal(t, modeBrowse, m.mode)
+	nodes["s"] = &console.Node{Ref: "s", Kind: "kas", ID: "s-id"}
+	m.snapshot.Roots["kas"] = []string{"s"}
+	m.goTo("s", false)
+	check("key")
+	m.snapshot.Roots["provider"] = []string{"missing"}
+	check()
+	m.changeDomain(domainForKind("provider"))
+	check()
+	m.changeDomain(domainForKind("namespace"))
+	m.snapshot.Nodes = nil
+	check("namespace", "condition")
+	m.snapshot.Warnings = []string{"incomplete"}
+	check()
 }

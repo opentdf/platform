@@ -10,37 +10,87 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestDescendantMappingDetailsAndFollow(t *testing.T) {
+func TestInspectorDirectSectionsAndFollow(t *testing.T) {
 	m, _ := setupModel(t)
 	s := m.snapshot
-	s.Nodes["c"] = &console.Node{Ref: "c", Kind: "condition", Label: "Staff", Details: []string{"department = engineering\x1b]52;c;SECRET\a"}}
-	s.Nodes["read"] = &console.Node{Ref: "read", Kind: "action", Label: "read"}
+	s.Nodes["c"] = &console.Node{Ref: "c", Kind: "condition", Label: "Staff", Details: []string{"Subject set 1, group 1 (AND)", ".clientId IN [opentdf]\x1b]52;c;SECRET\a"}, Links: []string{"m"}}
 	s.Roots["condition"] = []string{"c"}
-	s.Roots["action"] = []string{"read"}
-	s.Nodes["m"].Links = []string{"v", "c", "read", "missing"}
-	s.Nodes["a"].Children = []string{"v", "missing", "a"}
+	for _, ref := range []string{"create", "read"} {
+		s.Nodes[ref] = &console.Node{Ref: ref, Kind: "action", Label: "global / " + ref, Links: []string{"m"}}
+		s.Roots["action"] = append(s.Roots["action"], ref)
+	}
+	s.Nodes["m"].Label = "11223344-aaaa-BBBB-1234-112233445566"
+	s.Nodes["m"].Links = []string{"v", "c", "create", "read", "missing"}
+	s.Nodes["a"].Children = []string{"v", "missing", "a", "v"}
 	s.Nodes["v"].Links = []string{"m", "m"}
-	for _, ref := range []string{"n", "a"} {
-		m.goTo(ref, false)
+	for _, tc := range []struct {
+		ref     string
+		links   []string
+		heading string
+	}{
+		{"n", []string{"a", "k"}, "Attributes (1)"},
+		{"a", []string{"v", "k"}, "Values (1)"},
+		{"v", []string{"m", "k"}, "Who Has Access"},
+		{"m", []string{"v", "c", "create", "read"}, "Actions"},
+		{"c", []string{"m"}, "Subject Mappings"},
+		{"read", []string{"m"}, "Subject Mappings"},
+	} {
+		m.goTo(tc.ref, false)
 		lines, positions := m.detailsContent(120)
 		text := ansi.Strip(strings.Join(lines, "\n"))
-		for _, want := range []string{"Secret: department = engineering → read", "Who Has Access"} {
-			require.Contains(t, text, want)
-		}
+		require.Contains(t, text, tc.heading)
+		require.NotContains(t, text, "Jumps")
 		require.NotContains(t, text, "SECRET")
-		require.Equal(t, 1, strings.Count(text, "department = engineering"))
-		require.Len(t, positions, len(m.links()))
+		require.Equal(t, tc.links, m.links())
+		require.Len(t, positions, len(tc.links))
+		if tc.ref == "n" || tc.ref == "a" {
+			require.NotContains(t, text, ".clientId")
+		}
+		if tc.ref == "v" {
+			require.NotContains(t, text, "11223344")
+			require.Contains(t, lines[positions[0]], ".clientId IN [opentdf] (AND) → create, read")
+		}
+		if tc.ref == "read" {
+			require.Contains(t, text, "Engineering / Clearance / Secret: .clientId")
+		}
 	}
-	m.changeDomain(0)
-	require.Equal(t, []string{"k", "a", "m", "v", "c", "read"}, m.links())
+	m.goTo("v", false)
 	m.focus = focusDetails
-	m.moveSelection(5)
-	view := m.detailsView(42, 2)
-	require.Contains(t, ansi.Strip(view[1]), "read")
+	m.moveSelection(0)
 	key(m, tea.KeyEnter)
-	require.Equal(t, "read", m.selectedNode().Ref)
+	require.Equal(t, "m", m.selectedNode().Ref)
 }
 
+func TestInspectorDistinctMappedValues(t *testing.T) {
+	m, _ := setupModel(t)
+	s := m.snapshot
+	s.Nodes["other"] = &console.Node{Ref: "other", Kind: "mapping"}
+	s.Nodes["v"].Links = []string{"m", "other"}
+	s.Nodes["a"].Children = []string{"v", "v", "missing"}
+	s.Warnings = []string{"partial"}
+	lines, _ := m.detailsContent(100)
+	require.Contains(t, strings.Join(lines, "\n"), "1 value with subject mappings (partial inventory)")
+}
+
+func TestInspectorKeyPolicyPaths(t *testing.T) {
+	m, _ := setupModel(t)
+	s := m.snapshot
+	s.Nodes["server"] = &console.Node{Ref: "server", Kind: "kas", Label: "Server", Children: []string{"k"}}
+	s.Roots["kas"] = []string{"server"}
+	s.Nodes["k"].Parent = "server"
+	s.Nodes["k"].Links = []string{"v", "a", "n", "a"}
+	m.goTo("server", false)
+	require.Equal(t, []string{"k"}, m.links())
+	m.goTo("k", false)
+	lines, positions := m.detailsContent(80)
+	require.Equal(t, []string{"n", "a", "v", "server"}, m.links())
+	require.Contains(t, ansi.Strip(strings.Join(lines, "\n")), "Policy Mappings")
+	for i, title := range []string{"Namespace", "Attribute", "Value", "KAS"} {
+		require.Contains(t, ansi.Strip(lines[positions[i]-1]), title)
+	}
+	require.Contains(t, lines[positions[1]], "Engineering / Clearance")
+	require.Contains(t, lines[positions[2]], "Engineering / Clearance / Secret")
+}
 func TestRelationshipKeyScopeAndEndpointRedaction(t *testing.T) {
 	m, _ := setupModel(t)
 	nodes := m.snapshot.Nodes
@@ -59,7 +109,7 @@ func TestRelationshipKeyScopeAndEndpointRedaction(t *testing.T) {
 	require.Contains(t, text, "Engineering / Clearance / Secret")
 	require.Contains(t, text, "Direct key  local-kid")
 	require.Contains(t, text, "Parent key (namespace)  kid")
-	require.Equal(t, []string{"local", "k", "m", "a", "n"}, m.links())
+	require.Equal(t, []string{"m", "local", "k"}, m.links())
 
 	m.goTo("local", false)
 	lines, _ = m.detailsContent(100)
@@ -82,7 +132,7 @@ func TestSharedKeyNavigatesAtEveryAssignmentScope(t *testing.T) {
 		role  string
 	}{{0, "Direct key"}, {1, "Parent key (attribute)"}, {2, "Parent key (namespace)"}} {
 		m.goTo("v", false)
-		require.Equal(t, []string{"k", "k", "k", "a", "n"}, m.links())
+		require.Equal(t, []string{"k", "k", "k"}, m.links())
 		m.focus = focusDetails
 		m.moveSelection(tc.index)
 		view := m.detailsView(50, 2)
@@ -114,13 +164,13 @@ func TestInspectorPolicySummary(t *testing.T) {
 	m.goTo("a", false)
 	lines, _ := m.detailsContent(100)
 	text := ansi.Strip(strings.Join(lines, "\n"))
-	for _, want := range []string{"Engineering / Clearance", attr.FQN, "Rule  ANY OF", "Status  active", "ID  11223344…", "Values  jack · king · queen", "Who Has Access", "jack: .clientId IN [opentdf] (AND) → create, read", "Assigned Keys", "Parent key (namespace)  kid", "Jumps"} {
+	for _, want := range []string{"Engineering / Clearance", attr.FQN, "Rule  ANY OF", "Status  active", "ID  11223344…", "Values (3)", "jack", "king", "queen", "Assigned Keys", "Parent key (namespace)  kid"} {
 		require.Contains(t, text, want)
 	}
 	require.NotContains(t, text, "ENUM_")
 	require.NotContains(t, text, attr.ID)
-	require.Equal(t, 1, strings.Count(text, ".clientId"))
-	require.Equal(t, []string{"v", "k", "n", "m"}, m.links(), "unindexed nodes are not jump targets")
+	require.NotContains(t, text, ".clientId")
+	require.Equal(t, []string{"v", "k"}, m.links(), "unindexed nodes are not jump targets")
 	require.Equal(t, "11223344… / 11223344…", shortIDs(attr.ID+" / "+attr.ID))
 }
 
@@ -148,7 +198,7 @@ func TestDrawerSelectionWithoutShortcuts(t *testing.T) {
 		require.NotContains(t, text, "[n]")
 		require.NotContains(t, text, "[d]")
 		require.NotContains(t, text, "[t]")
-		require.Contains(t, ansi.Strip(lines[positions[1]]), "› Attribute")
+		require.Contains(t, ansi.Strip(lines[positions[1]]), "› Direct key")
 		require.Equal(t, 1, strings.Count(ansi.Strip(strings.Join(lines, "\n")), "›"))
 	}
 	m.focus = focusTree
@@ -175,9 +225,9 @@ func TestEnterDetailsKeepsLongResourceAtTopUntilDown(t *testing.T) {
 	key(m, tea.KeyDown)
 	require.Zero(t, m.detailIndex)
 	require.False(t, m.detailManual)
-	require.Contains(t, ansi.Strip(strings.Join(m.detailsView(31, 10), "\n")), "› Direct key  kid")
+	require.Contains(t, ansi.Strip(strings.Join(m.detailsView(31, 10), "\n")), "› Clearance")
 	key(m, tea.KeyEnter)
-	require.Equal(t, "k", m.selectedNode().Ref)
+	require.Equal(t, "a", m.selectedNode().Ref)
 }
 
 func TestEnterDetailsFirstLinkAtViewportBoundary(t *testing.T) {
@@ -193,9 +243,9 @@ func TestEnterDetailsFirstLinkAtViewportBoundary(t *testing.T) {
 	m.enterDetails()
 	require.Zero(t, m.detailIndex)
 	require.Zero(t, m.detailOffset)
-	require.Contains(t, ansi.Strip(m.View()), "› Direct key  kid")
+	require.Contains(t, ansi.Strip(m.View()), "› Clearance")
 	key(m, tea.KeyEnter)
-	require.Equal(t, "k", m.selectedNode().Ref)
+	require.Equal(t, "a", m.selectedNode().Ref)
 }
 
 func TestEnterDetailsNoRelationships(t *testing.T) {
@@ -210,7 +260,7 @@ func TestEnterDetailsNoRelationships(t *testing.T) {
 	require.Equal(t, 1, m.detailOffset)
 }
 
-func TestInspectorInlineValueNavigation(t *testing.T) {
+func TestInspectorValueListNavigation(t *testing.T) {
 	m, _ := setupModel(t)
 	s := m.snapshot
 	for _, ref := range []string{"jack", "king", "queen"} {
@@ -228,13 +278,13 @@ func TestInspectorInlineValueNavigation(t *testing.T) {
 		require.Equal(t, 1, strings.Count(text, "king"))
 		require.Equal(t, 1, strings.Count(text, "Parent key"))
 		require.NotContains(t, text, "Child value")
-		require.Contains(t, ansi.Strip(m.detailsView(width, 2)[1]), "›king")
+		require.Contains(t, ansi.Strip(m.detailsView(width, 2)[1]), "› king")
 	}
 	key(m, tea.KeyEnter)
 	require.Equal(t, "king", m.selectedNode().Ref)
 }
 
-func TestInspectorKeyLabelsAndTruncation(t *testing.T) {
+func TestInspectorKeyLabelsAndWrapping(t *testing.T) {
 	m, _ := setupModel(t)
 	s := m.snapshot
 	const endpoint = "https://kas.example.org"
@@ -245,12 +295,12 @@ func TestInspectorKeyLabelsAndTruncation(t *testing.T) {
 	k.Details = []string{"Algorithm: ALGORITHM_EC_SECP256R1", "Mode: KEY_MODE_REMOTE"}
 	m.goTo("k", false)
 	lines, _ := m.detailsContent(64)
-	text, _, _ := strings.Cut(ansi.Strip(strings.Join(lines, "\n")), "Jumps")
+	text, _, _ := strings.Cut(ansi.Strip(strings.Join(lines, "\n")), "Policy Mappings")
 	require.Equal(t, 1, strings.Count(text, endpoint))
 	require.Contains(t, text, "Algorithm  EC P-256")
 	require.Contains(t, text, "Mode  remote")
 	lines, positions := m.detailsContent(21)
-	require.True(t, strings.HasSuffix(lines[positions[len(positions)-1]], "…"))
+	require.Contains(t, strings.ReplaceAll(strings.Join(lines[positions[0]:], ""), " ", ""), endpoint)
 }
 
 func TestInspectorAmbiguousActionsStayQualified(t *testing.T) {
@@ -282,9 +332,9 @@ func TestInspectorDuplicateKeyIdentity(t *testing.T) {
 		require.NotContains(t, text, secret)
 	}
 	lines, positions := m.detailsContent(16)
-	require.NotEqual(t, lines[positions[0]], lines[positions[1]])
+	require.NotEqual(t, lines[positions[1]], lines[positions[2]])
 	m.focus = focusDetails
-	m.moveSelection(1)
+	m.moveSelection(2)
 	key(m, tea.KeyEnter)
 	require.Equal(t, "west", m.selectedNode().Ref)
 }
@@ -305,8 +355,103 @@ func TestInspectorManualSelectionAfterResize(t *testing.T) {
 		require.Equal(t, "n", m.selectedNode().Ref)
 		require.Equal(t, -1, m.detailIndex)
 		key(m, tea.KeyDown)
-		require.Contains(t, ansi.Strip(m.View()), "› Direct key")
+		require.Contains(t, ansi.Strip(m.View()), "› Clearance")
 		key(m, tea.KeyEnter)
-		require.Equal(t, "k", m.selectedNode().Ref)
+		require.Equal(t, "a", m.selectedNode().Ref)
+	}
+}
+
+func TestInspectorIdenticalMappingSummaries(t *testing.T) {
+	m, _ := setupModel(t)
+	s := m.snapshot
+	s.Nodes["second"] = &console.Node{Ref: "second", Kind: "mapping", Links: []string{"v"}}
+	s.Roots["mapping"] = append(s.Roots["mapping"], "second")
+	s.Nodes["v"].Links = []string{"m", "second"}
+	m.goTo("v", false)
+	lines, positions := m.detailsContent(18)
+	require.NotEqual(t, lines[positions[0]], lines[positions[1]])
+	m.enterDetails()
+	selectRelationship(t, m, "second")
+	key(m, tea.KeyEnter)
+	require.Equal(t, "second", m.selectedNode().Ref)
+}
+
+func TestInspectorCannotFollowWithNoViewport(t *testing.T) {
+	m, _ := setupModel(t)
+	m.enterDetails()
+	key(m, tea.KeyDown)
+	m.Update(tea.WindowSizeMsg{Width: 40, Height: 3})
+	key(m, tea.KeyEnter)
+	require.Equal(t, "n", m.selectedNode().Ref)
+	require.Equal(t, -1, m.detailIndex)
+}
+
+func TestInspectorWrappedSelection(t *testing.T) {
+	const width = 42
+	d := inspector{rows: []inspectorRow{{label: ".clientId IN [opentdf] (AND) → create, read", ref: "m"}}, indexed: map[string]bool{"m": true}}
+	lines, positions := d.render(width, 0)
+	require.Equal(t, []int{0}, positions)
+	require.Equal(t, []string{
+		selectedStyle.Render(fit("› .clientId IN [opentdf] (AND) → create,", width)),
+		selectedStyle.Render(fit("  read", width)),
+	}, lines)
+}
+
+func TestInspectorPreservesConditionUUIDLiterals(t *testing.T) {
+	m, _ := setupModel(t)
+	s := m.snapshot
+	const id = "aabbccdd-1234-1234-1234-123456789012"
+	const first = "11223344-aaaa-bbbb-cccc-111111111111"
+	const second = "11223344-aaaa-bbbb-cccc-222222222222"
+	s.Nodes["v"].Label = id
+	s.Nodes["c"] = &console.Node{Ref: "c", Kind: "condition", Label: id, Links: []string{"m"}, Details: []string{"Subject set 1, group 1 (AND)", ".clientId IN [" + first + ", " + second + "]"}}
+	s.Nodes["read"] = &console.Node{Ref: "read", Kind: "action", Label: "read", Links: []string{"m"}}
+	s.Nodes["m"].Links = []string{"v", "c", "read"}
+	s.Roots["condition"] = []string{"c"}
+	s.Roots["action"] = []string{"read"}
+	for _, ref := range []string{"v", "m", "c", "read"} {
+		m.goTo(ref, false)
+		lines, _ := m.detailsContent(200)
+		text := ansi.Strip(strings.Join(lines, "\n"))
+		require.Contains(t, text, "aabbccdd…", ref)
+		require.NotContains(t, text, id, ref)
+		require.Contains(t, text, ".clientId IN ["+first+", "+second+"] (AND)", ref)
+		require.NotContains(t, text, "11223344…", ref)
+		if ref == "c" {
+			require.Equal(t, 2, strings.Count(text, first), "overview and reverse mapping")
+		}
+	}
+}
+
+func TestInspectorPartialRelationshipHeadings(t *testing.T) {
+	m, _ := setupModel(t)
+	s := m.snapshot
+	s.Warnings = []string{"partial"}
+	s.Nodes["p"] = &console.Node{Ref: "p", Kind: "provider", Links: []string{"k"}}
+	s.Roots["provider"] = []string{"p"}
+	for _, tc := range []struct {
+		ref, title string
+		count      bool
+	}{
+		{"n", "Attributes", true}, {"a", "Values", true}, {"v", "Who Has Access", false}, {"k", "Policy Mappings", false}, {"m", "Value", false}, {"p", "Keys", false},
+	} {
+		m.goTo(tc.ref, false)
+		n := s.Nodes[tc.ref]
+		children, links := n.Children, n.Links
+		for _, count := range []string{"1", "0"} {
+			title := tc.title
+			if tc.count {
+				title += " (" + count + ")"
+			}
+			lines, _ := m.detailsContent(120)
+			text := ansi.Strip(strings.Join(lines, "\n"))
+			require.Contains(t, text, title+" (partial inventory)")
+			require.NotContains(t, text, "None")
+			if tc.ref == "n" {
+				require.Contains(t, text, "Assigned Keys (partial inventory)")
+			}
+			n.Children, n.Links = nil, nil
+		}
+		n.Children, n.Links = children, links
 	}
 }

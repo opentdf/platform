@@ -1,13 +1,19 @@
 package tui
 
 import (
-	"slices"
 	"strings"
 
 	"github.com/opentdf/platform/otdfctl/tui/console"
 )
 
-func overview(n *console.Node, parents []*console.Node) []string {
+func keyName(n *console.Node) string {
+	if n.KID != "" {
+		return safeText(n.KID)
+	}
+	return rowName(n)
+}
+
+func resourcePath(n *console.Node, parents []*console.Node) string {
 	var path []string
 	for _, p := range parents {
 		if p.Kind == "namespace" && strings.HasPrefix(rowName(n), rowName(p)+" / ") {
@@ -16,14 +22,22 @@ func overview(n *console.Node, parents []*console.Node) []string {
 		path = append(path, rowName(p))
 	}
 	name := rowName(n)
-	if n.Kind == "key" && n.KID != "" {
-		name = safeText(n.KID)
+	if n.Kind == "key" {
+		name = keyName(n)
 	}
-	lines := []string{strings.Join(append(path, name), " / ")}
+	return strings.Join(append(path, name), " / ")
+}
+
+func overview(n *console.Node, parents []*console.Node) []string {
+	name := rowName(n)
+	if n.Kind == "key" {
+		name = keyName(n)
+	}
+	lines := []string{resourcePath(n, parents)}
 	if n.FQN != "" {
 		lines = append(lines, "FQN  "+safeText(n.FQN))
 	}
-	if n.KASURI != "" && name != safeEndpoint(n.KASURI) && !slices.Contains(path, safeEndpoint(n.KASURI)) {
+	if n.KASURI != "" && name != safeEndpoint(n.KASURI) && (len(parents) == 0 || rowName(parents[0]) != safeEndpoint(n.KASURI)) {
 		lines = append(lines, "KAS  "+safeEndpoint(n.KASURI))
 	}
 	var meta []string
@@ -62,9 +76,12 @@ func overview(n *console.Node, parents []*console.Node) []string {
 	return lines
 }
 
-func (m *model) keyFallback() string {
-	for _, ref := range m.snapshot.Roots["key"] {
-		if k := m.snapshot.Nodes[ref]; k != nil && k.Base {
+func (d *inspector) keyFallback() string {
+	if len(d.snapshot.Warnings) > 0 {
+		return "Key inventory incomplete"
+	}
+	for _, ref := range d.snapshot.Roots["key"] {
+		if k := d.snapshot.Nodes[ref]; k != nil && k.Base {
 			return "None — uses base key"
 		}
 	}
@@ -107,7 +124,7 @@ func conditionSummary(c *console.Node) string {
 	}
 	flush()
 	if len(groups) == 0 {
-		return rowName(c)
+		return "Condition unavailable"
 	}
 	if len(groups) == 1 {
 		return strings.TrimPrefix(groups[0], title+": ")
@@ -115,64 +132,41 @@ func conditionSummary(c *console.Node) string {
 	return strings.Join(groups, " · ")
 }
 
-func (m *model) accessLines(n *console.Node, rows []relationship) []string {
-	nodes := m.snapshot.Nodes
-	// A local action name may have another meaning outside this mapping.
-	counts := make(map[string]int)
-	for _, node := range nodes {
-		if node != nil && node.Kind == "action" {
-			counts[localActionName(rowName(node))]++
+func (d *inspector) mappingSummary(mapping *console.Node, qualified bool) string {
+	if d.actions == nil {
+		d.actions = make(map[string]int)
+		for _, node := range d.snapshot.Nodes {
+			if node != nil && node.Kind == "action" {
+				d.actions[localActionName(rowName(node))]++
+			}
 		}
 	}
-	var lines []string
-	if n.Kind == "mapping" {
-		rows = []relationship{{ref: n.Ref}}
-	}
-	for _, r := range rows {
-		mapping := nodes[r.ref]
-		if mapping.Kind != "mapping" {
+	var value, condition *console.Node
+	var actions []string
+	for _, ref := range mapping.Links {
+		target := d.snapshot.Nodes[ref]
+		if target == nil {
 			continue
 		}
-		var value, condition *console.Node
-		var actions []string
-		for _, ref := range mapping.Links {
-			target := nodes[ref]
-			if target == nil {
-				continue
+		switch target.Kind {
+		case "value":
+			value = target
+		case "condition":
+			condition = target
+		case "action":
+			name := rowName(target)
+			if local := localActionName(name); target.NamespaceID == mapping.NamespaceID && d.actions[local] == 1 {
+				name = local
 			}
-			switch target.Kind {
-			case "value":
-				value = target
-			case "condition":
-				condition = target
-			case "action":
-				name := rowName(target)
-				if local := localActionName(name); target.NamespaceID == mapping.NamespaceID && counts[local] == 1 {
-					name = local
-				}
-				actions = append(actions, name)
-			}
+			actions = append(actions, shortIDs(name))
 		}
-		if len(actions) == 0 {
-			actions = append(actions, "Actions unavailable")
-		}
-		line := conditionSummary(condition) + " → " + strings.Join(actions, ", ")
-		if value != nil && value != n {
-			path := rowName(value)
-			if n.Kind != "attribute" {
-				if attr := nodes[value.Parent]; attr != nil {
-					path = rowName(attr) + " / " + path
-					if ns := nodes[attr.Parent]; ns != nil && ns != n {
-						path = rowName(ns) + " / " + path
-					}
-				}
-			}
-			line = path + ": " + line
-		}
-		lines = append(lines, line)
 	}
-	if len(lines) == 0 && n.Kind == "condition" {
-		return []string{conditionSummary(n)}
+	if len(actions) == 0 {
+		actions = append(actions, "Actions unavailable")
 	}
-	return lines
+	line := conditionSummary(condition) + " → " + strings.Join(actions, ", ")
+	if qualified && value != nil {
+		line = shortIDs(resourcePath(value, d.parents(value))) + ": " + line
+	}
+	return line
 }

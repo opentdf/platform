@@ -83,8 +83,6 @@ const (
 
 var domains = []string{"namespace", "mapping", "condition", "action", "kas", "provider", "tester", "audit"}
 var domainLabels = []string{"Policy Tree", "Subject Mappings", "Conditions", "Actions", "KAS & Keys", "Providers", "Access Tester", "Audit"}
-var createKinds = []string{"namespace", "attribute", "value", "mapping", "condition", "key"}
-var createLabels = []string{"Namespace", "Attribute", "Value", "Subject mapping", "Condition", "Key (select a key access server first)"}
 
 type model struct {
 	root                         context.Context
@@ -118,6 +116,8 @@ type model struct {
 	history                      []location
 	createIndex                  int
 	editor                       editor
+	editorOp                     string
+	editorReturn                 mode
 	editorID                     uint64
 	applying                     bool
 	decisionFields               [3]string
@@ -125,10 +125,7 @@ type model struct {
 	results                      []string
 	resultOffset                 int
 	modalOffset                  int
-	previewText                  string
-	previewControls              []string
-	previewWidth, previewOffset  int
-	previewSeen                  []bool
+	review                       previewReview
 	reloadRef                    string
 	selectionLost                bool
 }
@@ -185,7 +182,8 @@ func (m *model) reset(stop bool) {
 	m.snapshot = nil
 	m.loading = false
 	m.applying = false
-	m.editor = nil
+	m.editor, m.editorOp, m.editorReturn = nil, "", modeBrowse
+	m.createIndex = 0
 	m.editorID++
 	m.results = nil
 	m.transientNotice, m.priorNotice = "", ""
@@ -197,7 +195,7 @@ func (m *model) reset(stop bool) {
 	m.expanded = make(map[string]bool)
 	m.treeIndex, m.treeOffset, m.detailIndex, m.detailOffset = 0, 0, 0, 0
 	m.detailManual = false
-	m.previewText, m.previewControls, m.previewWidth, m.previewOffset, m.previewSeen = "", nil, 0, 0, nil
+	m.review = previewReview{}
 	m.reloadRef, m.selectionLost = "", false
 	if !stop {
 		m.ctx, m.cancel = context.WithCancel(m.root)
@@ -303,14 +301,12 @@ func (m *model) updateEditor(msg tea.Msg) tea.Cmd {
 	}
 	layout, confirming := m.confirmation()
 	allowed := !confirming || m.reviewComplete(layout)
-	previewText := m.previewText
+	previewText := m.review.text
 	cmd := m.editor.Update(msg)
 	if m.editor.Ready() {
 		_, nowConfirming := m.confirmation()
-		if !allowed || (nowConfirming && (!confirming || m.previewText != previewText)) {
-			m.editor = nil
-			m.editorID++
-			m.mode = modeBrowse
+		if !allowed || (nowConfirming && (!confirming || m.review.text != previewText)) {
+			m.closeEditor(modeBrowse)
 			m.status = "Confirmation canceled: review the entire preview first."
 			return nil
 		}
@@ -318,6 +314,14 @@ func (m *model) updateEditor(msg tea.Msg) tea.Cmd {
 	}
 	return wrapEditor(cmd, m.gen, m.editorID)
 }
+
+func (m *model) closeEditor(next mode) {
+	m.editor, m.editorOp, m.editorReturn = nil, "", modeBrowse
+	m.editorID++
+	m.mode, m.status, m.modalOffset = next, "", 0
+	m.review = previewReview{}
+}
+
 func (m *model) startEditor(op string) tea.Cmd {
 	if reason := m.writeBlock(); reason != "" {
 		m.operationNotice(reason)
@@ -342,11 +346,12 @@ func (m *model) startEditor(op string) tea.Cmd {
 		}
 		return nil
 	}
+	m.editorOp, m.editorReturn = op, m.mode
 	m.editor, m.mode, m.modalOffset = e, modeEditor, 0
-	m.previewText, m.previewControls, m.previewWidth, m.previewOffset, m.previewSeen = "", nil, 0, 0, nil
+	m.review = previewReview{}
 	m.editorID++
 	m.status = ""
-	size := e.Update(tea.WindowSizeMsg{Width: m.width, Height: max(1, m.height-4)})
+	size := e.Update(m.editorSize())
 	return wrapEditor(tea.Batch(size, e.Init()), m.gen, m.editorID)
 }
 
@@ -355,7 +360,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = max(1, v.Width), max(1, v.Height)
 		if m.mode == modeEditor {
-			return m, m.updateEditor(tea.WindowSizeMsg{Width: m.width, Height: max(1, m.height-4)})
+			return m, m.updateEditor(m.editorSize())
 		}
 		return m, nil
 	case profilesMsg:
@@ -460,7 +465,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if v.gen != m.gen || v.editorID != m.editorID || !m.applying {
 			return m, nil
 		}
-		m.applying, m.editor, m.mode = false, nil, modeBrowse
+		m.applying = false
+		m.closeEditor(modeBrowse)
 		if v.err != nil {
 			m.status = "Operation failed. Refresh to check the current inventory."
 			return m, m.reload()

@@ -243,14 +243,16 @@ func (m *model) View() string {
 			footer = "enter apply filter  esc cancel"
 		case modeHelp:
 			footer = "↑↓ scroll  esc close"
-		case modeCreate:
-			footer = "↑↓ choose type  enter continue  esc cancel"
 		case modeEditor:
-			footer = "Complete and confirm the form  ·  esc cancel  ·  ctrl+u/d scroll"
+			back := "esc cancel"
+			if m.editorReturn == modeCreate {
+				back = "esc back to chooser"
+			}
+			footer = back + "  ·  ctrl+u/d scroll"
 			if m.applying {
-				footer = "Operation in progress · profile switching is unavailable"
-			} else if _, confirming := m.confirmation(); confirming {
-				footer = "Ctrl+u/d, PgUp/PgDn: review preview · Esc cancel"
+				footer = "Operation in progress"
+			} else if layout, confirming := m.confirmation(); confirming {
+				footer = m.reviewFooter(layout, back)
 			}
 		case modeDecision:
 			footer = "tab next field  ctrl+s evaluate  esc back"
@@ -478,25 +480,8 @@ func (m *model) modalView(width, height int) []string {
 		lines = []string{accentStyle.Render("BROWSER LOGIN"), "", "Client ID (leave blank for default)", "  " + safeText(m.clientID) + "_", "", "Press Enter to open the browser sign-in flow."}
 	case modeHelp:
 		lines = m.helpLines(width)
-	case modeCreate:
-		lines = []string{accentStyle.Render("CREATE"), "", "Choose a resource type:", ""}
-		for i, name := range createLabels {
-			line := "  " + name
-			if i == m.createIndex {
-				line = selectedStyle.Render(fit("› "+name, width))
-				selected = len(lines)
-			}
-			lines = append(lines, line)
-		}
-	case modeEditor:
-		if m.applying {
-			lines = []string{accentStyle.Render("APPLYING"), "", "Please wait while the operation completes."}
-		} else if m.editor != nil {
-			if layout, confirming := m.confirmation(); confirming {
-				return m.confirmationView(width, height, layout)
-			}
-			lines = plainLines(m.editor.View())
-		}
+	case modeCreate, modeEditor:
+		return m.dialogView(width, height)
 	case modeDecision:
 		lines = []string{accentStyle.Render("TEST A DECISION"), "", "Username or email", "  " + safeText(m.decisionFields[0]), "", "Action name", "  " + safeText(m.decisionFields[1]), "", "Value FQNs (comma-separated)", "  " + safeText(m.decisionFields[2]), "", "Enter on the last field or Ctrl+S to evaluate."}
 		selected = 3 + m.decisionField*3
@@ -510,8 +495,6 @@ func (m *model) modalView(width, height int) []string {
 	switch m.mode {
 	case modeHelp:
 		offset = min(m.modalOffset, max(0, len(lines)-height))
-	case modeEditor:
-		offset = m.modalOffset
 	case modeResults:
 		offset = m.resultOffset
 	default:

@@ -9,6 +9,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/huh"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/opentdf/platform/otdfctl/pkg/handlers"
 	"github.com/opentdf/platform/otdfctl/tui/console"
 )
@@ -169,6 +170,11 @@ func TestKeyConfirmationThroughRealFormInput(t *testing.T) {
 				t.Fatal(err)
 			}
 			_ = e.Init()
+			size := tea.WindowSizeMsg{Width: 48, Height: 6}
+			if tc.operation == "rotate" {
+				size = tea.WindowSizeMsg{Width: 62, Height: 14}
+			}
+			e.Update(size)
 			for _, msg := range []tea.KeyMsg{
 				typeText("new-kid"), enter,
 				down, down, enter, // EC P-256
@@ -179,6 +185,13 @@ func TestKeyConfirmationThroughRealFormInput(t *testing.T) {
 			}
 			if !strings.Contains(e.PreviewText(), `New KID: "new-kid"`) || !strings.Contains(e.Controls(), prompt) || e.Ready() {
 				t.Fatalf("expected a separate KID confirmation for the reviewed key: %q", e.View())
+			}
+			// The replacement form must be sized before another resize arrives.
+			controls := e.Controls()
+			// Controls adds a help separator and the selected-action line.
+			wantHeight := max(10, size.Height) + 2
+			if lipgloss.Width(controls) != size.Width || lipgloss.Height(controls) != wantHeight || !strings.Contains(controls, "Apply this change?") {
+				t.Fatalf("expected %dx%d confirmation controls, got %q", size.Width, wantHeight, controls)
 			}
 			if tc.typed != "" {
 				drainForm(e, e.Update(typeText(tc.typed)))

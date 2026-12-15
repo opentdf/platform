@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/huh"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/opentdf/platform/lib/identifier"
 	"github.com/opentdf/platform/otdfctl/pkg/handlers"
 	"github.com/opentdf/platform/otdfctl/tui/console"
@@ -51,6 +52,64 @@ type policyPlan struct {
 	actionRefs                                                   []string
 }
 
+const globalOption = "Global (legacy deployments)"
+
+func inventoryLabel(n *console.Node) string {
+	label := n.Label
+	switch {
+	case (n.Kind == "value" || n.Kind == "attribute") && n.FQN != "":
+		label = strings.TrimPrefix(n.FQN, "https://")
+		label = strings.Replace(label, "/attr/", " / ", 1)
+		label = strings.Replace(label, "/value/", " / ", 1)
+	case label == "" || label == n.ID:
+		label = ansi.Truncate(n.ID, 9, "…")
+	case n.Kind == "condition":
+		if strings.HasSuffix(label, " / "+n.ID) {
+			label = strings.TrimSuffix(label, n.ID) + ansi.Truncate(n.ID, 9, "…")
+		} else {
+			label += " (" + ansi.Truncate(n.ID, 13, "…") + ")"
+		}
+	}
+	// Keep the leaf visible even on long qualified paths.
+	if width := ansi.StringWidth(label); width > 48 {
+		label = ansi.Truncate(label, 22, "…") + ansi.Cut(label, width-26, width)
+	}
+	return label
+}
+
+func inventorySelect(title string, nodes []*console.Node, dest *string, allowGlobal bool) *huh.Select[string] {
+	opts := make([]huh.Option[string], 0, len(nodes)+1)
+	counts := make(map[string]int, len(nodes))
+	if allowGlobal {
+		opts = append(opts, huh.NewOption(globalOption, ""))
+		counts[globalOption]++
+	}
+	start := len(opts)
+	for _, n := range nodes {
+		label := inventoryLabel(n)
+		counts[label]++
+		opts = append(opts, huh.NewOption(label, n.Ref))
+	}
+	// Reserve literal labels as well as generated ones, even when IDs share a prefix.
+	for i, n := range nodes {
+		opt := &opts[start+i]
+		if counts[opt.Key] > 1 {
+			id := n.ID
+			if width := ansi.StringWidth(id); width > 8 {
+				id = "…" + ansi.Cut(id, width-8, width)
+			}
+			key := opt.Key + " (" + id + ")"
+			for j := i + 1; counts[key] != 0; j++ {
+				key = fmt.Sprintf("%s (#%d)", opt.Key, j)
+			}
+			counts[key]++
+			opt.Key = key
+		}
+	}
+	// Height includes the title. Set it after Value to scroll to the default.
+	return huh.NewSelect[string]().Title(title).Options(opts...).Value(dest).Height(1 + min(3, len(opts)))
+}
+
 func newPolicyPlan(operation string, target *console.Node, s *console.Snapshot) (*policyPlan, error) {
 	if s == nil {
 		return nil, errInvalid
@@ -80,14 +139,6 @@ func newPolicyPlan(operation string, target *console.Node, s *console.Snapshot) 
 		if len(nodes) == 0 {
 			return errInvalid
 		}
-		opts := make([]huh.Option[string], 0, len(nodes))
-		for _, n := range nodes {
-			label := n.Label
-			if kind == "value" && n.FQN != "" {
-				label += " — " + n.FQN
-			}
-			opts = append(opts, huh.NewOption(fmt.Sprintf("%s (%s)", label, n.ID), n.Ref))
-		}
 		*dest = nodes[0].Ref
 		if target != nil && target.Kind == kind {
 			for _, n := range nodes {
@@ -97,7 +148,7 @@ func newPolicyPlan(operation string, target *console.Node, s *console.Snapshot) 
 				}
 			}
 		}
-		field := huh.NewSelect[string]().Title(title).Options(opts...).Value(dest)
+		field := inventorySelect(title, nodes, dest, false)
 		if operation == "create:mapping" && oneOf(kind, "value", "condition", "action") {
 			field.Validate(func(ref string) error {
 				n := p.node(ref, kind)
@@ -123,14 +174,12 @@ func newPolicyPlan(operation string, target *console.Node, s *console.Snapshot) 
 			}
 			return nodes[i].Label < nodes[j].Label
 		})
-		opts := []huh.Option[string]{huh.NewOption("Global (legacy deployments)", "")}
 		for _, n := range nodes {
-			opts = append(opts, huh.NewOption(fmt.Sprintf("%s (%s)", n.Label, n.ID), n.Ref))
 			if target != nil && target.Ref == n.Ref {
 				p.namespace = n.Ref
 			}
 		}
-		fields = append(fields, huh.NewSelect[string]().Title("Namespace").Options(opts...).Value(&p.namespace))
+		fields = append(fields, inventorySelect("Namespace", nodes, &p.namespace, true))
 	}
 	input := func(title string, dest *string) {
 		fields = append(fields, huh.NewInput().Title(title).Value(dest).Validate(func(value string) error {

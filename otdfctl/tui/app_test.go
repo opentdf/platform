@@ -232,9 +232,10 @@ func TestEditorConfirmationRoutingAndIncompleteInventory(t *testing.T) {
 	require.Equal(t, modeBrowse, m.mode)
 	chars(m, "c")
 	require.Equal(t, modeCreate, m.mode)
-	chars(m, "j")
 	key(m, tea.KeyEnter)
 	require.Equal(t, "create:attribute", op)
+	key(m, tea.KeyEsc)
+	require.Equal(t, modeCreate, m.mode)
 	key(m, tea.KeyEsc)
 	require.Equal(t, modeBrowse, m.mode)
 	require.Equal(t, 1, e.applied)
@@ -358,7 +359,10 @@ func TestRealEditorReachesExplicitConfirmation(t *testing.T) {
 		_, next := m.Update(msg)
 		dispatch(next, depth+1)
 	}
-	dispatch(m.startEditor("create:namespace"), 0)
+	chars(m, "n")
+	require.Equal(t, modeCreate, m.mode)
+	key(m, tea.KeyDown)
+	dispatch(key(m, tea.KeyEnter), 0)
 	dispatch(chars(m, "example.test"), 0)
 	dispatch(key(m, tea.KeyEnter), 0)
 	require.Equal(t, modeEditor, m.mode)
@@ -367,6 +371,16 @@ func TestRealEditorReachesExplicitConfirmation(t *testing.T) {
 	require.Contains(t, view, "Create namespace")
 	require.Contains(t, view, "example.test")
 	require.Contains(t, view, "Selected: Cancel")
+
+	// Even after previewing the change, Escape unwinds the chooser without writing.
+	key(m, tea.KeyEsc)
+	require.Equal(t, modeCreate, m.mode)
+	require.Nil(t, m.editor)
+	require.False(t, m.applying)
+	require.Equal(t, "namespace", m.createOptions()[m.createIndex].kind)
+	key(m, tea.KeyEsc)
+	require.Equal(t, modeBrowse, m.mode)
+	require.Equal(t, "n", m.selectedNode().Ref)
 }
 
 func TestEditorCommandsRemainGenerationScoped(t *testing.T) {
@@ -554,7 +568,7 @@ func TestDetailsLongIDScrollWithAndWithoutLinks(t *testing.T) {
 				}
 				key(m, tea.KeyEnter)
 				require.Equal(t, "n", m.selectedNode().Ref, "manual scrolling cleared the offscreen key")
-				key(m, tea.KeyDown)
+				selectRelationship(t, m, "k")
 				require.Contains(t, ansi.Strip(m.View()), "› Direct key")
 				key(m, tea.KeyEnter)
 				require.Equal(t, "k", m.selectedNode().Ref)
@@ -661,6 +675,25 @@ func TestConfirmationReviewOuterView(t *testing.T) {
 		require.Contains(t, seen.String(), fmt.Sprintf("Item-%02d", i))
 	}
 
+	// Buffered View calls alone cannot acknowledge a multi-page preview.
+	require.Nil(t, chars(m, "y"))
+	require.False(t, e.ready)
+	acknowledge := func() {
+		t.Helper()
+		for range 100 {
+			_ = m.View()
+			layout, ok := m.confirmation()
+			require.True(t, ok)
+			if m.reviewComplete(layout) {
+				return
+			}
+			key(m, tea.KeySpace)
+			require.False(t, e.ready)
+		}
+		t.Fatal("could not acknowledge all preview pages")
+	}
+	acknowledge()
+
 	// Tiny terminals fail closed and do not allow the confirmation to proceed.
 	m.Update(tea.WindowSizeMsg{Width: 35, Height: 8})
 	require.Contains(t, ansi.Strip(m.View()), "Resize")
@@ -671,11 +704,7 @@ func TestConfirmationReviewOuterView(t *testing.T) {
 	_ = m.View()
 	require.Nil(t, chars(m, "y"))
 	require.False(t, e.ready)
-	for range 100 {
-		_ = m.View()
-		key(m, tea.KeyCtrlD)
-	}
-	_ = m.View()
+	acknowledge()
 	key(m, tea.KeyRight)
 	// The selected action must be rendered before confirmation.
 	require.Nil(t, key(m, tea.KeyEnter))

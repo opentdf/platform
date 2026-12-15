@@ -10,8 +10,7 @@ command:
       required: true
     - name: algorithm
       shorthand: a
-      description: Algorithm for the new key (see table below for options).
-      required: true
+      description: Algorithm for the new key (see table below for options). Required for `local` mode; optional for modes that supply `--public-key-pem` (auto-detected by the platform when omitted).
     - name: mode
       shorthand: m
       description: Describes how the private key is managed (see table below for options).

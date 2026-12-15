@@ -10,8 +10,7 @@ command:
       required: true
     - name: algorithm
       shorthand: a
-      description: Algorithm for the key being imported (see table below for options).
-      required: true
+      description: Algorithm for the key being imported (see table below for options). Optional; auto-detected by the platform from `--public-key-pem` when omitted.
     - name: kas
       description: Specify the Key Access Server (KAS) where the key will be imported. The KAS can be identified by its ID, URI, or Name.
       required: true

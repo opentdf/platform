@@ -313,7 +313,43 @@ format_kas_name_as_uri() {
   KEY_ID=$(generate_key_id)
   run_otdfctl_key create --kas "${KAS_REGISTRY_ID}" --key-id "${KEY_ID}" --mode "local" --wrapping-key-id "wrapping-key-1" --wrapping-key "${WRAPPING_KEY}"
   assert_failure
-  assert_output --partial 'required flag(s) "algorithm" not set'
+  assert_output --partial "algorithm is required for mode local"
+}
+
+@test "kas-keys: create key (public_key mode, auto-detect algorithm)" {
+  KEY_ID=$(generate_key_id)
+  run_otdfctl_key create --kas "${KAS_REGISTRY_ID}" --key-id "${KEY_ID}" --mode "public_key" --public-key-pem "${PEM_B64_EC_P256}" --json
+  assert_success
+  assert_equal "$(echo "$output" | jq -r .kas_id)" "${KAS_REGISTRY_ID}"
+  assert_equal "$(echo "$output" | jq -r .key.key_id)" "${KEY_ID}"
+  assert_equal "$(echo "$output" | jq -r .key.key_algorithm)" "3" # ec:secp256r1
+  assert_equal "$(echo "$output" | jq -r .key.key_mode)" "4"      # public_key
+  assert_equal "$(echo "$output" | jq -r .key.public_key_ctx.pem)" "${PEM_B64_EC_P256}"
+}
+
+@test "kas-keys: create key (remote mode, auto-detect algorithm)" {
+  KEY_ID=$(generate_key_id)
+  run_otdfctl_key create --kas "${KAS_REGISTRY_ID}" --key-id "${KEY_ID}" --mode "remote" --public-key-pem "${PEM_B64}" --provider-config-id "${PC_ID}" --wrapping-key-id "wrapping-key-remote" --json
+  assert_success
+  assert_equal "$(echo "$output" | jq -r .key.key_algorithm)" "1" # rsa:2048
+  assert_equal "$(echo "$output" | jq -r .key.key_mode)" "3"      # remote
+}
+
+@test "kas-keys: create key (provider mode, auto-detect algorithm)" {
+  KEY_ID=$(generate_key_id)
+  WRAPPING_KEY_ID="wrapping-key-provider-autodetect"
+  run_otdfctl_key create --kas "${KAS_REGISTRY_ID}" --key-id "${KEY_ID}" --mode "provider" --provider-config-id "${PC_ID}" --wrapping-key-id "${WRAPPING_KEY_ID}" --public-key-pem "${PEM_B64_RSA_4096}" --private-key-pem "${PEM_B64}" --json
+  assert_success
+  assert_equal "$(echo "$output" | jq -r .key.key_algorithm)" "2" # rsa:4096
+  assert_equal "$(echo "$output" | jq -r .key.key_mode)" "2"      # provider
+}
+
+@test "kas-keys: create key (public_key mode, auto-detect invalid PEM fails)" {
+  KEY_ID=$(generate_key_id)
+  BAD_PEM_B64=$(printf 'not-a-valid-pem' | base64 | tr -d '\n')
+  run_otdfctl_key create --kas "${KAS_REGISTRY_ID}" --key-id "${KEY_ID}" --mode "public_key" --public-key-pem "${BAD_PEM_B64}"
+  assert_failure
+  assert_output --partial "unable to determine key algorithm from public key PEM"
 }
 
 @test "kas-keys: create key (missing mode)" {
@@ -1294,9 +1330,24 @@ format_kas_name_as_uri() {
 }
 
 @test "kas-keys: rotate key (missing algorithm)" {
-  run_otdfctl_key rotate --key "old-key-id" --key-id "new-key-id" --mode "public_key" --public-key-pem "${PEM_B64}"
+  run_otdfctl_key rotate --key "old-key-id" --key-id "new-key-id" --mode "local" --wrapping-key-id "wrapping-key-1" --wrapping-key "${WRAPPING_KEY}"
   assert_failure
-  assert_output --partial 'required flag(s) "algorithm" not set'
+  assert_output --partial "algorithm is required for mode local"
+}
+
+@test "kas-keys: rotate key (public_key mode, auto-detect algorithm)" {
+  OLD_KEY_ID=$(generate_key_id)
+  run_otdfctl_key create --kas "${KAS_REGISTRY_ID}" --key-id "${OLD_KEY_ID}" --algorithm "rsa:2048" --mode "public_key" --public-key-pem "${PEM_B64}" --json
+  assert_success
+  OLD_KEY_SYSTEM_ID=$(echo "$output" | jq -r .key.id)
+
+  NEW_KEY_ID=$(generate_key_id)
+  run_otdfctl_key rotate --key "${OLD_KEY_SYSTEM_ID}" --key-id "${NEW_KEY_ID}" --mode "public_key" --public-key-pem "${PEM_B64_EC_P256}" --json
+  assert_success
+  assert_equal "$(echo "$output" | jq -r .kas_key.key.key_id)" "${NEW_KEY_ID}"
+  assert_equal "$(echo "$output" | jq -r .kas_key.key.key_algorithm)" "3" # ec:secp256r1
+  assert_equal "$(echo "$output" | jq -r .kas_key.key.key_mode)" "4"      # public_key
+  assert_equal "$(echo "$output" | jq -r .rotated_resources.rotated_out_key.key.id)" "${OLD_KEY_SYSTEM_ID}"
 }
 
 @test "kas-keys: rotate key (missing mode)" {
@@ -1388,6 +1439,24 @@ format_kas_name_as_uri() {
   assert_equal "$(echo "$output" | jq -r .key.key_algorithm)" "1"
   assert_equal "$(echo "$output" | jq -r .key.key_mode)" "1"
   assert_equal "$(echo "$output" | jq -r .key.legacy)" "null"
+}
+
+@test "kas-keys: import key successful (auto-detect algorithm)" {
+  KEY_ID="imported-key-$(generate_key_id)"
+
+  run_otdfctl_key import --key-id "${KEY_ID}" \
+    --kas "${KAS_REGISTRY_ID}" \
+    --wrapping-key-id "test-wrapping-key" \
+    --wrapping-key "${WRAPPING_KEY}" \
+    --public-key-pem "${PEM_B64_EC_P256}" \
+    --private-key-pem "${PEM_B64}" \
+    --json
+  assert_success
+  assert_equal "$(echo "$output" | jq -r .key.key_id)" "${KEY_ID}"
+  assert_equal "$(echo "$output" | jq -r .kas_id)" "${KAS_REGISTRY_ID}"
+  assert_equal "$(echo "$output" | jq -r .key.public_key_ctx.pem)" "${PEM_B64_EC_P256}"
+  assert_equal "$(echo "$output" | jq -r .key.key_algorithm)" "3" # ec:secp256r1
+  assert_equal "$(echo "$output" | jq -r .key.key_mode)" "1"
 }
 
 

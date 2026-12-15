@@ -62,10 +62,15 @@ var (
 
 // AccessServiceClient is a client for the kas.AccessService service.
 type AccessServiceClient interface {
+	// Deprecated: Use attribute key mappings or the platform Base Key to select encryption keys.
+	// This endpoint will be removed in a future release.
+	//
+	// Deprecated: do not use.
 	PublicKey(context.Context, *kas.PublicKeyRequest) (*kas.PublicKeyResponse, error)
 	// Endpoint intended for gRPC Gateway's REST endpoint to provide v1 compatibility with older TDF clients
 	//
-	// This endpoint is not recommended for use in new applications, prefer the v2 endpoint ('PublicKey') instead.
+	// Deprecated: Use attribute key mappings or the platform Base Key to select encryption keys.
+	// This endpoint will be removed alongside PublicKey in a future release.
 	//
 	// buf:lint:ignore RPC_RESPONSE_STANDARD_NAME
 	//
@@ -82,10 +87,15 @@ func NewAccessServiceClient(client *connect.Client) AccessServiceClient {
 
 // AccessServiceHandler is an implementation of the kas.AccessService service.
 type AccessServiceHandler interface {
+	// Deprecated: Use attribute key mappings or the platform Base Key to select encryption keys.
+	// This endpoint will be removed in a future release.
+	//
+	// Deprecated: do not use.
 	PublicKey(context.Context, *kas.PublicKeyRequest) (*kas.PublicKeyResponse, error)
 	// Endpoint intended for gRPC Gateway's REST endpoint to provide v1 compatibility with older TDF clients
 	//
-	// This endpoint is not recommended for use in new applications, prefer the v2 endpoint ('PublicKey') instead.
+	// Deprecated: Use attribute key mappings or the platform Base Key to select encryption keys.
+	// This endpoint will be removed alongside PublicKey in a future release.
 	//
 	// buf:lint:ignore RPC_RESPONSE_STANDARD_NAME
 	//

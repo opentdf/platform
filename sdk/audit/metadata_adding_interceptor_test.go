@@ -49,6 +49,7 @@ func TestAddingAuditMetadataToOutgoingRequest(t *testing.T) {
 	ctx = context.WithValue(ctx, RequestIDContextKey, contextRequestID)
 	ctx = context.WithValue(ctx, ActorIDContextKey, "untrusted-actor")
 
+	//nolint:staticcheck // PublicKey remains supported during the deprecation period.
 	_, err := clientConnect.PublicKey(ctx, connect.NewRequest(&kas.PublicKeyRequest{}))
 	require.NoError(t, err)
 
@@ -61,6 +62,7 @@ func TestIsOKWithNoContextValues(t *testing.T) {
 	clientConnect, stopC := runConnectServer(&serverConnect)
 	defer stopC()
 
+	//nolint:staticcheck // PublicKey remains supported during the deprecation period.
 	_, err := clientConnect.PublicKey(t.Context(), connect.NewRequest(&kas.PublicKeyRequest{}))
 	if err != nil {
 		t.Fatalf("error making call: %v", err)

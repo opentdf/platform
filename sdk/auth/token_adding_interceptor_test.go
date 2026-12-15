@@ -97,6 +97,7 @@ func TestAddingTokensToOutgoingRequest_Connect(t *testing.T) {
 	serverConnect := FakeAccessServiceServerConnect{}
 	clientConnect, stopC := runConnectServer(&serverConnect, oo)
 	defer stopC()
+	//nolint:staticcheck // PublicKey remains supported during the deprecation period.
 	_, err := clientConnect.PublicKey(t.Context(), connect.NewRequest(&kas.PublicKeyRequest{}))
 	require.NoError(t, err, "error making call")
 
@@ -115,6 +116,7 @@ func TestAddingTokensToOutgoingRequest_Connect_BearerToken(t *testing.T) {
 	clientConnect, stopC := runConnectServer(&serverConnect, interceptor)
 	defer stopC()
 
+	//nolint:staticcheck // PublicKey remains supported during the deprecation period.
 	_, err := clientConnect.PublicKey(t.Context(), connect.NewRequest(&kas.PublicKeyRequest{}))
 	require.NoError(t, err, "error making call")
 
@@ -165,6 +167,7 @@ func TestAddingTokensToOutgoingRequest_Connect_UsesAtomicCredential(t *testing.T
 			clientConnect, stopC := runConnectServer(&serverConnect, interceptor)
 			defer stopC()
 
+			//nolint:staticcheck // PublicKey remains supported during the deprecation period.
 			_, err := clientConnect.PublicKey(t.Context(), connect.NewRequest(&kas.PublicKeyRequest{}))
 			require.NoError(t, err)
 
@@ -189,6 +192,7 @@ func Test_InvalidCredentials_DoesNotSendMessage_Connect(t *testing.T) {
 	clientConnect, stopC := runConnectServer(&serverConnect, oo)
 	defer stopC()
 
+	//nolint:staticcheck // PublicKey remains supported during the deprecation period.
 	_, err := clientConnect.PublicKey(t.Context(), connect.NewRequest(&kas.PublicKeyRequest{}))
 	require.Error(t, err, "should not have sent message because the token source returned an error")
 }

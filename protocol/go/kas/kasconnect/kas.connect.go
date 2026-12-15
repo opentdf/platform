@@ -45,10 +45,15 @@ const (
 
 // AccessServiceClient is a client for the kas.AccessService service.
 type AccessServiceClient interface {
+	// Deprecated: Use attribute key mappings or the platform Base Key to select encryption keys.
+	// This endpoint will be removed in a future release.
+	//
+	// Deprecated: do not use.
 	PublicKey(context.Context, *connect.Request[kas.PublicKeyRequest]) (*connect.Response[kas.PublicKeyResponse], error)
 	// Endpoint intended for gRPC Gateway's REST endpoint to provide v1 compatibility with older TDF clients
 	//
-	// This endpoint is not recommended for use in new applications, prefer the v2 endpoint ('PublicKey') instead.
+	// Deprecated: Use attribute key mappings or the platform Base Key to select encryption keys.
+	// This endpoint will be removed alongside PublicKey in a future release.
 	//
 	// buf:lint:ignore RPC_RESPONSE_STANDARD_NAME
 	//
@@ -99,6 +104,8 @@ type accessServiceClient struct {
 }
 
 // PublicKey calls kas.AccessService.PublicKey.
+//
+// Deprecated: do not use.
 func (c *accessServiceClient) PublicKey(ctx context.Context, req *connect.Request[kas.PublicKeyRequest]) (*connect.Response[kas.PublicKeyResponse], error) {
 	return c.publicKey.CallUnary(ctx, req)
 }
@@ -117,10 +124,15 @@ func (c *accessServiceClient) Rewrap(ctx context.Context, req *connect.Request[k
 
 // AccessServiceHandler is an implementation of the kas.AccessService service.
 type AccessServiceHandler interface {
+	// Deprecated: Use attribute key mappings or the platform Base Key to select encryption keys.
+	// This endpoint will be removed in a future release.
+	//
+	// Deprecated: do not use.
 	PublicKey(context.Context, *connect.Request[kas.PublicKeyRequest]) (*connect.Response[kas.PublicKeyResponse], error)
 	// Endpoint intended for gRPC Gateway's REST endpoint to provide v1 compatibility with older TDF clients
 	//
-	// This endpoint is not recommended for use in new applications, prefer the v2 endpoint ('PublicKey') instead.
+	// Deprecated: Use attribute key mappings or the platform Base Key to select encryption keys.
+	// This endpoint will be removed alongside PublicKey in a future release.
 	//
 	// buf:lint:ignore RPC_RESPONSE_STANDARD_NAME
 	//

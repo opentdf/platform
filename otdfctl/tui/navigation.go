@@ -9,6 +9,50 @@ import (
 	"github.com/opentdf/platform/otdfctl/tui/console"
 )
 
+var viewGroups = [][]string{
+	{"namespace"},
+	{"kas", "provider"},
+	{"mapping", "condition", "action"},
+	{"tester"},
+	{"audit"},
+}
+
+func (m *model) viewIndex() int {
+	for i, group := range viewGroups {
+		if slices.Contains(group, domains[m.domain]) {
+			return i
+		}
+	}
+	return 0
+}
+
+func (m *model) switchView(key string) {
+	view := m.viewIndex()
+	sub := 0
+	switch key {
+	case "[":
+		view = (view + len(viewGroups) - 1) % len(viewGroups)
+	case "]":
+		view = (view + 1) % len(viewGroups)
+	case "{", "}":
+		group := viewGroups[view]
+		if len(group) == 1 {
+			return
+		}
+		step := 1
+		if key == "{" {
+			step = -1
+		}
+		sub = (slices.Index(group, domains[m.domain]) + step + len(group)) % len(group)
+	default:
+		view = int(key[0] - '1')
+	}
+	if next := domainForKind(viewGroups[view][sub]); next != m.domain {
+		m.changeDomain(next)
+	}
+	m.setFocus(focusTree)
+}
+
 type treeRow struct {
 	ref         string
 	depth       int
@@ -324,7 +368,7 @@ func (m *model) handleKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "up", "k", "pgup":
 			m.modalOffset = max(0, m.modalOffset-1)
 		case "down", "j", "pgdown":
-			m.modalOffset = min(17, m.modalOffset+1)
+			m.modalOffset = min(m.helpLimit(), m.modalOffset+1)
 		}
 	case modeCreate:
 		switch k {
@@ -462,10 +506,22 @@ func (m *model) handleKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, m.startEditor("rotate")
 		case "t":
 			m.openTester()
-		case "tab":
-			m.setFocus((m.focus + 1) % 3)
-		case "shift+tab":
-			m.setFocus((m.focus + 2) % 3)
+		case "y", "Y":
+			m.copySelection(k == "Y")
+		case "1", "2", "3", "4", "5", "[", "]", "{", "}":
+			m.switchView(k)
+		case "tab", "shift+tab":
+			if m.focus == focusTree {
+				m.setFocus(focusDetails)
+			} else {
+				m.setFocus(focusTree)
+			}
+		case "esc":
+			if m.focus == focusDetails {
+				m.setFocus(focusTree)
+			} else {
+				m.goBack()
+			}
 		case "backspace":
 			m.goBack()
 		case "up", "k":
@@ -473,9 +529,9 @@ func (m *model) handleKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "down", "j":
 			m.moveSelection(1)
 		case "pgup":
-			m.moveSelection(-max(1, m.height-6))
+			m.moveSelection(-m.pageStep())
 		case "pgdown":
-			m.moveSelection(max(1, m.height-6))
+			m.moveSelection(m.pageStep())
 		case "ctrl+u":
 			if m.focus == focusDetails {
 				m.clearOperationNotice()
@@ -486,44 +542,86 @@ func (m *model) handleKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.clearOperationNotice()
 				m.scrollDetails(1)
 			}
-		case "left":
-			m.clearOperationNotice()
-			if m.focus == focusTree {
-				if row, ok := m.selectedBranch(); ok && row.open {
-					m.expanded[row.ref] = false
-					m.clampSelection()
-				} else {
-					m.goBack()
-				}
-			} else {
-				m.setFocus((m.focus + 2) % 3)
-			}
-		case "right", "enter":
-			m.clearOperationNotice()
-			if k == "enter" && domains[m.domain] == "tester" && m.focus != focusDetails {
-				m.openTester()
-				break
-			}
-			switch m.focus {
-			case focusDomains:
-				m.setFocus(focusTree)
-			case focusTree:
-				if row, ok := m.selectedBranch(); ok {
-					m.expanded[row.ref] = !row.open
-					m.clampSelection()
-				} else {
-					m.setFocus(focusDetails)
-				}
-			case focusDetails:
-				links := m.links()
-				if m.detailIndex >= 0 && m.detailIndex < len(links) {
-					m.goTo(links[m.detailIndex], true)
-				}
-			}
+		case "left", "h":
+			m.navigateLeft()
+		case "right", "l", "enter":
+			m.navigateRight(k == "enter")
 		}
 	}
 	return m, nil
 }
+
+func (m *model) copySelection(fqn bool) {
+	if m.loading {
+		return
+	}
+	n := m.selectedNode()
+	if n == nil || m.selectionLost {
+		m.operationNotice("Select an item to copy.")
+		return
+	}
+	label, text := "ID", n.ID
+	if fqn {
+		label, text = "FQN", n.FQN
+	}
+	text = safeText(text)
+	switch {
+	case strings.TrimSpace(text) == "":
+		m.operationNotice("No " + label + " available for this item.")
+	case m.deps.copyText == nil || m.deps.copyText(text) != nil:
+		m.operationNotice("Could not copy " + label + " to the clipboard.")
+	default:
+		m.operationNotice("Copied " + label + " to the clipboard.")
+	}
+}
+
+func (m *model) navigateLeft() {
+	m.clearOperationNotice()
+	if m.focus == focusDetails {
+		m.setFocus(focusTree)
+		return
+	}
+	row, branch := m.selectedBranch()
+	if branch && row.open {
+		m.expanded[row.ref] = false
+		m.clampSelection()
+	} else if row.depth > 0 {
+		rows := m.rows()
+		for i := m.treeIndex - 1; i >= 0; i-- {
+			if rows[i].depth < row.depth {
+				m.moveSelection(i - m.treeIndex)
+				break
+			}
+		}
+	} else {
+		m.goBack()
+	}
+}
+
+func (m *model) navigateRight(enter bool) {
+	m.clearOperationNotice()
+	if m.focus == focusDetails {
+		links := m.links()
+		if m.detailIndex >= 0 && m.detailIndex < len(links) {
+			m.goTo(links[m.detailIndex], true)
+		}
+		return
+	}
+	if enter && domains[m.domain] == "tester" {
+		m.openTester()
+		return
+	}
+	row, branch := m.selectedBranch()
+	if !branch {
+		m.setFocus(focusDetails)
+	} else if enter || !row.open {
+		m.expanded[row.ref] = !row.open
+		m.clampSelection()
+	} else if rows := m.rows(); m.treeIndex+1 < len(rows) && rows[m.treeIndex+1].depth > row.depth {
+		m.moveSelection(1)
+	}
+}
+
 func (m *model) selectedBranch() (treeRow, bool) {
 	rows := m.rows()
 	if m.treeIndex < 0 || m.treeIndex >= len(rows) {
@@ -536,10 +634,6 @@ func (m *model) selectedBranch() (treeRow, bool) {
 func (m *model) moveSelection(delta int) {
 	m.clearOperationNotice()
 	switch m.focus {
-	case focusDomains:
-		if next := clamp(m.domain+delta, 0, len(domains)-1); next != m.domain {
-			m.changeDomain(next)
-		}
 	case focusTree:
 		count := len(m.rows())
 		m.treeIndex = clamp(m.treeIndex+delta, 0, max(0, count-1))

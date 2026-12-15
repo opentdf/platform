@@ -23,35 +23,44 @@ func TestPolicyRowSummaries(t *testing.T) {
 	nodes["k"].Base = true
 	nodes["k"].Details = []string{"Algorithm: ALGORITHM_RSA_2048", "SECRET"}
 	nodes["k"].Links = []string{"p", "n", "v"}
-	for ref, want := range map[string]string{
-		"n": "Engineering  1 attr · 1 key",
-		"a": "Clearance [HIERARCHY] ○ inactive  1 value · 1 subj · 0 keys",
-		"v": "Secret  1 subj · 1 key",
-		"m": "Engineering/Clearance/Secret ← Staff [global / read]",
-		"c": "Staff  1 mapping · dynamic use",
-		"p": "Remote  1 key",
-		"k": "kid RSA_2048 [BASE] ○ rotated  2 maps",
+	for ref, want := range map[string][]string{
+		"n": {"Engineering", "1 attr · 1 key"}, "a": {"Clearance inactive", "HIERARCHY", "1 value · 1 subj · 0 keys"}, "v": {"Secret", "1 subj · 1 key"}, "m": {"Engineering/Clearance/Secret ← Staff [global / read]"}, "c": {"Staff", "1 mapping · dynamic use"}, "p": {"Remote", "1 key"}, "k": {"kid [BASE] rotated", "RSA_2048", "2"},
 	} {
-		require.Equal(t, want, m.rowLabel(nodes[ref]), ref)
+		m.domain = domainForKind(nodes[ref].Kind)
+		cols, _ := columnsFor(domains[m.domain], 100)
+		line := ansi.Strip(m.treeLine(cols, treeRow{ref: ref}, false))
+		for _, part := range want {
+			require.Contains(t, line, part, ref)
+		}
+		require.NotContains(t, line, "SECRET")
 	}
-	kas := &console.Node{Kind: "kas", Label: "https://user:SECRET@kas.test/path?token=SECRET", Children: []string{"k"}}
-	require.Equal(t, "https://kas.test  1 key", m.rowLabel(kas))
+	nodes["kas"] = &console.Node{Kind: "kas", Label: "https://user:SECRET@kas.test/path?token=SECRET", Children: []string{"k"}}
+	cols, _ := columnsFor("kas", 100)
+	require.Contains(t, ansi.Strip(m.treeLine(cols, treeRow{ref: "kas"}, false)), "https://kas.test  1 key")
 }
 
-func TestGroupedSidebarAndCompactFocus(t *testing.T) {
+func TestViewBarAndCompactFocus(t *testing.T) {
 	m, _ := setupModel(t)
-	m.width, m.height, m.focus = 132, 24, focusDomains
+	m.width, m.height = 132, 24
 	view := ansi.Strip(m.View())
-	for _, want := range []string{"● NAVIGATION", "POLICY TREE [2 shown]", "› Policy Tree", "Subject Mappings", "KEY MANAGEMENT", "KAS & Keys", "TOOLS", "Access Tester", "Audit", "[1]", "[enter] Browse"} {
+	for _, want := range []string{"OPEN TDF", "[p] Profiles", "[1] Policy", "[2] Keys", "[3] Mappings", "[4] Access Test", "[5] Audit", "NAME", "RULE", "SUMMARY"} {
 		require.Contains(t, view, want)
 	}
-	require.Equal(t, 3, strings.Count(view, "╭"))
+	require.NotContains(t, view, "NAVIGATION")
+	require.Equal(t, 2, strings.Count(view, "╭"))
+	require.Equal(t, 1, strings.Count(view, "[n] New"))
+	chars(m, "2")
+	view = ansi.Strip(m.View())
+	for _, want := range []string{"KAS & Keys", "Providers", "KAS / KEY ID", "ALG", "MODE", "MAPS"} {
+		require.Contains(t, view, want)
+	}
+	chars(m, "3")
+	view = ansi.Strip(m.View())
+	for _, want := range []string{"Subject Mappings", "Conditions", "Actions"} {
+		require.Contains(t, view, want)
+	}
 	m.width, m.height = 38, 8
-	m.changeDomain(domainForKind("audit"))
-	require.Contains(t, ansi.Strip(m.View()), "› Audit")
-	m.changeDomain(domainForKind("tester"))
-	require.Contains(t, ansi.Strip(m.View()), "[enter] Test access")
-	m.focus = focusTree
+	chars(m, "4")
 	view = ansi.Strip(m.View())
 	require.Contains(t, view, "Press Enter to test access.")
 	require.NotContains(t, view, "NAVIGATION")
@@ -61,8 +70,8 @@ func TestGroupedSidebarAndCompactFocus(t *testing.T) {
 func TestBrowseFrameSizesAndHelp(t *testing.T) {
 	m, _ := setupModel(t)
 	m.snapshot.Nodes["n"].Label = strings.Repeat("界", 60)
-	for _, width := range []int{1, 20, 89, 90, 120} {
-		for _, f := range []focus{focusDomains, focusTree, focusDetails} {
+	for _, width := range []int{1, 20, 89, 90, 100, 120, 140} {
+		for _, f := range []focus{focusTree, focusDetails} {
 			m.width, m.height, m.focus = width, 12, f
 			lines := strings.Split(m.View(), "\n")
 			require.Len(t, lines, m.height)
@@ -85,7 +94,8 @@ func TestTreeSelectionAndCompactMapping(t *testing.T) {
 	m.width, m.height = 100, 20
 	nodes := m.snapshot.Nodes
 	nodes["n"].Status = "active"
-	require.Contains(t, ansi.Strip(m.View()), "›▾ Engineering ● active")
+	require.Contains(t, ansi.Strip(m.View()), "›▾ Engineering")
+	require.NotContains(t, ansi.Strip(m.View()), "● active")
 	m.treeIndex = 1
 	view := ansi.Strip(m.View())
 	require.NotContains(t, view, "›▾ Engineering")
@@ -97,14 +107,14 @@ func TestTreeSelectionAndCompactMapping(t *testing.T) {
 	nodes["m"].Links = []string{"v", "c", "read"}
 	m.changeDomain(domainForKind("mapping"))
 	require.Contains(t, ansi.Strip(m.View()), "Clearance/Secret ← d73c58a6… [read]")
-	require.Equal(t, "Engineering/Clearance/Secret ← Engineering / "+id+" [global / read]", m.rowLabel(nodes["m"]))
+	require.NotContains(t, ansi.Strip(m.View()), id)
 }
 
 func TestFooterKeepsWholeHints(t *testing.T) {
 	m, _ := setupModel(t)
 	m.width, m.height = 24, 12
 	lines := strings.Split(ansi.Strip(m.View()), "\n")
-	require.Equal(t, "[n] New  [e] Edit", strings.TrimSpace(lines[len(lines)-2]))
+	require.NotContains(t, lines[len(lines)-2], "[n]")
 	require.Equal(t, "[enter] Collapse", strings.TrimSpace(lines[len(lines)-1]))
 }
 
@@ -121,7 +131,7 @@ func TestMappingActionScopeAcrossMappings(t *testing.T) {
 	mapping.Links = []string{"v", "c", "local"}
 	require.Contains(t, mappingRow(mapping, nodes, 40), "[Engineering / read]")
 	mapping.Links = []string{"v", "c", "global", "local", "write"}
-	require.Contains(t, m.rowLabel(mapping), "[global / read, Engineering / read, Engineering / write]")
+	require.Contains(t, mappingRow(mapping, nodes, 100), "[global / read, Engineering / read, Engineering / write]")
 	compact := mappingRow(mapping, nodes, 65)
 	require.Contains(t, compact, "[global / read, Engineering / read, write]")
 	require.LessOrEqual(t, ansi.StringWidth(compact), 65)
@@ -131,7 +141,7 @@ func TestTesterExplainsUnavailableInventory(t *testing.T) {
 	m, _ := setupModel(t)
 	m.changeDomain(domainForKind("tester"))
 	m.width, m.height, m.status = 60, 14, ""
-	for _, f := range []focus{focusDomains, focusTree} {
+	for _, f := range []focus{focusTree, focusDetails} {
 		m.focus = f
 		m.snapshot, m.loading = fixture(), true
 		view := ansi.Strip(m.View())

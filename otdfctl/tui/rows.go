@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
@@ -47,17 +48,33 @@ func rowCount(count int, unit string) string {
 	return fmt.Sprintf("%d %s", count, unit)
 }
 
-func (m *model) rowLabel(n *console.Node) string {
-	if n == nil {
-		return ""
+type rowFields struct {
+	name, rule, algorithm, mode, status, maps string
+	meta                                      []string
+}
+
+func treeAlgorithm(raw string) string {
+	alg := strings.TrimPrefix(raw, "ALGORITHM_")
+	switch alg {
+	case "EC_SECP256R1", "EC_P256":
+		return "EC P-256"
+	case "EC_SECP384R1", "EC_P384":
+		return "EC P-384"
+	case "EC_SECP521R1", "EC_P521":
+		return "EC P-521"
+	default:
+		return alg
 	}
+}
+
+func (m *model) describeRow(n *console.Node) rowFields {
 	var nodes map[string]*console.Node
 	if m.snapshot != nil {
 		nodes = m.snapshot.Nodes
 	}
-	name := rowName(n)
-	if n.Kind == "mapping" {
-		return mappingRow(n, nodes, 0)
+	f := rowFields{name: rowName(n)}
+	if n.Status == "rotated" || n.Status == "inactive" {
+		f.status = n.Status
 	}
 	counts := make(map[string]int)
 	for _, ref := range n.Links {
@@ -72,7 +89,7 @@ func (m *model) rowLabel(n *console.Node) string {
 		meta = append(meta, rowCount(len(n.Children), "attr"), keys)
 	case "attribute":
 		if rule := rowField(n, "Rule:"); rule != "" {
-			name += " [" + strings.ToUpper(rule) + "]"
+			f.rule = strings.ToUpper(rule)
 		}
 		subjects := counts["mapping"]
 		for _, ref := range n.Children {
@@ -91,15 +108,16 @@ func (m *model) rowLabel(n *console.Node) string {
 		meta = append(meta, rowCount(len(n.Children), "key"))
 	case "key":
 		if kid := safeText(n.KID); kid != "" {
-			name = kid
+			f.name = kid
 		}
-		if alg := strings.TrimPrefix(rowField(n, "Algorithm:"), "ALGORITHM_"); alg != "" {
-			name += " " + alg
+		f.algorithm = treeAlgorithm(rowField(n, "Algorithm:"))
+		f.mode = strings.TrimPrefix(safeText(n.KeyMode), "KEY_MODE_")
+		if f.mode == "" {
+			f.mode = strings.TrimPrefix(rowField(n, "Mode:"), "KEY_MODE_")
 		}
-		if n.Base {
-			name += " [BASE]"
-		}
-		meta = append(meta, rowCount(counts["namespace"]+counts["attribute"]+counts["value"], "map"))
+		assignments := counts["namespace"] + counts["attribute"] + counts["value"]
+		f.maps = strconv.Itoa(assignments)
+		meta = append(meta, rowCount(assignments, "map"))
 	case "condition", "action":
 		meta = append(meta, rowCount(counts["mapping"], "mapping"))
 		if n.DynamicUse {
@@ -108,20 +126,8 @@ func (m *model) rowLabel(n *console.Node) string {
 	case "provider":
 		meta = append(meta, keys)
 	}
-	if status := safeText(n.Status); status != "" {
-		switch status {
-		case "active":
-			name += " ● active"
-		case "rotated", "inactive":
-			name += " ○ " + status
-		default:
-			name += " " + status
-		}
-	}
-	if len(meta) == 0 {
-		return name
-	}
-	return name + "  " + strings.Join(meta, " · ")
+	f.meta = meta
+	return f
 }
 
 func mappingRow(n *console.Node, nodes map[string]*console.Node, width int) string {
@@ -158,10 +164,14 @@ func mappingRow(n *console.Node, nodes map[string]*console.Node, width int) stri
 		suffix = " [" + strings.Join(actions, ", ") + "]"
 	}
 	full := path + " ← " + cond + suffix
-	// The drawer wraps full labels. Compact only single-line tree rows, keeping
+	// Preserve full labels for unbounded output. For single-line tree rows, keep
 	// the action list visible even when the condition is a qualified UUID.
-	if width <= 0 || ansi.StringWidth(full) <= width {
+	if width <= 0 {
 		return full
+	}
+	path, cond = shortIDs(path), shortIDs(cond)
+	if ansi.StringWidth(full) <= width {
+		return shortIDs(full)
 	}
 	if len(actions) > 0 {
 		// Two mappings may refer to different scopes of the same action.
@@ -177,8 +187,9 @@ func mappingRow(n *console.Node, nodes map[string]*console.Node, width int) stri
 				actions[i] = local
 			}
 		}
-		suffix = " [" + strings.Join(actions, ", ") + "]"
+		suffix = shortIDs(" [" + strings.Join(actions, ", ") + "]")
 	}
+	scope = shortIDs(scope)
 	if scope != "" {
 		cond = strings.TrimPrefix(cond, scope+" / ")
 	}
@@ -187,7 +198,7 @@ func mappingRow(n *console.Node, nodes map[string]*console.Node, width int) stri
 		return path + " ← " + cond + suffix
 	}
 	if available < 4 {
-		return full
+		return ansi.Truncate(path+" ← "+cond+suffix, width, "…")
 	}
 	cond = ansi.Truncate(cond, min(9, available/2), "…")
 	if scope != "" && ansi.StringWidth(path+cond) > available {

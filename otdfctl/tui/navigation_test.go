@@ -1,7 +1,9 @@
 package tui
 
 import (
+	"errors"
 	"slices"
+	"strconv"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -82,13 +84,10 @@ func TestOrphansAndFilteredHistory(t *testing.T) {
 func TestTesterEnterAndEditorAliases(t *testing.T) {
 	m, _ := setupModel(t)
 	m.changeDomain(domainForKind("tester"))
-	for _, pane := range []focus{focusDomains, focusTree} {
-		m.focus = pane
-		key(m, tea.KeyEnter)
-		require.Equal(t, modeDecision, m.mode)
-		key(m, tea.KeyEsc)
-		require.Equal(t, modeBrowse, m.mode)
-	}
+	key(m, tea.KeyEnter)
+	require.Equal(t, modeDecision, m.mode)
+	key(m, tea.KeyEsc)
+	require.Equal(t, modeBrowse, m.mode)
 	m.goTo("a", false)
 	chars(m, "n")
 	require.Equal(t, modeCreate, m.mode)
@@ -139,7 +138,7 @@ func TestActionHintsFollowInventory(t *testing.T) {
 	require.Empty(t, m.actionHints())
 }
 
-func TestSidebarBoundaryPreservesLostSelection(t *testing.T) {
+func TestViewReselectionPreservesLostSelection(t *testing.T) {
 	m, _ := setupModel(t)
 	m.snapshot.Nodes["old"] = &console.Node{Ref: "old", Kind: "namespace", ID: "old-id"}
 	m.snapshot.Roots["namespace"] = append(m.snapshot.Roots["namespace"], "old")
@@ -147,9 +146,11 @@ func TestSidebarBoundaryPreservesLostSelection(t *testing.T) {
 	run(t, m, m.reload())
 	require.True(t, m.selectionLost)
 	key(m, tea.KeyShiftTab)
-	require.Equal(t, focusDomains, m.focus)
+	require.Equal(t, focusDetails, m.focus)
 	key(m, tea.KeyUp)
 	key(m, tea.KeyPgUp)
+	chars(m, "1")
+	require.Equal(t, focusTree, m.focus)
 	require.True(t, m.selectionLost)
 	require.Nil(t, m.selectedNode())
 	chars(m, "n")
@@ -232,17 +233,12 @@ func TestOperationNoticeClearsWithoutLosingPersistentStatus(t *testing.T) {
 }
 
 func TestKeyboardEntryDoesNotFollowHiddenDetailLink(t *testing.T) {
-	for _, tc := range []struct {
-		pane    focus
-		binding tea.KeyType
-	}{
-		{focusTree, tea.KeyTab}, {focusDomains, tea.KeyShiftTab}, {focusDomains, tea.KeyLeft}, {focusTree, tea.KeyEnter}, {focusTree, tea.KeyRight},
-	} {
+	for _, binding := range []tea.KeyType{tea.KeyTab, tea.KeyShiftTab, tea.KeyEnter, tea.KeyRight} {
 		m, _ := setupModel(t)
 		m.goTo("v", false)
-		m.width, m.height, m.focus = 30, 8, tc.pane
+		m.width, m.height = 30, 8
 		m.detailIndex, m.detailOffset = 1, 3
-		key(m, tc.binding)
+		key(m, binding)
 		require.Equal(t, focusDetails, m.focus)
 		require.True(t, m.detailManual)
 		require.Zero(t, m.detailOffset)
@@ -257,4 +253,160 @@ func TestKeyboardEntryDoesNotFollowHiddenDetailLink(t *testing.T) {
 		key(m, tea.KeyEnter)
 		require.Equal(t, first, m.selectedNode().Ref)
 	}
+}
+
+func TestGroupedViewShortcuts(t *testing.T) {
+	m, _ := setupModel(t)
+	key(m, tea.KeyTab)
+	for _, tc := range []struct {
+		key, domain string
+		view        int
+	}{
+		{"[", "audit", 4}, {"]", "namespace", 0}, {"2", "kas", 1},
+		{"{", "provider", 1}, {"}", "kas", 1}, {"]", "mapping", 2},
+		{"}", "condition", 2}, {"}", "action", 2}, {"}", "mapping", 2},
+		{"{", "action", 2}, {"4", "tester", 3}, {"5", "audit", 4},
+		{"3", "mapping", 2}, {"1", "namespace", 0},
+	} {
+		chars(m, tc.key)
+		require.Equal(t, tc.domain, domains[m.domain])
+		require.Equal(t, tc.view, m.viewIndex())
+		require.Equal(t, focusTree, m.focus)
+	}
+	chars(m, "/")
+	chars(m, "2")
+	chars(m, "}")
+	require.Equal(t, "2}", m.searchDraft)
+	key(m, tea.KeyEsc)
+	require.Equal(t, 0, m.viewIndex())
+}
+
+func TestDirectionalTreeAndInspectorNavigation(t *testing.T) {
+	m, _ := setupModel(t)
+	chars(m, "l")
+	require.Equal(t, "a", m.selectedNode().Ref)
+	chars(m, "l")
+	require.Len(t, m.rows(), 3)
+	key(m, tea.KeyRight)
+	require.Equal(t, "v", m.selectedNode().Ref)
+	chars(m, "l")
+	require.Equal(t, focusDetails, m.focus)
+	key(m, tea.KeyEsc)
+	require.Equal(t, focusTree, m.focus)
+	for _, binding := range []tea.KeyType{tea.KeyTab, tea.KeyShiftTab} {
+		key(m, binding)
+		require.Equal(t, focusDetails, m.focus)
+		key(m, binding)
+		require.Equal(t, focusTree, m.focus)
+	}
+	key(m, tea.KeyTab)
+	chars(m, "h")
+	require.Equal(t, focusTree, m.focus)
+	require.Equal(t, "v", m.selectedNode().Ref)
+	key(m, tea.KeyLeft)
+	require.Equal(t, "a", m.selectedNode().Ref)
+	chars(m, "h")
+	require.Len(t, m.rows(), 2)
+	chars(m, "h")
+	require.Equal(t, "n", m.selectedNode().Ref)
+}
+
+func TestInspectorDirectionalJumpAndReturn(t *testing.T) {
+	m, _ := setupModel(t)
+	m.goTo("v", false)
+	key(m, tea.KeyRight)
+	selectRelationship(t, m, "m")
+	chars(m, "l")
+	require.Equal(t, focusTree, m.focus)
+	require.Equal(t, "m", m.selectedNode().Ref)
+	require.Equal(t, 2, m.viewIndex())
+	key(m, tea.KeyTab)
+	key(m, tea.KeyEsc)
+	require.Equal(t, focusTree, m.focus)
+	require.Equal(t, "m", m.selectedNode().Ref)
+	key(m, tea.KeyBackspace)
+	require.Equal(t, "v", m.selectedNode().Ref)
+	require.Zero(t, m.viewIndex())
+}
+
+func TestBrowseCopySelection(t *testing.T) {
+	m, _ := setupModel(t)
+	var copied []string
+	m.deps.copyText = func(text string) error { copied = append(copied, text); return nil }
+	const id = "12345678-abcd-4321-9876-123456789abc"
+	const fqn = "https://example/attr/clearance/value/" + id
+	m.goTo("v", false)
+	n := m.selectedNode()
+	n.ID = "\x1b[31m" + id + "\x1b[0m\r\n"
+	n.FQN = fqn + "\u202e\t"
+	m.status = "Prior warning"
+	chars(m, "y")
+	require.Contains(t, m.status, "Copied ID")
+	key(m, tea.KeyTab)
+	require.Equal(t, "Prior warning", m.status)
+	chars(m, "Y")
+	require.Contains(t, m.status, "Copied FQN")
+	n.FQN = ""
+	chars(m, "Y")
+	require.Contains(t, m.status, "No FQN")
+	chars(m, "/")
+	chars(m, "y")
+	chars(m, "Y")
+	require.Equal(t, "yY", m.searchDraft)
+	key(m, tea.KeyEsc)
+	require.Equal(t, []string{id, fqn}, copied)
+	m.deps.copyText = func(string) error { return errors.New("private error details") }
+	chars(m, "y")
+	require.Contains(t, m.status, "Could not copy ID")
+	require.NotContains(t, m.status, "private")
+}
+
+func TestCopyWhileLoadingPreservesFailure(t *testing.T) {
+	m, _ := setupModel(t)
+	const failure = "Operation failed. Refresh to check the current inventory."
+	m.loading, m.status = true, failure
+	m.deps.copyText = func(string) error { t.Fatal("clipboard invoked while loading"); return nil }
+	for _, binding := range []string{"y", "Y"} {
+		chars(m, binding)
+		require.Equal(t, failure, m.status)
+		require.Empty(t, m.transientNotice)
+	}
+}
+
+func TestTreePageStepMatchesViewport(t *testing.T) {
+	for _, tc := range []struct {
+		domain              string
+		width, height, step int
+	}{
+		{"namespace", 100, 32, 25}, {"kas", 100, 32, 24}, {"mapping", 100, 32, 24},
+		{"namespace", 60, 32, 25}, {"mapping", 60, 7, 1}, {"namespace", 60, 4, 1},
+	} {
+		m, _ := setupModel(t)
+		m.width, m.height = tc.width, tc.height
+		m.changeDomain(domainForKind(tc.domain))
+		for i := range 30 {
+			ref := "row-" + strconv.Itoa(i)
+			m.snapshot.Nodes[ref] = &console.Node{Kind: tc.domain, Ref: ref, Label: ref}
+			m.snapshot.Roots[tc.domain] = append(m.snapshot.Roots[tc.domain], ref)
+		}
+		key(m, tea.KeyPgDown)
+		require.Equal(t, tc.step, m.treeIndex, tc)
+		key(m, tea.KeyPgUp)
+		require.Zero(t, m.treeIndex, tc)
+	}
+}
+
+func TestHelpScrollStopsAtLastPage(t *testing.T) {
+	m, _ := setupModel(t)
+	m.width, m.height = 26, 8
+	chars(m, "?")
+	limit := m.helpLimit()
+	require.Greater(t, limit, 17)
+	for range limit + 2 {
+		key(m, tea.KeyDown)
+	}
+	require.Equal(t, limit, m.modalOffset)
+	m.height = 100
+	key(m, tea.KeyPgDown)
+	require.Zero(t, m.modalOffset)
 }

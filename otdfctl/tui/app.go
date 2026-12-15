@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/atotto/clipboard"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/opentdf/platform/otdfctl/pkg/handlers"
 	"github.com/opentdf/platform/otdfctl/tui/console"
@@ -24,6 +25,7 @@ type editor interface {
 }
 
 type dependencies struct {
+	copyText     func(string) error
 	load         func(context.Context, *handlers.Handler) (*console.Snapshot, error)
 	evaluate     func(context.Context, *handlers.Handler, string, string, []string, *console.Snapshot) ([]string, error)
 	newEditor    func(string, *console.Node, *console.Snapshot) (editor, error)
@@ -32,6 +34,7 @@ type dependencies struct {
 
 func defaultDependencies() dependencies {
 	return dependencies{
+		copyText:  clipboard.WriteAll,
 		load:      data.Load,
 		evaluate:  decision.Evaluate,
 		newEditor: func(op string, n *console.Node, s *console.Snapshot) (editor, error) { return manage.New(op, n, s) },
@@ -74,8 +77,7 @@ const (
 type focus int
 
 const (
-	focusDomains focus = iota
-	focusTree
+	focusTree focus = iota
 	focusDetails
 )
 
@@ -109,7 +111,6 @@ type model struct {
 	snapshot                     *console.Snapshot
 	domain                       int
 	treeIndex, treeOffset        int
-	domainOffset                 int
 	detailIndex, detailOffset    int
 	detailManual                 bool
 	expanded                     map[string]bool
@@ -192,7 +193,7 @@ func (m *model) reset(stop bool) {
 	m.decisionFields = [3]string{}
 	m.query, m.searchDraft = "", ""
 	m.history = nil
-	m.domain, m.domainOffset, m.focus = 0, 0, focusTree
+	m.domain, m.focus = 0, focusTree
 	m.expanded = make(map[string]bool)
 	m.treeIndex, m.treeOffset, m.detailIndex, m.detailOffset = 0, 0, 0, 0
 	m.detailManual = false

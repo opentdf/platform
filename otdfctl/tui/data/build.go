@@ -26,7 +26,7 @@ func conditionDetails(c *policy.SubjectConditionSet) []string {
 	var lines []string
 	for i, set := range c.GetSubjectSets() {
 		for j, group := range set.GetConditionGroups() {
-			lines = append(lines, fmt.Sprintf("Subject set %d, group %d (%s)", i+1, j+1, safe(group.GetBooleanOperator().String())))
+			lines = append(lines, fmt.Sprintf("Subject set %d, group %d (%s)", i+1, j+1, strings.TrimPrefix(group.GetBooleanOperator().String(), "CONDITION_BOOLEAN_TYPE_ENUM_")))
 			for _, condition := range group.GetConditions() {
 				vals := make([]string, 0, len(condition.GetSubjectExternalValues()))
 				for _, value := range condition.GetSubjectExternalValues() {
@@ -154,7 +154,7 @@ func (b *builder) build(namespaces []*policy.Namespace, attrs []*policy.Attribut
 			b.warn("key status")
 		}
 		n.KeyMode = safe(key.GetKeyMode().String())
-		n.Details = []string{"Algorithm: " + safe(key.GetKeyAlgorithm().String()), "Mode: " + n.KeyMode}
+		n.Details = []string{"Algorithm: " + strings.TrimPrefix(key.GetKeyAlgorithm().String(), "ALGORITHM_"), "Mode: " + strings.TrimPrefix(n.KeyMode, "KEY_MODE_")}
 		parent := b.node("kas", k.GetKasId())
 		b.parent(n, parent, "key hierarchy")
 		if parent != nil && parent.KASURI != n.KASURI {

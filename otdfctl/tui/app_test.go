@@ -553,6 +553,10 @@ func TestDetailsLongIDScrollWithAndWithoutLinks(t *testing.T) {
 					key(m, tea.KeyCtrlD)
 				}
 				key(m, tea.KeyEnter)
+				require.Equal(t, "n", m.selectedNode().Ref, "manual scrolling cleared the offscreen key")
+				key(m, tea.KeyDown)
+				require.Contains(t, ansi.Strip(m.View()), "› Direct key")
+				key(m, tea.KeyEnter)
 				require.Equal(t, "k", m.selectedNode().Ref)
 			}
 		})

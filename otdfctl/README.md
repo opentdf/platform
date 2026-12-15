@@ -50,27 +50,38 @@ Launch with `otdfctl tui`, `otdfctl policy tui`, or `otdfctl interactive`
 
 ### Navigation, views, and audits
 
-Uses three panes (sidebar, active view, and **DETAILS & RELATIONSHIPS**) on
-wide terminals, or the focused pane on narrow terminals. Navigation groups
-views into three sections:
+Uses a two-pane layout (55% active view, 45% **Overview**) on terminals 90
+columns wide or wider, or a compact single-pane view showing only the focused
+pane below 90 columns. Top-bar navigation switches across five views (`1`–`5`
+or `[`/`]`), and `{`/`}` cycles subtabs in **Keys** and **Mappings**:
 
-- **POLICY:** **Policy Tree** (default namespace → attribute → value
-  hierarchy), **Subject Mappings**, **Conditions**, and **Actions**.
-- **KEY MANAGEMENT:** **KAS & Keys** (expandable, including rotated, unmapped,
-  and global base keys) and **Providers** (config redacted).
-- **TOOLS:** **Access Tester** (open with `Enter` or global `t`) and **Audit**.
+- **`[1]` Policy:** **Policy Tree** (default namespace → attribute → value
+  hierarchy).
+- **`[2]` Keys:** **KAS & Keys** (expandable, including rotated, unmapped, and
+  global base keys) and **Providers** (config redacted).
+- **`[3]` Mappings:** **Subject Mappings**, **Conditions**, and **Actions**.
+- **`[4]` Access Test:** **Access Tester** (open with `Enter` or global `t`).
+- **`[5]` Audit:** Review unused resources and unmapped values.
 
-**DETAILS & RELATIONSHIPS** shows item details, parent/child and related links,
-direct versus parent-level key assignments, and contextual shortcuts.
+**Overview** shows item metadata, **Who Has Access** summaries, **Assigned
+Keys** (direct versus parent-level key assignments and base-key fallback), and
+navigable **Jumps** targets for parent, child, and related items. Display text
+abbreviates UUIDs; press `y` or `Y` to copy the selected item's full ID or full
+FQN to the system clipboard when available. The footer and help guide (`?`)
+surface contextual shortcuts for the selected item.
 
 | Keys | Action |
 | --- | --- |
-| `↑`/`↓`, `j`/`k`, `PgUp`/`PgDn` | Move selection or scroll (`k` moves up) |
-| `Tab`/`Shift+Tab`, `Ctrl+U`/`Ctrl+D` | Switch panes / scroll details or forms |
-| `Enter`/`→`, `←`, `Backspace` | Expand, open **Access Tester**, or follow link / collapse or go back |
-| `/`, `R`, `?`, `p`/`Ctrl+P`, `q`/`Esc` | Filter view, refresh, help, profiles, quit/cancel |
+| `1`–`5`, `[`/`]`, `{`/`}` | Switch views / cycle subtabs in **Keys** or **Mappings** |
+| `↑`/`↓`, `k`/`j`, `PgUp`/`PgDn` | Move selection or scroll (`k` moves up) |
+| `Tab`/`Shift+Tab`, `Ctrl+U`/`Ctrl+D` | Toggle focus between list and **Overview** / scroll **Overview** or forms |
+| `Enter` | Toggle a branch, open **Access Tester**, focus **Overview**, or follow a selected link |
+| `→`/`l` | Expand a branch or move to its first child, focus **Overview**, or follow a selected link |
+| `←`/`h`, `Backspace`, `Esc` | Return to list, collapse/move to parent, or go back / cancel modal or search |
+| `y`, `Y` | Copy full ID (`y`) or full FQN (`Y`) to the system clipboard when available |
+| `/`, `R`, `?`, `p`/`Ctrl+P`, `q` | Filter view, refresh, help, switch profiles, quit (`Ctrl+C` also quits) |
 | `D` | Delete a subject mapping or an unused condition set |
-| `c`/`n`, `u`/`e`, `a`/`d`, `r`, `t` | Create, update, assign/remove key (`a`/`d`), rotate key, open **Access Tester** |
+| `c`/`n`, `u`/`e`, `a`/`d`, `r`, `t` | Create, update, assign/remove key (`a`/`d`), rotate active key, open **Access Tester** |
 
 **Audit** flags values without subject mappings, condition sets unused by
 subject or dynamic value mappings, and active keys without direct policy

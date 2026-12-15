@@ -157,6 +157,7 @@ func TestSDK_ClientAuthMethodDiscovery(t *testing.T) {
 		name             string
 		supportedMethods []string // nil omits the field from /.well-known/openid-configuration
 		explicitMethod   oauth.ClientAuthMethod
+		authMethodFirst  bool
 		wantPost         bool
 	}{
 		{
@@ -186,9 +187,23 @@ func TestSDK_ClientAuthMethodDiscovery(t *testing.T) {
 			wantPost:         true,
 		},
 		{
+			name:             "PostBeforeCredentialsOverridesDiscoveredBasic",
+			supportedMethods: []string{"client_secret_basic", "client_secret_post"},
+			explicitMethod:   oauth.ClientAuthMethodPost,
+			authMethodFirst:  true,
+			wantPost:         true,
+		},
+		{
 			name:             "explicit WithClientAuthMethod(Basic) overrides discovered post",
 			supportedMethods: []string{"client_secret_post"},
 			explicitMethod:   oauth.ClientAuthMethodBasic,
+			wantPost:         false,
+		},
+		{
+			name:             "BasicBeforeCredentialsOverridesDiscoveredPost",
+			supportedMethods: []string{"client_secret_post"},
+			explicitMethod:   oauth.ClientAuthMethodBasic,
+			authMethodFirst:  true,
 			wantPost:         false,
 		},
 	}
@@ -238,11 +253,12 @@ func TestSDK_ClientAuthMethodDiscovery(t *testing.T) {
 			platformServer := httptest.NewServer(mux)
 			t.Cleanup(platformServer.Close)
 
-			opts := []Option{
-				WithInsecurePlaintextConn(),
-				WithClientCredentials("my-client", "my-secret", []string{"openid"}),
+			opts := []Option{WithInsecurePlaintextConn()}
+			if tc.authMethodFirst {
+				opts = append(opts, WithClientAuthMethod(tc.explicitMethod))
 			}
-			if tc.explicitMethod != "" {
+			opts = append(opts, WithClientCredentials("my-client", "my-secret", []string{"openid"}))
+			if tc.explicitMethod != "" && !tc.authMethodFirst {
 				opts = append(opts, WithClientAuthMethod(tc.explicitMethod))
 			}
 

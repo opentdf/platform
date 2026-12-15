@@ -472,16 +472,6 @@ func TestSDK_WithClientAuthMethod(t *testing.T) {
 		},
 	})
 
-	t.Run("accepts client_secret_post regardless of option order", func(t *testing.T) {
-		s, err := sdk.New(badPlatformEndpoint,
-			idpCfg,
-			sdk.WithClientAuthMethod(oauth.ClientAuthMethodPost),
-			sdk.WithClientCredentials("myid", "mysecret", []string{"openid"}),
-		)
-		require.NoError(t, err)
-		require.NotNil(t, s)
-	})
-
 	t.Run("rejects unsupported client auth method", func(t *testing.T) {
 		_, err := sdk.New(badPlatformEndpoint,
 			idpCfg,

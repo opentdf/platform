@@ -6,10 +6,9 @@ import (
 	"testing"
 	"time"
 
-	legacyjwt "github.com/lestrrat-go/jwx/v2/jwt"
-
 	"connectrpc.com/connect"
 	"github.com/go-viper/mapstructure/v2"
+	jwtv2 "github.com/lestrrat-go/jwx/v2/jwt"
 	"github.com/opentdf/platform/service/logger"
 	"github.com/opentdf/platform/service/logger/audit"
 	"github.com/opentdf/platform/service/pkg/authz"
@@ -285,7 +284,7 @@ func TestWithConnectAndIPCInterceptorsTogether(t *testing.T) {
 
 type noopRoleProvider struct{}
 
-func (noopRoleProvider) Roles(_ context.Context, _ legacyjwt.Token, _ authz.RoleRequest) ([]string, error) {
+func (noopRoleProvider) Roles(_ context.Context, _ jwtv2.Token, _ authz.RoleRequest) ([]string, error) {
 	return nil, nil
 }
 

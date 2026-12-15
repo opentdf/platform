@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 
 	legacykey "github.com/lestrrat-go/jwx/v2/jwk"
-	legacyjwt "github.com/lestrrat-go/jwx/v2/jwt"
+	jwtv2 "github.com/lestrrat-go/jwx/v2/jwt"
 	"github.com/lestrrat-go/jwx/v3/jwk"
 	"github.com/lestrrat-go/jwx/v3/jwt"
 	public "github.com/opentdf/platform/service/pkg/auth"
@@ -17,7 +17,7 @@ type (
 	state    struct {
 		token       jwt.Token
 		key         jwk.Key
-		legacyToken legacyjwt.Token
+		legacyToken jwtv2.Token
 		legacyKey   legacykey.Key
 	}
 )
@@ -26,11 +26,11 @@ type errorLogger interface {
 	ErrorContext(context.Context, string, ...any)
 }
 
-func LegacyToken(token jwt.Token) legacyjwt.Token {
+func LegacyToken(token jwt.Token) jwtv2.Token {
 	if token == nil {
 		return nil
 	}
-	legacy := legacyjwt.New()
+	legacy := jwtv2.New()
 	for _, name := range token.Keys() {
 		var value any
 		if err := token.Get(name, &value); err != nil {

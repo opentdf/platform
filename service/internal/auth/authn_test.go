@@ -21,13 +21,10 @@ import (
 	"testing"
 	"time"
 
-	legacykey "github.com/lestrrat-go/jwx/v2/jwk"
-
-	legacyjwt "github.com/lestrrat-go/jwx/v2/jwt"
-	"github.com/opentdf/platform/service/internal/authcontext"
-
 	"connectrpc.com/connect"
 	"github.com/creasty/defaults"
+	legacykey "github.com/lestrrat-go/jwx/v2/jwk"
+	jwtv2 "github.com/lestrrat-go/jwx/v2/jwt"
 	"github.com/lestrrat-go/jwx/v3/jwa"
 	"github.com/lestrrat-go/jwx/v3/jwk"
 	"github.com/lestrrat-go/jwx/v3/jws"
@@ -37,6 +34,7 @@ import (
 	sdkauth "github.com/opentdf/platform/sdk/auth"
 	"github.com/opentdf/platform/sdk/httputil"
 	internalauthz "github.com/opentdf/platform/service/internal/auth/authz"
+	"github.com/opentdf/platform/service/internal/authcontext"
 	"github.com/opentdf/platform/service/internal/jwtclaims"
 	"github.com/opentdf/platform/service/internal/server/memhttp"
 	"github.com/opentdf/platform/service/logger"
@@ -63,7 +61,7 @@ type staticProvider struct {
 	err   error
 }
 
-func (p staticProvider) Roles(_ context.Context, _ legacyjwt.Token, _ authz.RoleRequest) ([]string, error) {
+func (p staticProvider) Roles(_ context.Context, _ jwtv2.Token, _ authz.RoleRequest) ([]string, error) {
 	if p.err != nil {
 		return nil, p.err
 	}

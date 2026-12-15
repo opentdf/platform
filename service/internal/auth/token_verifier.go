@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/lestrrat-go/httprc/v3"
-	legacyjwt "github.com/lestrrat-go/jwx/v2/jwt"
+	jwtv2 "github.com/lestrrat-go/jwx/v2/jwt"
 	"github.com/lestrrat-go/jwx/v3/jwk"
 	"github.com/lestrrat-go/jwx/v3/jws"
 	"github.com/lestrrat-go/jwx/v3/jwt"
@@ -24,7 +24,7 @@ const authenticationStartupTimeout = 30 * time.Second
 
 // AccessTokenVerifier validates raw access tokens.
 type AccessTokenVerifier interface {
-	VerifyAccessToken(ctx context.Context, tokenRaw string) (legacyjwt.Token, error)
+	VerifyAccessToken(ctx context.Context, tokenRaw string) (jwtv2.Token, error)
 }
 
 // TokenVerifier validates access tokens against the platform's configured IdP.
@@ -171,7 +171,7 @@ func (a *Authentication) ClaimsVerifier() publicauth.ClaimsVerifier {
 
 type legacyTokenVerifier struct{ verifier *TokenVerifier }
 
-func (v legacyTokenVerifier) VerifyAccessToken(ctx context.Context, raw string) (legacyjwt.Token, error) {
+func (v legacyTokenVerifier) VerifyAccessToken(ctx context.Context, raw string) (jwtv2.Token, error) {
 	token, err := v.verifier.VerifyAccessToken(ctx, raw)
 	if err != nil {
 		return nil, err

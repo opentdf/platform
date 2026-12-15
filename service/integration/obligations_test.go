@@ -624,9 +624,9 @@ func (s *ObligationsSuite) Test_ListObligations_SearchByNameAndFqn_Succeeds() {
 	namespaceID, _, _ := s.getNamespaceData(nsExampleCom)
 	suffix := time.Now().UnixNano()
 
-	alpha := s.createObligation(namespaceID, fmt.Sprintf("dspx-search-alpha-%d", suffix), nil)
-	beta := s.createObligation(namespaceID, fmt.Sprintf("dspx-search-beta-%d", suffix), nil)
-	other := s.createObligation(namespaceID, fmt.Sprintf("dspx-other-%d", suffix), nil)
+	alpha := s.createObligation(namespaceID, fmt.Sprintf("test-search-alpha-%d", suffix), nil)
+	beta := s.createObligation(namespaceID, fmt.Sprintf("test-search-beta-%d", suffix), nil)
+	other := s.createObligation(namespaceID, fmt.Sprintf("test-other-%d", suffix), nil)
 	defer s.deleteObligations([]string{alpha.GetId(), beta.GetId(), other.GetId()})
 
 	byName, page, err := s.db.PolicyClient.ListObligations(s.ctx, &obligations.ListObligationsRequest{
@@ -672,11 +672,11 @@ func (s *ObligationsSuite) Test_ListObligations_SearchCombinesWithNamespaceFilte
 	comID, comFQN, _ := s.getNamespaceData(nsExampleCom)
 	netID, netFQN, _ := s.getNamespaceData(nsExampleNet)
 	suffix := time.Now().UnixNano()
-	searchToken := fmt.Sprintf("dspx-search-filter-%d", suffix)
+	searchToken := fmt.Sprintf("test-search-filter-%d", suffix)
 
 	comMatch := s.createObligation(comID, "com-"+searchToken, nil)
 	netMatch := s.createObligation(netID, "net-"+searchToken, nil)
-	comOther := s.createObligation(comID, fmt.Sprintf("dspx-search-filter-other-%d", suffix), nil)
+	comOther := s.createObligation(comID, fmt.Sprintf("test-search-filter-other-%d", suffix), nil)
 	defer s.deleteObligations([]string{comMatch.GetId(), netMatch.GetId(), comOther.GetId()})
 
 	byNamespaceID, page, err := s.db.PolicyClient.ListObligations(s.ctx, &obligations.ListObligationsRequest{
@@ -708,7 +708,7 @@ func (s *ObligationsSuite) Test_ListObligations_SearchCombinesWithNamespaceFilte
 
 func (s *ObligationsSuite) Test_ListObligations_SearchEmptyAndWhitespace_Succeeds() {
 	namespaceID, _, _ := s.getNamespaceData(nsExampleCom)
-	name := fmt.Sprintf("dspx-search-whitespace-%d", time.Now().UnixNano())
+	name := fmt.Sprintf("test-search-whitespace-%d", time.Now().UnixNano())
 	created := s.createObligation(namespaceID, name, nil)
 	defer s.deleteObligations([]string{created.GetId()})
 
@@ -745,12 +745,12 @@ func (s *ObligationsSuite) Test_ListObligations_SearchEmptyAndWhitespace_Succeed
 func (s *ObligationsSuite) Test_ListObligations_SearchPaginationAppliesAfterFiltering_Succeeds() {
 	namespaceID, _, _ := s.getNamespaceData(nsExampleCom)
 	suffix := time.Now().UnixNano()
-	searchToken := fmt.Sprintf("dspx-search-page-%d", suffix)
+	searchToken := fmt.Sprintf("test-search-page-%d", suffix)
 	names := []string{
 		"a-" + searchToken,
 		"b-" + searchToken,
 		"c-" + searchToken,
-		fmt.Sprintf("dspx-search-page-other-%d", suffix),
+		fmt.Sprintf("test-search-page-other-%d", suffix),
 	}
 	ids := make([]string, len(names))
 	for i, name := range names {

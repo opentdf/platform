@@ -2937,7 +2937,7 @@ func (s *TDFSuite) Test_LargeManifest_WithMaxManifest() {
 	s.Require().ErrorContains(err, "size too large")
 
 	// Case 3: no default cap. A manifest past the former 10 MB default loads
-	// with default options; large payloads need it (DSPX-4502).
+	// with default options; large payloads need it.
 	manifestHuge := createLargeManifest(11 * 1024 * 1024)
 	_, err = s.sdk.LoadTDF(createTestTDF(manifestHuge, []byte("payload")))
 	s.Require().NoError(err, "Manifest above 10 MB should load with no explicit limit")

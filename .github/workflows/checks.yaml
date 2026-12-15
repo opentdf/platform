@@ -106,6 +106,12 @@ jobs:
           working-directory: ${{ matrix.directory }}
           skip-cache: true
           only-new-issues: true
+      - name: Check forbidden terms
+        if: matrix.directory == 'service'
+        run: |
+          cd tools/forbiddenterms
+          go test ./... -race
+          go run . -root ../..
       - if: matrix.directory == 'service'
         run: .github/scripts/init-temp-keys.sh
       - run: go test ./... -short

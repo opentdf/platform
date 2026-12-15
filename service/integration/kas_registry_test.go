@@ -172,19 +172,19 @@ func (s *KasRegistrySuite) Test_ListKeyAccessServers_Offset_Succeeds() {
 func (s *KasRegistrySuite) Test_ListKeyAccessServers_SearchByNameAndUri_Succeeds() {
 	suffix := time.Now().UnixNano()
 	alpha, err := s.db.PolicyClient.CreateKeyAccessServer(s.ctx, &kasregistry.CreateKeyAccessServerRequest{
-		Uri:  fmt.Sprintf("https://dspx-search-alpha-%d.example.com", suffix),
-		Name: fmt.Sprintf("dspx-search-alpha-%d", suffix),
+		Uri:  fmt.Sprintf("https://test-search-alpha-%d.example.com", suffix),
+		Name: fmt.Sprintf("test-search-alpha-%d", suffix),
 	})
 	s.Require().NoError(err)
-	betaURI := fmt.Sprintf("https://DSPX-Search-Beta-%d.example.com", suffix)
+	betaURI := fmt.Sprintf("https://Test-Search-Beta-%d.example.com", suffix)
 	beta, err := s.db.PolicyClient.CreateKeyAccessServer(s.ctx, &kasregistry.CreateKeyAccessServerRequest{
 		Uri:  betaURI,
-		Name: fmt.Sprintf("dspx-search-beta-%d", suffix),
+		Name: fmt.Sprintf("test-search-beta-%d", suffix),
 	})
 	s.Require().NoError(err)
 	other, err := s.db.PolicyClient.CreateKeyAccessServer(s.ctx, &kasregistry.CreateKeyAccessServerRequest{
-		Uri:  fmt.Sprintf("https://dspx-other-%d.example.com", suffix),
-		Name: fmt.Sprintf("dspx-other-%d", suffix),
+		Uri:  fmt.Sprintf("https://test-other-%d.example.com", suffix),
+		Name: fmt.Sprintf("test-other-%d", suffix),
 	})
 	s.Require().NoError(err)
 	defer s.deleteTestKeyAccessServers([]string{alpha.GetId(), beta.GetId(), other.GetId()})
@@ -208,7 +208,7 @@ func (s *KasRegistrySuite) Test_ListKeyAccessServers_SearchByNameAndUri_Succeeds
 
 func (s *KasRegistrySuite) Test_ListKeyAccessServers_SearchEscapesLikeWildcardLiterals_Succeeds() {
 	suffix := time.Now().UnixNano()
-	searchDomain := fmt.Sprintf("dspx-search-like-%d.example.com", suffix)
+	searchDomain := fmt.Sprintf("test-search-like-%d.example.com", suffix)
 	alpha, err := s.db.PolicyClient.CreateKeyAccessServer(s.ctx, &kasregistry.CreateKeyAccessServerRequest{
 		Uri:  "https://wildcarda." + searchDomain,
 		Name: fmt.Sprintf("wildcarda-%d", suffix),
@@ -237,8 +237,8 @@ func (s *KasRegistrySuite) Test_ListKeyAccessServers_SearchEscapesLikeWildcardLi
 func (s *KasRegistrySuite) Test_ListKeyAccessServers_SearchEmptyQuery_Succeeds() {
 	suffix := time.Now().UnixNano()
 	created, err := s.db.PolicyClient.CreateKeyAccessServer(s.ctx, &kasregistry.CreateKeyAccessServerRequest{
-		Uri:  fmt.Sprintf("https://dspx-search-empty-%d.example.com", suffix),
-		Name: fmt.Sprintf("dspx-search-empty-%d", suffix),
+		Uri:  fmt.Sprintf("https://test-search-empty-%d.example.com", suffix),
+		Name: fmt.Sprintf("test-search-empty-%d", suffix),
 	})
 	s.Require().NoError(err)
 	defer s.deleteTestKeyAccessServers([]string{created.GetId()})
@@ -254,7 +254,7 @@ func (s *KasRegistrySuite) Test_ListKeyAccessServers_SearchEmptyQuery_Succeeds()
 
 func (s *KasRegistrySuite) Test_ListKeyAccessServers_SearchDoesTrimWhitespace_Succeeds() {
 	suffix := time.Now().UnixNano()
-	searchToken := fmt.Sprintf("dspx-search-whitespace-%d", suffix)
+	searchToken := fmt.Sprintf("test-search-whitespace-%d", suffix)
 	created, err := s.db.PolicyClient.CreateKeyAccessServer(s.ctx, &kasregistry.CreateKeyAccessServerRequest{
 		Uri:  fmt.Sprintf("https://%s.example.com", searchToken),
 		Name: searchToken,
@@ -273,12 +273,12 @@ func (s *KasRegistrySuite) Test_ListKeyAccessServers_SearchDoesTrimWhitespace_Su
 
 func (s *KasRegistrySuite) Test_ListKeyAccessServers_SearchPaginationAppliesAfterFiltering_Succeeds() {
 	suffix := time.Now().UnixNano()
-	searchToken := fmt.Sprintf("dspx-search-page-%d", suffix)
+	searchToken := fmt.Sprintf("test-search-page-%d", suffix)
 	names := []string{
 		"a-" + searchToken,
 		"b-" + searchToken,
 		"c-" + searchToken,
-		fmt.Sprintf("dspx-search-page-other-%d", suffix),
+		fmt.Sprintf("test-search-page-other-%d", suffix),
 	}
 	ids := make([]string, len(names))
 	for i, name := range names {

@@ -61,7 +61,7 @@ mappings:
   # ── TDF mechanics and re-wrap helpers ────────────────────────────────────
   # Package-level functions for TDF inspection and option building.
   # CreateTDF, LoadTDF, and IsValidTdf already live in tdf.mdx; new
-  # adjacent helpers (e.g., WithPolicyFrom from DSPX-2603) belong there too.
+  # adjacent helpers (e.g., WithPolicyFrom) belong there too.
   "IsTDF":                 docs/sdks/tdf.mdx
   "IsValidTdf":            docs/sdks/tdf.mdx
   "WithPolicyFrom":        docs/sdks/tdf.mdx

@@ -585,15 +585,15 @@ func (s *NamespacesSuite) Test_ListNamespaces_Offset_Succeeds() {
 func (s *NamespacesSuite) Test_ListNamespaces_SearchByNameAndFqn_Succeeds() {
 	suffix := time.Now().UnixNano()
 	alpha, err := s.db.PolicyClient.CreateNamespace(s.ctx, &namespaces.CreateNamespaceRequest{
-		Name: fmt.Sprintf("dspx-search-alpha-%d.com", suffix),
+		Name: fmt.Sprintf("test-search-alpha-%d.com", suffix),
 	})
 	s.Require().NoError(err)
 	beta, err := s.db.PolicyClient.CreateNamespace(s.ctx, &namespaces.CreateNamespaceRequest{
-		Name: fmt.Sprintf("dspx-search-beta-%d.com", suffix),
+		Name: fmt.Sprintf("test-search-beta-%d.com", suffix),
 	})
 	s.Require().NoError(err)
 	other, err := s.db.PolicyClient.CreateNamespace(s.ctx, &namespaces.CreateNamespaceRequest{
-		Name: fmt.Sprintf("dspx-other-%d.com", suffix),
+		Name: fmt.Sprintf("test-other-%d.com", suffix),
 	})
 	s.Require().NoError(err)
 	defer s.deleteTestNamespaces([]string{alpha.GetId(), beta.GetId(), other.GetId()})
@@ -619,13 +619,13 @@ func (s *NamespacesSuite) Test_ListNamespaces_SearchByNameAndFqn_Succeeds() {
 
 func (s *NamespacesSuite) Test_ListNamespaces_SearchByNamePrefix_Succeeds() {
 	suffix := time.Now().UnixNano()
-	searchPrefix := fmt.Sprintf("dspx-search-%d-ab", suffix)
+	searchPrefix := fmt.Sprintf("test-search-%d-ab", suffix)
 	matched, err := s.db.PolicyClient.CreateNamespace(s.ctx, &namespaces.CreateNamespaceRequest{
 		Name: searchPrefix + "c.com",
 	})
 	s.Require().NoError(err)
 	other, err := s.db.PolicyClient.CreateNamespace(s.ctx, &namespaces.CreateNamespaceRequest{
-		Name: fmt.Sprintf("dspx-search-%d-other.com", suffix),
+		Name: fmt.Sprintf("test-search-%d-other.com", suffix),
 	})
 	s.Require().NoError(err)
 	defer s.deleteTestNamespaces([]string{matched.GetId(), other.GetId()})
@@ -642,7 +642,7 @@ func (s *NamespacesSuite) Test_ListNamespaces_SearchByNamePrefix_Succeeds() {
 
 func (s *NamespacesSuite) Test_ListNamespaces_SearchEscapesLikeWildcardLiterals_Succeeds() {
 	suffix := time.Now().UnixNano()
-	searchDomain := fmt.Sprintf("dspx-search-like-%d.com", suffix)
+	searchDomain := fmt.Sprintf("test-search-like-%d.com", suffix)
 	alpha, err := s.db.PolicyClient.CreateNamespace(s.ctx, &namespaces.CreateNamespaceRequest{
 		Name: "wildcarda." + searchDomain,
 	})
@@ -669,7 +669,7 @@ func (s *NamespacesSuite) Test_ListNamespaces_SearchEscapesLikeWildcardLiterals_
 
 func (s *NamespacesSuite) Test_ListNamespaces_SearchCombinesWithState_Succeeds() {
 	suffix := time.Now().UnixNano()
-	searchQuery := fmt.Sprintf("dspx-search-state-%d.com", suffix)
+	searchQuery := fmt.Sprintf("test-search-state-%d.com", suffix)
 	active, err := s.db.PolicyClient.CreateNamespace(s.ctx, &namespaces.CreateNamespaceRequest{
 		Name: "active." + searchQuery,
 	})
@@ -702,7 +702,7 @@ func (s *NamespacesSuite) Test_ListNamespaces_SearchCombinesWithState_Succeeds()
 func (s *NamespacesSuite) Test_ListNamespaces_SearchEmptyQuery_Succeeds() {
 	suffix := time.Now().UnixNano()
 	created, err := s.db.PolicyClient.CreateNamespace(s.ctx, &namespaces.CreateNamespaceRequest{
-		Name: fmt.Sprintf("dspx-search-whitespace-%d.com", suffix),
+		Name: fmt.Sprintf("test-search-whitespace-%d.com", suffix),
 	})
 	s.Require().NoError(err)
 	defer s.deleteTestNamespaces([]string{created.GetId()})
@@ -721,12 +721,12 @@ func (s *NamespacesSuite) Test_ListNamespaces_SearchEmptyQuery_Succeeds() {
 
 func (s *NamespacesSuite) Test_ListNamespaces_SearchPaginationAppliesAfterFiltering_Succeeds() {
 	suffix := time.Now().UnixNano()
-	searchToken := fmt.Sprintf("dspx-search-page-%d.com", suffix)
+	searchToken := fmt.Sprintf("test-search-page-%d.com", suffix)
 	names := []string{
 		"a." + searchToken,
 		"b." + searchToken,
 		"c." + searchToken,
-		fmt.Sprintf("dspx-search-page-other-%d.com", suffix),
+		fmt.Sprintf("test-search-page-other-%d.com", suffix),
 	}
 	ids := make([]string, len(names))
 	for i, name := range names {

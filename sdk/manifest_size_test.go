@@ -11,7 +11,7 @@ import (
 )
 
 // IsValidTdf applies no manifest size cap: a schema-valid manifest past the
-// former 10 MB default is accepted (DSPX-4502).
+// former 10 MB default is accepted.
 func TestIsValidTdf_NoDefaultManifestSizeCap(t *testing.T) {
 	m := `{"payload":{"type":"reference","url":"0.payload","protocol":"zip","isEncrypted":true},` +
 		`"encryptionInformation":{},"pad":"` + strings.Repeat("a", 11*1024*1024) + `"}`

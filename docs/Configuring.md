@@ -484,10 +484,16 @@ OPENTDF_SERVICES_KAS_KEYRING='[{"kid":"k1","alg":"rsa:2048"},{"kid":"k2","alg":"
 | `keyring.*.alg`          | (Optional) Associated algorithm. (Allows reusing KID with different algorithms) |          |
 | `keyring.*.legacy`       | Indicates this may be used for TDFs with no key ID; default if all unspecified. | inferred |
 | `preview.ec_tdf_enabled` | Whether tdf based ecc support is enabled.                                       | `false`  |
+| `preview.mlkem_tdf_enabled` | Enable experimental ML-KEM session rewrap and `mlkem-wrapped` TDFs.          | `false`  |
 | `preview.key_management` | Deprecated alias for `key_management`.                                          |          |
 | `root_key`               | Key needed when key management uses the built-in basic key manager.             |          |
 
 The deprecated `preview.key_management` setting remains supported and logs a warning whenever it is configured. A value of `true` enables key management even if the top-level `key_management` field is `false`; a value of `false` does not override the top-level setting.
+
+The ML-KEM preview is experimental. `preview.hybrid_tdf_enabled` also enables
+it. The local development configuration enables ML-KEM; the binary default is
+off. ML-KEM session rewrap does not require an ML-KEM KAS wrapping key, but
+decrypting an `mlkem-wrapped` TDF does require the corresponding KAS key.
 
 Example:
 

@@ -22,6 +22,8 @@ services:
     key_management: false # Static development keys are configured below.
     preview:
       ec_tdf_enabled: false
+      hybrid_tdf_enabled: false
+      mlkem_tdf_enabled: true # Local development; also enables ML-KEM-wrapped TDFs.
     root_key: a8c4824daafcfa38ed0d13002e92b08720e6c4fcee67d52e954c1a6e045907d1 # For local development testing only
     keyring:
       - kid: e1

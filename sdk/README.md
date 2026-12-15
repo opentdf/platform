@@ -165,6 +165,10 @@ To choose how KAS encrypts the returned DEK, pass
 `sdk.WithSessionEncryptionMechanism(ocrypto.MLKEM1024Key)` to `LoadTDF`.
 Supported types are RSA 2048/3072/4096, EC P-256/P-384/P-521, and ML-KEM
 768/1024. `WithSessionKeyType` is deprecated in favor of this option.
+For ML-KEM, the KAS must enable `services.kas.preview.mlkem_tdf_enabled` (or
+the hybrid preview, which enables it). Explicit selections do not fall back to
+RSA if the KAS rejects the session key. The development configuration enables
+this preview; other deployments must opt in.
 
 ### Configuration Values
 

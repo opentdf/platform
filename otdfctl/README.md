@@ -61,27 +61,27 @@ branch (`→`), while `h`/`l` keep tree and **Overview** navigation as before:
 
 - **`[1]` Policy:** **Policy Tree** (default namespace → attribute → value
   hierarchy).
-- **`[2]` Keys:** **KAS & Keys** (expandable, including rotated, unmapped, and
-  global base keys) and **Providers** (config redacted).
-- **`[3]` Mappings:** **Subject Mappings** (columns `VALUE`, `ACTIONS`, and
-  `WHEN (CONDITION)`), **Conditions** (human-readable condition sets), and
-  **Actions**.
-- **`[4]` Access Test:** **Access Tester** (open with `Enter` or global `t`).
-- **`[5]` Audit:** Review unused resources and unmapped values.
+- **`[2]` Keys:** Expand a KAS to see its keys, including rotated, unmapped,
+  and global base keys. **Providers** shows the manager and linked keys, never
+  the provider configuration.
+- **`[3]` Mappings:** **Subject Mappings** pairs values and actions with their
+  conditions. **Conditions** shows a rule and the first value that uses it.
+  A count indicates additional mappings. Short IDs distinguish otherwise
+  identical rows. **Actions** classifies the four built-in names (`create`,
+  `read`, `update`, `delete`) as standard and other names as custom.
+- **`[4]` Access Test:** Press `Enter` to test a subject, action, and value
+  FQNs. You can also open the form with `t` while browsing.
+- **`[5]` Audit:** Select a finding for an explanation and suggested next step.
 
-**Overview** displays item metadata and direct (not transitive) navigable links:
-namespaces link to their attributes with a mapped-value summary, attributes to
-values, values to **Who Has Access** entries formatted as `ALLOW` (actions) and
-`WHEN` (human-readable condition sets), each KAS to its keys, and keys to
-**Policy Mappings** grouped by kind (**Namespace**, **Attribute**, **Value**).
-**Subject Mappings** and **Who Has Access** show configured static
-subject-mapping inventory rather than effective authorization; **Access Tester**
-(`t`) and Authorization Service decisions remain authoritative. Policy items
-also show **Assigned Keys** context (direct and parent-level key assignments
-plus base-key fallback). Press `Tab` to focus **Overview**, use `↑`/`↓` to
-select a link, and press `Enter` to follow it. The inspector shortens resource
-IDs. Press `y` or `Y` to copy the selected item's full ID or full FQN to the
-system clipboard when available.
+Press `Tab` to focus **Overview**, then `↑`/`↓` and `Enter` to follow a link.
+From a namespace, follow its attributes to values and their assigned keys.
+From a condition or action, follow **Used By** to a subject mapping. The
+inspector shortens resource IDs. Press `y` for the full ID or `Y` for the
+full FQN to copy it to the system clipboard when available.
+
+**Who Has Access** shows configured actions (`ALLOW`) and conditions (`WHEN`).
+These mappings describe inventory, not an authorization decision. Use
+**Access Test** to ask the Authorization Service for a decision.
 
 Press `n` or `c` to open a contextual creation chooser listing only resource
 types valid for the current view and selection; key creation is available only
@@ -106,11 +106,12 @@ surface contextual shortcuts for the selected item.
 | `D` | Delete a subject mapping or an unused condition set |
 | `n`/`c`, `e`/`u`, `a`/`d`, `r`, `t` | Open create chooser, edit, assign/remove key (`a`/`d`), rotate active key, open **Access Tester** |
 
-**Audit** flags values without subject mappings, condition sets unused by
-subject or dynamic value mappings, and active keys without direct policy
-mappings. It excludes rotated keys and the global base key. Incomplete reads,
-pagination errors, or invalid IDs suppress audits and disable writes until a
-clean refresh (`R`).
+**Audit** groups values without direct subject mappings, condition sets unused
+by subject or dynamic value mappings, and active keys without direct policy
+mappings. A key without mappings may still be needed for existing data. Audit
+excludes rotated keys and the global base key. Incomplete reads, pagination
+errors, or invalid IDs suppress audits and disable writes until a clean
+refresh (`R`).
 
 ### Mutations, key rotation, and decision semantics
 
@@ -135,10 +136,16 @@ clean refresh (`R`).
   can still change these between the check and rotation.
 - **Decision tester (`t`):** Sends a username (no `@`) or email (`@`) as a
   single-subject chain (no tokens), action name, and validated value FQNs with
-  no fulfillable obligations. Shows `ALLOW`/`DENY` only on explicit verdicts
-  (`DECISION_PERMIT`/`DECISION_DENY`). If `GetEntitlements` fails, the decision
-  and local mapping context still show (`Entitlements: unavailable`). Local
-  mappings are inventory context only, not a decision explanation.
+  no fulfillable obligations. Results open in a scrollable view showing a
+  `Decision: ALLOW` or `Decision: DENY` banner only on explicit verdicts
+  (`DECISION_PERMIT`/`DECISION_DENY`), followed by **Request**, **Required
+  obligations** (sorted list or `(none returned)`), **Entitlements** (per
+  returned entity, value FQNs and scoped actions, `(none returned)`, or
+  `(unavailable)` if `GetEntitlements` fails without hiding the decision or
+  mapping context), and **Related mappings** (`Inventory only; not a decision
+  explanation.`, listing local static subject mappings matching requested or
+  entitled value FQNs and noting `(inventory incomplete)` when snapshot
+  warnings exist).
 
 ### Limitations
 

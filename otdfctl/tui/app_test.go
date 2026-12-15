@@ -319,7 +319,7 @@ func TestLongDecisionResultsWrapAndScroll(t *testing.T) {
 	for range 4 {
 		key(m, tea.KeyDown)
 	}
-	require.Greater(t, m.resultOffset, 1)
+	require.Equal(t, 1, m.resultOffset, "the last page fills the four-row viewport")
 	require.Contains(t, ansi.Strip(m.View()), "second line")
 }
 
@@ -791,4 +791,23 @@ func TestDecisionInvalidFQNDisplaysSafeGuidance(t *testing.T) {
 	m.decisionFields[2] = "valid, ,valid"
 	require.Nil(t, m.evaluate())
 	require.Contains(t, m.status, "Invalid value FQN")
+}
+
+func TestResultPagingKeepsVerdictAndEveryRow(t *testing.T) {
+	m, _ := setupModel(t)
+	m.mode, m.width, m.height = modeResults, 64, 12
+	m.results = []string{"Decision: DENY"}
+	for i := range 17 {
+		m.results = append(m.results, fmt.Sprintf("  Value: row-%02d", i))
+	}
+	for _, first := range []int{0, 5, 10, 12} {
+		frame := ansi.Strip(m.View())
+		require.Contains(t, frame, "Decision: DENY")
+		require.Contains(t, frame, fmt.Sprintf("row-%02d", first))
+		require.Contains(t, frame, fmt.Sprintf("row-%02d", first+4))
+		key(m, tea.KeyPgDown)
+	}
+	require.Equal(t, 12, m.resultOffset)
+	key(m, tea.KeyPgUp)
+	require.Equal(t, 7, m.resultOffset)
 }

@@ -2,6 +2,9 @@ package tui
 
 import (
 	"fmt"
+	"net"
+	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -35,10 +38,55 @@ func rowName(n *console.Node) string {
 func rowField(n *console.Node, prefix string) string {
 	for _, line := range n.Details {
 		if value, ok := strings.CutPrefix(line, prefix); ok {
+			if n.Kind == "provider" && prefix == "Manager:" {
+				return managerLabel(strings.TrimSpace(ansi.Strip(value)))
+			}
 			return strings.TrimSpace(safeText(value))
 		}
 	}
 	return ""
+}
+
+var managerIdentifier = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,63}$`)
+var managerHost = regexp.MustCompile(`(?i)^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$`)
+
+// Only display the origin of a recognized HTTP(S) endpoint. Parsing alone
+// also accepts arbitrary schemes and punctuation in the hostname.
+func managerEndpoint(value string) string {
+	u, err := url.Parse(value)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || strings.HasSuffix(u.Host, ":") {
+		return "[redacted]"
+	}
+	host := u.Hostname()
+	if len(host) > 253 || (!managerHost.MatchString(host) && net.ParseIP(host) == nil) {
+		return "[redacted]"
+	}
+	if port := u.Port(); port != "" {
+		if p, err := strconv.ParseUint(port, 10, 16); err != nil || p == 0 {
+			return "[redacted]"
+		}
+	}
+	return safeEndpoint(value)
+}
+
+// Manager is a string, not a closed enum. Keep ordinary names intact and
+// treat URI-shaped labels like KAS endpoints, never as raw configuration.
+func managerLabel(value string) string {
+	if strings.Contains(value, "://") {
+		return managerEndpoint(value)
+	}
+	if value != "" && !managerIdentifier.MatchString(value) {
+		return "[redacted]"
+	}
+	for _, prefix := range []string{"KEY_PROVIDER_MANAGER_", "PROVIDER_MANAGER_", "MANAGER_"} {
+		if name, ok := strings.CutPrefix(value, prefix); ok {
+			if name == "UNSPECIFIED" {
+				return ""
+			}
+			return strings.ReplaceAll(name, "_", " ")
+		}
+	}
+	return value
 }
 
 func rowCount(count int, unit string) string {
@@ -49,8 +97,8 @@ func rowCount(count int, unit string) string {
 }
 
 type rowFields struct {
-	name, rule, algorithm, mode, status, maps string
-	meta                                      []string
+	name, rule, algorithm, mode, status, maps, detail string
+	meta                                              []string
 }
 
 func treeAlgorithm(raw string) string {
@@ -118,16 +166,15 @@ func (m *model) describeRow(n *console.Node) rowFields {
 		assignments := counts["namespace"] + counts["attribute"] + counts["value"]
 		f.maps = strconv.Itoa(assignments)
 		meta = append(meta, rowCount(assignments, "map"))
-	case "condition", "action":
-		if n.Kind == "action" {
-			f.name = actionName(n)
-		}
-		meta = append(meta, rowCount(counts["mapping"], "mapping"))
-		if n.DynamicUse {
-			meta = append(meta, "dynamic use")
-		}
+	case "action":
+		f.name, f.detail = actionName(n), actionClass(n)
+		f.maps = strconv.Itoa(counts["mapping"])
 	case "provider":
-		meta = append(meta, keys)
+		f.detail = rowField(n, "Manager:")
+		if f.detail == "" {
+			f.detail = "—"
+		}
+		f.maps = strconv.Itoa(counts["key"])
 	}
 	f.meta = meta
 	return f
@@ -150,4 +197,105 @@ func mappingPath(value *console.Node, nodes map[string]*console.Node, width int)
 		}
 	}
 	return path
+}
+
+// conditionUse keeps the count and dynamic flag visible even when the path
+// needs to lose its namespace. Dynamic mappings are not inventory nodes.
+func (m *model) conditionUse(n *console.Node, width int) string {
+	nodes := m.snapshot.Nodes
+	var value *console.Node
+	count := 0
+	for _, ref := range n.Links {
+		if mapping := nodes[ref]; mapping != nil && mapping.Kind == "mapping" {
+			if count == 0 {
+				value, _, _ = mappingParts(mapping, nodes)
+			}
+			count++
+		}
+	}
+	if count == 0 {
+		switch {
+		case n.DynamicUse:
+			return "Dynamic use"
+		case len(m.snapshot.Warnings) > 0:
+			return "Unknown"
+		default:
+			return "Unused"
+		}
+	}
+	var suffix string
+	if count > 1 {
+		suffix = fmt.Sprintf(" +%d", count-1)
+	}
+	if n.DynamicUse {
+		switch {
+		case width-ansi.StringWidth(suffix) >= 25:
+			suffix += " · dynamic use"
+		case width-ansi.StringWidth(suffix) >= 15:
+			suffix += " · dynamic"
+		default:
+			suffix += " dynamic"
+		}
+	}
+	space := max(1, width-ansi.StringWidth(suffix))
+	return ansi.Truncate(mappingPath(value, nodes, space), space, "…") + suffix
+}
+
+func conditionTag(n *console.Node) string {
+	id := safeText(n.ID)
+	if id == "" {
+		return ""
+	}
+	return " #" + ansi.Truncate(id, 8, "")
+}
+
+// Compare the actual visible cells across the unfiltered inventory so that
+// clipping and filtering do not make otherwise identical rows ambiguous.
+func (m *model) conditionTags(c treeColumns, audit bool) map[string]string {
+	first := make(map[string]string)
+	tags := make(map[string]string)
+	for _, ref := range m.snapshot.Roots["condition"] {
+		n := m.snapshot.Nodes[ref]
+		if n == nil {
+			continue
+		}
+		if audit || (len(n.Links) == 0 && !n.DynamicUse) {
+			tags[ref] = conditionTag(n)
+			continue
+		}
+		key := c.line("   "+compactCondition(n), "", "", "", m.conditionUse(n, c.summary))
+		if prev, exists := first[key]; exists {
+			tags[prev], tags[ref] = conditionTag(m.snapshot.Nodes[prev]), conditionTag(n)
+		} else {
+			first[key] = ref
+		}
+	}
+	// At narrow widths a clipped UUID prefix can hide a collision suffix.
+	// Use the short, unfiltered condition position in both lists instead.
+	if c.name+c.summary < 47 {
+		for i, ref := range m.snapshot.Roots["condition"] {
+			if _, show := tags[ref]; show {
+				tags[ref] = " #" + strconv.Itoa(i+1)
+			}
+		}
+		return tags
+	}
+	// Preserve the short ID for lookup, adding a stable ordinal only when
+	// multiple IDs share the same prefix. Never use the filtered row index.
+	first = make(map[string]string)
+	ordinals := make(map[string]int)
+	for _, ref := range m.snapshot.Roots["condition"] {
+		tag := tags[ref]
+		if tag == "" {
+			continue
+		}
+		ordinals[tag]++
+		if ordinals[tag] == 1 {
+			first[tag] = ref
+			continue
+		}
+		tags[first[tag]] = tag + ":1"
+		tags[ref] = tag + ":" + strconv.Itoa(ordinals[tag])
+	}
+	return tags
 }

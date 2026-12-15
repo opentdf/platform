@@ -41,10 +41,10 @@ func TestInspectorDirectSectionsAndFollow(t *testing.T) {
 	}{
 		{"n", []string{"a", "k"}, "Attributes (1)"},
 		{"a", []string{"v", "k"}, "Values (1)"},
-		{"v", []string{"m", "k"}, "Who Has Access"},
-		{"m", []string{"v", "c", "create", "read"}, "Actions"},
-		{"c", []string{"m"}, "Subject Mappings"},
-		{"read", []string{"m"}, "Subject Mappings"},
+		{"v", []string{"m", "k"}, "Who Has Access (1)"},
+		{"m", []string{"v", "c", "create", "read"}, "Actions (2)"},
+		{"c", []string{"m"}, "Used By (1 mapping)"},
+		{"read", []string{"m"}, "Used By (1 mapping)"},
 	} {
 		m.goTo(tc.ref, false)
 		lines, positions := m.detailsContent(120)
@@ -68,9 +68,14 @@ func TestInspectorDirectSectionsAndFollow(t *testing.T) {
 			require.Equal(t, `  WHEN   clientId = "opentdf"`, lines[positions[0]+1])
 		case "m":
 			require.Equal(t, `  clientId = "opentdf"`, lines[positions[1]])
-		case "read", "c":
-			require.Equal(t, "  Engineering / Clearance / Secret", lines[positions[0]])
-			require.Equal(t, "  ALLOW  create, read", lines[positions[0]+1])
+		case "read":
+			require.Equal(t, "  • Engineering/Clearance/Secret", lines[positions[0]])
+			require.Contains(t, text, "Class: Standard")
+		case "c":
+			require.Equal(t, "  • Engineering/Clearance/Secret → create, read", lines[positions[0]])
+			require.Contains(t, text, "Type: Condition Set")
+			require.Contains(t, text, " Rule\n")
+			require.Equal(t, 1, strings.Count(text, "clientId"))
 		}
 	}
 	m.goTo("v", false)
@@ -88,7 +93,7 @@ func TestInspectorDistinctMappedValues(t *testing.T) {
 	s.Nodes["a"].Children = []string{"v", "v", "missing"}
 	s.Warnings = []string{"partial"}
 	lines, _ := m.detailsContent(100)
-	require.Contains(t, strings.Join(lines, "\n"), "1 value with subject mappings (partial inventory)")
+	require.Contains(t, strings.Join(lines, "\n"), "Coverage: 1 value with subject mappings (partial inventory)")
 }
 
 func TestInspectorKeyPolicyPaths(t *testing.T) {
@@ -103,7 +108,7 @@ func TestInspectorKeyPolicyPaths(t *testing.T) {
 	m.goTo("k", false)
 	lines, positions := m.detailsContent(80)
 	require.Equal(t, []string{"n", "a", "v", "server"}, m.links())
-	require.Contains(t, ansi.Strip(strings.Join(lines, "\n")), "Policy Mappings")
+	require.Contains(t, ansi.Strip(strings.Join(lines, "\n")), "Policy Mappings (3)")
 	for i, title := range []string{"Namespace", "Attribute", "Value", "KAS"} {
 		require.Contains(t, ansi.Strip(lines[positions[i]-1]), title)
 	}
@@ -182,7 +187,7 @@ func TestInspectorPolicySummary(t *testing.T) {
 	m.goTo("a", false)
 	lines, _ := m.detailsContent(100)
 	text := ansi.Strip(strings.Join(lines, "\n"))
-	for _, want := range []string{"Engineering / Clearance", attr.FQN, "Rule  ANY OF", "Status  active", "ID  11223344…", "Values (3)", "jack", "king", "queen", "Assigned Keys", "Parent key (namespace)  kid"} {
+	for _, want := range []string{"Engineering / Clearance", attr.FQN, "Rule: ANY OF", "Status: active", "ID: 11223344…", "Values (3)", "jack", "king", "queen", "Assigned Keys", "Parent key (namespace)  kid"} {
 		require.Contains(t, text, want)
 	}
 	require.NotContains(t, text, "ENUM_")
@@ -227,7 +232,7 @@ func TestDrawerSelectionWithoutShortcuts(t *testing.T) {
 func TestEnterDetailsKeepsLongResourceAtTopUntilDown(t *testing.T) {
 	m, _ := setupModel(t)
 	m.width, m.height = 100, 16
-	m.snapshot.Nodes["n"].Details = []string{strings.Repeat("long detail ", 100)}
+	m.snapshot.Nodes["n"].FQN = "https://example/" + strings.Repeat("long-path/", 100)
 	m.detailIndex, m.detailOffset = 2, 40
 	m.enterDetails()
 	view := ansi.Strip(strings.Join(m.detailsView(31, 10), "\n"))
@@ -313,10 +318,10 @@ func TestInspectorKeyLabelsAndWrapping(t *testing.T) {
 	k.Details = []string{"Algorithm: ALGORITHM_EC_SECP256R1", "Mode: KEY_MODE_REMOTE"}
 	m.goTo("k", false)
 	lines, _ := m.detailsContent(64)
-	text, _, _ := strings.Cut(ansi.Strip(strings.Join(lines, "\n")), "Policy Mappings")
+	text := ansi.Strip(strings.Join(lines, "\n"))
 	require.Equal(t, 1, strings.Count(text, endpoint))
-	require.Contains(t, text, "Algorithm  EC P-256")
-	require.Contains(t, text, "Mode  remote")
+	require.Contains(t, text, "Algorithm: EC P-256")
+	require.Contains(t, text, "Mode: remote")
 	lines, positions := m.detailsContent(21)
 	require.Contains(t, strings.ReplaceAll(strings.Join(lines[positions[0]:], ""), " ", ""), endpoint)
 }
@@ -480,7 +485,7 @@ func TestInspectorPreservesConditionUUIDLiterals(t *testing.T) {
 		if ref == "c" {
 			require.Equal(t, 1, strings.Count(text, first))
 			require.NotContains(t, text, "WHEN")
-			require.Contains(t, text, "ALLOW  read")
+			require.Contains(t, text, "→ read")
 		} else if ref == "read" || ref == "v" {
 			require.Contains(t, text, "WHEN   clientId")
 		}
@@ -495,27 +500,164 @@ func TestInspectorPartialRelationshipHeadings(t *testing.T) {
 	s.Roots["provider"] = []string{"p"}
 	for _, tc := range []struct {
 		ref, title string
-		count      bool
 	}{
-		{"n", "Attributes", true}, {"a", "Values", true}, {"v", "Who Has Access", false}, {"k", "Policy Mappings", false}, {"m", "Value", false}, {"p", "Keys", false},
+		{"n", "Attributes"}, {"a", "Values"}, {"v", "Who Has Access"}, {"k", "Policy Mappings"}, {"m", "Value"}, {"p", "Keys"},
 	} {
 		m.goTo(tc.ref, false)
 		n := s.Nodes[tc.ref]
 		children, links := n.Children, n.Links
 		for _, count := range []string{"1", "0"} {
-			title := tc.title
-			if tc.count {
-				title += " (" + count + ")"
-			}
+			title := tc.title + " (" + count + ")"
 			lines, _ := m.detailsContent(120)
 			text := ansi.Strip(strings.Join(lines, "\n"))
 			require.Contains(t, text, title+" (partial inventory)")
 			require.NotContains(t, text, "None")
 			if tc.ref == "n" {
-				require.Contains(t, text, "Assigned Keys (partial inventory)")
+				require.Contains(t, text, "Assigned Keys ("+count+") (partial inventory)")
 			}
 			n.Children, n.Links = nil, nil
 		}
 		n.Children, n.Links = children, links
+	}
+}
+
+func TestInspectorScopedActionsAndProviderAllowlist(t *testing.T) {
+	m, _ := setupModel(t)
+	s := m.snapshot
+	const id = "11223344-aaaa-bbbb-cccc-111111111111"
+	s.Nodes["namespace:eng"] = &console.Node{Ref: "namespace:eng", Kind: "namespace", Label: "example.com"}
+	s.Roots["namespace"] = append(s.Roots["namespace"], "namespace:eng")
+	a := &console.Node{Ref: "action", Kind: "action", NamespaceID: "eng", ID: id}
+	s.Nodes[a.Ref] = a
+	s.Roots["action"] = []string{a.Ref}
+	for _, name := range []string{"create", "read", "update", "delete", "approve"} {
+		a.Label = "example.com / " + name
+		m.goTo(a.Ref, false)
+		lines, _ := m.detailsContent(100)
+		text := ansi.Strip(strings.Join(lines, "\n"))
+		class := "Standard"
+		if name == "approve" {
+			class = "Custom"
+		}
+		for _, want := range []string{"Type: Action", "ID: 11223344…", "Name: " + name, "Scope: example.com", "Class: " + class, "Used By (0 mappings)"} {
+			require.Contains(t, text, want)
+		}
+		require.Equal(t, 1, strings.Count(text, "example.com"))
+		require.Equal(t, []string{"namespace:eng"}, m.links())
+	}
+	s.Nodes["p"] = &console.Node{Ref: "p", Kind: "provider", ID: id, Label: "vault", Details: []string{"Manager: hardware", "Configuration: SECRET", "Rule: SECRET", "SECRET"}}
+	s.Roots["provider"] = []string{"p"}
+	m.goTo("p", false)
+	lines, _ := m.detailsContent(100)
+	text := ansi.Strip(strings.Join(lines, "\n"))
+	require.Contains(t, text, "Manager: hardware")
+	require.Contains(t, text, "Configuration: [redacted]")
+	require.NotContains(t, text, "SECRET")
+	require.NotContains(t, text, id)
+}
+
+func TestInspectorAuditFindingsStayInAudit(t *testing.T) {
+	for _, tc := range []struct{ ref, advice, redundant string }{
+		{"v", "Test access", "Who Has Access"},
+		{"c", "before removing", "Used By"},
+		{"k", "before retiring", "Policy Mappings"},
+	} {
+		m, _ := setupModel(t)
+		s := m.snapshot
+		s.Nodes["c"] = inspectorCondition("staff")
+		s.Roots["condition"] = []string{"c"}
+		s.Nodes["k"].Status = "active"
+		n := s.Nodes[tc.ref]
+		n.Links = nil
+		n.Details = []string{"Audit: RAW"}
+		s.Roots["audit"] = []string{tc.ref}
+		view := func() string { lines, _ := m.detailsContent(140); return ansi.Strip(strings.Join(lines, "\n")) }
+		m.goTo(tc.ref, false)
+		require.NotContains(t, view(), tc.advice)
+		require.NotContains(t, view(), "RAW")
+		m.changeDomain(domainForKind("audit"))
+		text := view()
+		require.Contains(t, text, tc.advice)
+		require.Equal(t, 1, strings.Count(text, "Audit Finding"))
+		require.NotContains(t, text, tc.redundant)
+		require.NotContains(t, text, "RAW")
+		s.Warnings = []string{"partial"}
+		require.NotContains(t, view(), tc.advice)
+	}
+}
+
+func TestInspectorKeyListContext(t *testing.T) {
+	m, _ := setupModel(t)
+	s := m.snapshot
+	s.Nodes["k"].Base = true
+	s.Nodes["old"] = &console.Node{Ref: "old", Kind: "key", KID: "archive", Status: "rotated"}
+	s.Roots["key"] = append(s.Roots["key"], "old")
+	keys := []string{"k", "old"}
+	for _, kind := range []string{"kas", "provider"} {
+		s.Nodes[kind] = &console.Node{Ref: kind, Kind: kind, Label: kind, Children: keys, Links: keys}
+		s.Roots[kind] = []string{kind}
+		m.goTo(kind, false)
+		lines, positions := m.detailsContent(80)
+		require.Equal(t, keys, m.links())
+		require.Equal(t, "  kid [BASE]", lines[positions[0]])
+		require.Equal(t, "  archive rotated", lines[positions[1]])
+	}
+	m.goTo("n", false)
+	lines, _ := m.detailsContent(80)
+	require.NotContains(t, strings.Join(lines, "\n"), "[BASE]")
+}
+
+func TestInspectorFQNHangingIndent(t *testing.T) {
+	const label = "FQN: https://example.com/attr/clearance/value/restricted"
+	for _, width := range []int{10, 22, 40} {
+		lines := wrapInspector(label, width)
+		require.Greater(t, len(lines), 1)
+		for i, line := range lines {
+			require.LessOrEqual(t, ansi.StringWidth(line), width)
+			if i > 0 && width >= 13 {
+				require.True(t, strings.HasPrefix(line, "     "), line)
+			}
+		}
+		require.Equal(t, strings.ReplaceAll(label, " ", ""), strings.ReplaceAll(strings.Join(lines, ""), " ", ""))
+	}
+}
+
+func TestInspectorEmptyAudit(t *testing.T) {
+	m, _ := setupModel(t)
+	delete(m.snapshot.Roots, "audit")
+	m.changeDomain(domainForKind("audit"))
+	view := func() string { lines, _ := m.detailsContent(80); return strings.Join(lines, "\n") }
+	require.Contains(t, view(), "No findings")
+	require.Contains(t, view(), "Access Test")
+	m.query = "filter"
+	require.Contains(t, view(), "Clear the filter")
+	m.snapshot.Warnings = []string{"partial"}
+	require.NotContains(t, view(), "No findings")
+	require.Contains(t, view(), "Refresh")
+	m.changeDomain(domainForKind("provider"))
+	require.Equal(t, " Select an item", view())
+}
+
+func TestInspectorLostAuditSelection(t *testing.T) {
+	m, _ := setupModel(t)
+	m.snapshot.Roots["audit"] = []string{"v", "k"}
+	m.changeDomain(domainForKind("audit"))
+	require.True(t, m.selectRef("v"))
+	m.snapshot.Roots["audit"] = []string{"k"}
+	m.restoreSelection("v")
+	require.True(t, m.selectionLost)
+	for _, tc := range []struct{ query, prompt string }{
+		{"", "Select a finding"},
+		{"kid", "Select a finding"},
+		{"missing", "Clear the filter"},
+	} {
+		m.searchDraft = tc.query
+		m.applySearch()
+		lines, positions := m.detailsContent(80)
+		text := strings.Join(lines, "\n")
+		require.Contains(t, text, tc.prompt)
+		require.NotContains(t, text, "No findings")
+		require.Nil(t, m.selectedNode())
+		require.Empty(t, positions)
 	}
 }

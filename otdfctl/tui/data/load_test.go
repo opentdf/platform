@@ -143,7 +143,7 @@ func TestLoadInventoryJoinsAndAudit(t *testing.T) {
 	require.True(t, refs(s, "key:k1").Base)
 	require.False(t, refs(s, "key:k2").Base)
 	require.Equal(t, "rotated", refs(s, "key:old").Status)
-	require.ElementsMatch(t, []string{"value:v2", "condition:orphan", "key:k2"}, s.Roots["audit"])
+	require.Equal(t, []string{"value:v2", "condition:orphan", "key:k2"}, s.Roots["audit"])
 	require.Contains(t, strings.Join(refs(s, "mapping:m").Details, " "), ".email IN [alice]")
 	require.NotContains(t, fmt.Sprintf("%+v", refs(s, "provider:p")), "dont-show")
 	for _, kind := range []string{"namespace", "attribute", "value", "mapping", "condition", "action", "kas", "key", "provider"} {

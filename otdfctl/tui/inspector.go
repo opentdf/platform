@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"math"
 	"strings"
 
 	"github.com/opentdf/platform/otdfctl/tui/console"
@@ -34,49 +35,112 @@ func resourcePath(n *console.Node, parents []*console.Node) string {
 	return strings.Join(append(path, inspectorName(n)), " / ")
 }
 
-func overview(n *console.Node, parents []*console.Node) []string {
+// The service seeds these four names both globally and per namespace.
+// Classify by name, not the deprecated Action.value oneof.
+func actionClass(n *console.Node) string {
+	_, name := scopedName(n)
+	switch name {
+	case "create", "read", "update", "delete":
+		return "Standard"
+	default:
+		return "Custom"
+	}
+}
+
+func scopedName(n *console.Node) (string, string) {
+	if scope, local, ok := strings.Cut(rowName(n), " / "); ok {
+		return scope, local
+	}
+	if n.NamespaceID != "" {
+		return safeText(n.NamespaceID), rowName(n)
+	}
+	return "global", rowName(n)
+}
+
+var inspectorTypes = map[string]string{
+	"namespace": "Namespace", "attribute": "Attribute", "value": "Value",
+	"condition": "Condition Set", "mapping": "Subject Mapping", "action": "Action",
+	"kas": "KAS", "key": "Key", "provider": "Key Provider",
+}
+
+func (d *inspector) field(label, value string) {
+	if value != "" {
+		d.text(label + ": " + shortIDs(safeText(value)))
+	}
+}
+
+// Never forward raw provider configuration, duplicated rule text or findings.
+func (d *inspector) overview(n *console.Node, parents []*console.Node) {
+	d.field("Type", inspectorTypes[n.Kind])
+	d.field("ID", n.ID)
 	name := inspectorName(n)
-	lines := []string{resourcePath(n, parents)}
-	if n.FQN != "" {
-		lines = append(lines, "FQN  "+safeText(n.FQN))
-	}
-	if n.KASURI != "" && name != safeEndpoint(n.KASURI) && (len(parents) == 0 || rowName(parents[0]) != safeEndpoint(n.KASURI)) {
-		lines = append(lines, "KAS  "+safeEndpoint(n.KASURI))
-	}
-	var meta []string
-	if rule := rowField(n, "Rule:"); rule != "" {
-		meta = append(meta, "Rule  "+strings.ReplaceAll(strings.TrimPrefix(rule, "ATTRIBUTE_RULE_TYPE_ENUM_"), "_", " "))
-	}
-	if n.Status != "" {
-		meta = append(meta, "Status  "+safeText(n.Status))
-	}
-	if n.Base {
-		meta = append(meta, "Base key")
-	}
-	if len(meta) > 0 {
-		lines = append(lines, strings.Join(meta, " · "))
-	}
-	if n.ID != "" && name != n.ID && !strings.HasSuffix(name, " / "+n.ID) {
-		lines = append(lines, "ID  "+safeText(n.ID))
-	}
-	for _, detail := range n.Details {
-		if strings.HasPrefix(detail, "Rule:") || n.Kind == "mapping" {
-			continue
+	switch n.Kind {
+	case "mapping", "condition", "action":
+		scope, local := scopedName(n)
+		if n.Kind == "action" {
+			d.field("Name", local)
+			d.field("Class", actionClass(n))
 		}
-		if n.Kind == "condition" && !strings.HasPrefix(detail, "Audit:") && !strings.HasPrefix(detail, "Used by ") {
-			continue
-		}
-		if n.Kind == "key" {
-			if alg, ok := strings.CutPrefix(detail, "Algorithm: "); ok {
-				detail = "Algorithm  " + strings.ReplaceAll(treeAlgorithm(alg), "_", " ")
+		if len(parents) > 0 {
+			scope = rowName(parents[0])
+			if scope == "global" {
+				scope += " (namespace)"
 			}
-			if mode, ok := strings.CutPrefix(detail, "Mode: "); ok {
-				detail = "Mode  " + strings.ToLower(strings.ReplaceAll(strings.TrimPrefix(mode, "KEY_MODE_"), "_", " "))
-			}
+			d.target(parents[0], "Scope: "+scope)
+		} else {
+			d.field("Scope", scope)
 		}
-		lines = append(lines, plainLines(detail)...)
+	case "attribute", "value":
+		d.field("Path", resourcePath(n, parents))
+		if rule := rowField(n, "Rule:"); rule != "" {
+			rule = strings.TrimPrefix(rule, "ATTRIBUTE_RULE_TYPE_ENUM_")
+			rule = strings.NewReplacer("anyOf", "ANY OF", "allOf", "ALL OF", "_", " ").Replace(rule)
+			d.field("Rule", strings.ToUpper(rule))
+		}
+	case "key":
+		d.field("KID", name)
+		if n.KASURI != "" && (len(parents) == 0 || rowName(parents[0]) != safeEndpoint(n.KASURI)) {
+			d.field("KAS URI", safeEndpoint(n.KASURI))
+		}
+		alg := treeAlgorithm(rowField(n, "Algorithm:"))
+		d.field("Algorithm", strings.ReplaceAll(alg, "_", " "))
+		mode := n.KeyMode
+		if mode == "" {
+			mode = rowField(n, "Mode:")
+		}
+		d.field("Mode", strings.ToLower(strings.ReplaceAll(strings.TrimPrefix(mode, "KEY_MODE_"), "_", " ")))
+		if n.Base {
+			d.field("Base key", "Yes")
+		}
+	default:
+		if name != n.ID && (n.KASURI == "" || name != safeEndpoint(n.KASURI)) {
+			d.field("Name", name)
+		}
+		if n.Kind == "kas" && n.KASURI != "" {
+			d.field("URI", safeEndpoint(n.KASURI))
+		}
+		if n.Kind == "provider" {
+			d.field("Manager", rowField(n, "Manager:"))
+			d.field("Configuration", "[redacted]")
+		}
 	}
-	return lines
+	d.field("FQN", n.FQN)
+	d.field("Status", n.Status)
+}
+
+func (d *inspector) finding(kind string) {
+	var explanation string
+	switch kind {
+	case "value":
+		explanation = "No subject mapping targets this value directly. Test access for the intended subject before adding a mapping."
+	case "condition":
+		explanation = "No subject or dynamic value mapping uses this condition set. Check whether a mapping should reference it before removing it."
+	case "key":
+		explanation = "This active key has no direct policy mappings. Check its intended scope and any existing encrypted data before retiring it."
+	default:
+		return
+	}
+	d.text("", accentStyle.Render("Audit Finding"), explanation)
 }
 
 func (d *inspector) keyFallback() string {
@@ -94,11 +158,16 @@ func (d *inspector) keyFallback() string {
 func (d *inspector) mappingSummary(mapping *console.Node) string {
 	value, condition, actions := mappingParts(mapping, d.snapshot.Nodes)
 	line := "ALLOW  " + shortIDs(actions)
-	if value != nil && d.selected != value {
-		line = shortIDs(resourcePath(value, d.parents(value))) + "\n" + line
-	}
-	if condition != nil && d.selected == condition {
-		return line
+	if d.selected.Kind == "condition" || d.selected.Kind == "action" {
+		path := "Value unavailable"
+		if value != nil {
+			// Keep the namespace even in a narrow inspector; wrap the full path.
+			path = mappingPath(value, d.snapshot.Nodes, math.MaxInt)
+		}
+		if d.selected.Kind == "condition" {
+			return "• " + path + " → " + shortIDs(actions)
+		}
+		line = "• " + path
 	}
 	when := conditionSummary(condition)
 	if strings.Contains(when, "\n") {

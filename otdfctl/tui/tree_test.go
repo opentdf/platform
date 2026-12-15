@@ -110,20 +110,198 @@ func TestMappingTableUnicodeAndClipping(t *testing.T) {
 	}
 }
 
-func TestConditionTableSummary(t *testing.T) {
+func TestConditionTableUsage(t *testing.T) {
 	m := &model{snapshot: fixture(), domain: domainForKind("condition")}
 	setupTableRows(m)
-	c := m.snapshot.Nodes["c"]
-	for _, width := range []int{53, 75} {
+	nodes := m.snapshot.Nodes
+	nodes["n"].Label, nodes["a"].Label, nodes["v"].Label = "example.com", "cards", "queen"
+	c := nodes["c"]
+	c.DynamicUse = false
+	for _, width := range []int{47, 53, 75} {
 		cols, header := columnsFor("condition", width)
 		line := ansi.Strip(m.treeLine(cols, treeRow{ref: "c"}, false))
 		require.Contains(t, line, `clientId = "opentdf"`)
 		require.NotContains(t, line, c.ID[:8])
-		before, _, found := strings.Cut(line, "1 mapping · dynamic use")
+		before, _, found := strings.Cut(line, "example.com/cards/queen")
 		require.True(t, found, line)
-		require.Equal(t, strings.Index(header, "SUMMARY"), ansi.StringWidth(before))
+		require.Equal(t, strings.Index(header, "USED BY"), ansi.StringWidth(before))
 	}
+	cols, _ := columnsFor("condition", 53)
+	nodes["other"] = &console.Node{Kind: "mapping", Links: []string{"v"}}
+	c.Links = append(c.Links, "other")
+	require.Contains(t, m.treeLine(cols, treeRow{ref: "c"}, true), "example.com/cards/queen +1")
+	c.DynamicUse = true
+	require.Contains(t, m.treeLine(cols, treeRow{ref: "c"}, true), "cards/queen +1 · dynamic")
+	c.Links = nil
+	require.Contains(t, m.treeLine(cols, treeRow{ref: "c"}, true), "Dynamic use")
+	c.DynamicUse = false
+	require.Contains(t, m.treeLine(cols, treeRow{ref: "c"}, true), "Unused #d73c58a6")
+	m.snapshot.Warnings = []string{"partial inventory"}
+	require.NotContains(t, m.treeLine(cols, treeRow{ref: "c"}, true), "Unused")
 	c.SubjectSets[0][0].Clauses[0].Values = []string{c.ID}
-	cols, _ := columnsFor("condition", 100)
+	cols, _ = columnsFor("condition", 100)
 	require.Contains(t, m.treeLine(cols, treeRow{ref: "c"}, true), c.ID)
+}
+
+func TestIdenticalConditionRowsKeepIDsWhenFiltered(t *testing.T) {
+	m := &model{snapshot: fixture(), domain: domainForKind("condition")}
+	setupTableRows(m)
+	c := m.snapshot.Nodes["c"]
+	c.DynamicUse = false
+	second := *c
+	second.ID = "f1234567-50ee-46ae-8557-66ca67886fb1"
+	m.snapshot.Nodes["other"] = &second
+	m.snapshot.Roots["condition"] = []string{"c", "other"}
+	for _, links := range [][]string{{"m"}, nil} {
+		c.Links, second.Links = links, links
+		m.query = ""
+		view := ansi.Strip(strings.Join(m.treeView(53, 8), "\n"))
+		require.Contains(t, view, "#d73c58a6")
+		require.Contains(t, view, "#f1234567")
+		m.query = "f1234567"
+		view = ansi.Strip(strings.Join(m.treeView(53, 8), "\n"))
+		require.NotContains(t, view, "#d73c58a6")
+		require.Contains(t, view, "#f1234567")
+	}
+	m.query = ""
+	second.ID = "d73c58a6-50ee-46ae-8557-66ca67886fb2"
+	view := ansi.Strip(strings.Join(m.treeView(53, 8), "\n"))
+	require.Contains(t, view, "#d73c58a6:1")
+	require.Contains(t, view, "#d73c58a6:2")
+}
+
+func TestInventoryAndAuditColumns(t *testing.T) {
+	m := &model{snapshot: fixture()}
+	setupTableRows(m)
+	nodes := m.snapshot.Nodes
+	nodes["p"] = &console.Node{Kind: "provider", Label: "東", Details: []string{"Manager: vault", "Configuration: SECRET"}, Links: []string{"k", "m"}}
+	nodes["read"].Links = []string{"m", "k"}
+	nodes["custom"] = &console.Node{Kind: "action", Label: "Engineering / approve", NamespaceID: "n-id"}
+	nodes["v"].Status = "inactive"
+	for _, tc := range []struct{ domain, ref, name, heading, cell, count string }{
+		{"action", "read", "read", "TYPE", "Standard", "1"},
+		{"action", "custom", "Engineering / approve", "TYPE", "Custom", "0"},
+		{"provider", "p", "東", "MANAGER", "vault", "1"},
+		{"audit", "v", "No subject mapping", "RESOURCE", "Value: ", ""},
+		{"audit", "k", "Unmapped key", "RESOURCE", "kid", ""},
+		{"audit", "c", "Orphan condition", "RESOURCE", `clientId = "opentdf" #d73c58a6`, ""},
+	} {
+		m.domain = domainForKind(tc.domain)
+		for _, width := range []int{1, 21, 32, 53, 75} {
+			cols, header := columnsFor(tc.domain, width)
+			line := ansi.Strip(m.treeLine(cols, treeRow{ref: tc.ref}, false))
+			require.LessOrEqual(t, ansi.StringWidth(header), width)
+			require.LessOrEqual(t, ansi.StringWidth(line), width)
+			require.NotContains(t, line, "SECRET")
+			require.NotContains(t, line, "inactive")
+			if width >= 53 {
+				require.Contains(t, line, tc.name)
+				if tc.ref == "v" {
+					require.Contains(t, line, "Clearance/Secret")
+				}
+				before, _, ok := strings.Cut(line, tc.cell)
+				require.True(t, ok, line)
+				require.Equal(t, strings.Index(header, tc.heading), ansi.StringWidth(before))
+				if tc.count != "" {
+					require.True(t, strings.HasSuffix(line, " "+tc.count+" "), line)
+				}
+			}
+		}
+	}
+}
+
+func TestAuditEmptyStatesAndCompactResources(t *testing.T) {
+	m := &model{snapshot: fixture(), domain: domainForKind("audit")}
+	setupTableRows(m)
+	m.snapshot.Roots["audit"] = []string{"v", "k", "c"}
+	view := func(width int) string { return ansi.Strip(strings.Join(m.treeView(width, 8), "\n")) }
+	for _, width := range []int{10, 16, 21, 31} {
+		text := view(width)
+		for _, want := range []string{"Secret", "kid", "clientId"} {
+			require.Contains(t, text, want)
+		}
+		if width >= 16 {
+			require.Contains(t, text, "Value Secret")
+			require.Contains(t, text, "Key   kid")
+			require.Contains(t, text, "Cond. clientId")
+		}
+	}
+	m.snapshot.Roots["audit"] = nil
+	require.Contains(t, view(53), "No audit findings")
+	m.query = "missing"
+	require.Contains(t, view(53), "No matches")
+	m.snapshot.Warnings = []string{"incomplete"}
+	for _, query := range []string{"", "missing"} {
+		m.query = query
+		require.Contains(t, view(53), "Audit unavailable: incomplete inventory")
+		require.NotContains(t, view(53), "No audit findings")
+	}
+}
+
+func TestListResourceIDsAndManagerLabels(t *testing.T) {
+	m := &model{snapshot: fixture()}
+	setupTableRows(m)
+	nodes := m.snapshot.Nodes
+	id := nodes["c"].ID
+	nodes["v"].Label = id
+	nodes["read"].Label = "global / " + id
+	nodes["kas"] = &console.Node{Kind: "kas", Label: "https://" + id + ".example.com?token=SECRET"}
+	for _, ref := range []string{"kas", "m"} {
+		m.domain = domainForKind(nodes[ref].Kind)
+		cols, _ := columnsFor(nodes[ref].Kind, 200)
+		line := ansi.Strip(m.treeLine(cols, treeRow{ref: ref}, false))
+		require.NotContains(t, line, id)
+		require.NotContains(t, line, "SECRET")
+		require.Contains(t, line, "d73c58a6…")
+		if ref == "m" {
+			require.Contains(t, line, "create, d73c58a6…")
+		}
+	}
+	m.domain = domainForKind("provider")
+	cols, _ := columnsFor("provider", 140)
+	for manager, want := range map[string]string{
+		"Bearer\tSECRET":               "[redacted]",
+		"Bearer SECRET":                "[redacted]",
+		"password: SECRET":             "[redacted]",
+		"vault/SECRET":                 "[redacted]",
+		"secret://SECRET":              "[redacted]",
+		"https://SECRET:99999":         "[redacted]",
+		"https://SECRET..test":         "[redacted]",
+		"vault-east_2":                 "vault-east_2",
+		"KEY_PROVIDER_MANAGER_AWS_KMS": "AWS KMS",
+		"https://user:SECRET@vault.test/path?token=SECRET": "https://vault.test",
+		`{"token":"SECRET"}`:                               "[redacted]",
+		"vault\x1b]52;c;SECRET\a":                          "vault",
+	} {
+		nodes["p"] = &console.Node{Kind: "provider", Label: "East", Details: []string{"Manager: " + manager}}
+		line := ansi.Strip(m.treeLine(cols, treeRow{ref: "p"}, true))
+		require.Contains(t, line, want)
+		require.NotContains(t, line, "SECRET")
+		require.NotContains(t, line, "MANAGER_")
+	}
+}
+
+func TestNarrowConditionOrdinals(t *testing.T) {
+	m := &model{snapshot: fixture()}
+	setupTableRows(m)
+	first := m.snapshot.Nodes["c"]
+	first.Links, first.DynamicUse = nil, false
+	second := *first
+	second.ID = "d73c58a6-50ee-46ae-8557-66ca67886fb2"
+	m.snapshot.Nodes["second"] = &second
+	m.snapshot.Roots["condition"] = []string{"c", "second"}
+	m.snapshot.Roots["audit"] = []string{"second", "c"}
+	for _, domain := range []string{"condition", "audit"} {
+		m.domain = domainForKind(domain)
+		for _, width := range []int{21, 26, 32, 40} {
+			m.query = ""
+			view := ansi.Strip(strings.Join(m.treeView(width, 8), "\n"))
+			require.Contains(t, view, "#1", view)
+			require.Contains(t, view, "#2", view)
+			m.query = "67886fb2"
+			view = ansi.Strip(strings.Join(m.treeView(width, 8), "\n"))
+			require.NotContains(t, view, "#1", view)
+			require.Contains(t, view, "#2", view)
+		}
+	}
 }

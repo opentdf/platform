@@ -2,9 +2,12 @@
 package decision
 
 import (
+	"cmp"
 	"context"
 	"errors"
-	"sort"
+	"maps"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -77,6 +80,9 @@ func evaluate(ctx context.Context, h authorizationHandler, actor, action string,
 	if err != nil {
 		return nil, errors.New("authorization decision request failed")
 	}
+	if id := response.GetDecision().GetEphemeralResourceId(); id != "" && id != req.GetResource().GetEphemeralId() {
+		return nil, errors.New("authorization server returned a decision for a different resource")
+	}
 	var result string
 	switch response.GetDecision().GetDecision() {
 	case authorizationv2.Decision_DECISION_PERMIT:
@@ -88,55 +94,59 @@ func evaluate(ctx context.Context, h authorizationHandler, actor, action string,
 	}
 	entitlements, err := h.AuthorizationGetEntitlements(ctx, &authorizationv2.GetEntitlementsRequest{EntityIdentifier: entityIdentifier})
 
-	lines := []string{"Decision: " + result, "Entity (" + actorKind + "): " + safe(actor), "Action: " + safe(action), "Fulfillable obligations: (none supplied)", "Resource values:"}
+	lines := []string{"Decision: " + result, "Request", "  Entity (" + actorKind + "): " + safe(actor), "  Action: " + safe(action)}
 	for _, fqn := range values {
-		lines = append(lines, "  "+safe(fqn))
+		lines = append(lines, "  Value: "+safe(fqn))
 	}
 	obligations := append([]string(nil), response.GetDecision().GetRequiredObligations()...)
-	sort.Strings(obligations)
-	lines = append(lines, "Required obligations:")
+	slices.Sort(obligations)
+	lines = append(lines, "  Fulfillable obligations: (none supplied)", "Required obligations")
 	if len(obligations) == 0 {
 		lines = append(lines, "  (none returned)")
 	}
 	for _, obligation := range obligations {
 		lines = append(lines, "  "+safe(obligation))
 	}
+	lines = append(lines, "Entitlements")
 	contextValues := append([]string(nil), values...)
 	if err != nil || entitlements == nil {
-		lines = append(lines, "Entitlements: unavailable")
+		lines = append(lines, "  (unavailable)")
 		return appendPolicyContext(lines, s, contextValues), nil
 	}
-	lines = append(lines, "Entitlements (returned by server):")
 	count := 0
 	for _, entitlement := range entitlements.GetEntitlements() {
 		if entitlement == nil {
 			continue
 		}
 		count++
-		lines = append(lines, "  entity_id="+safe(entitlement.GetEphemeralId())+" category="+safe(entitlement.GetEntityCategory().String()))
-		keys := make([]string, 0, len(entitlement.GetActionsPerAttributeValueFqn()))
-		for fqn := range entitlement.GetActionsPerAttributeValueFqn() {
-			keys = append(keys, fqn)
-		}
-		sort.Strings(keys)
+		lines = append(lines, "  "+entityLabel(entitlement))
+		byValue := entitlement.GetActionsPerAttributeValueFqn()
+		keys := slices.Sorted(maps.Keys(byValue))
 		if len(keys) == 0 {
 			lines = append(lines, "    (no values returned)")
 		}
 		for _, fqn := range keys {
 			contextValues = append(contextValues, fqn)
-			actions := entitlement.GetActionsPerAttributeValueFqn()[fqn].GetActions()
-			names := make([]string, 0, len(actions))
+			actions := byValue[fqn].GetActions()
+			names := make(actionList)
 			for _, a := range actions {
-				if a != nil {
-					name := "name=" + safe(a.GetName())
-					if ns := a.GetNamespace(); ns != nil {
-						name += " namespace_id=" + safe(ns.GetId()) + " namespace_fqn=" + safe(ns.GetFqn()) + " namespace_name=" + safe(ns.GetName())
-					}
-					names = append(names, name)
+				if a == nil {
+					continue
 				}
+				ns := a.GetNamespace()
+				var scope string
+				if label := cmp.Or(ns.GetName(), ns.GetFqn()); label != "" {
+					scope = safe(label)
+				} else if ns.GetId() != "" {
+					scope = quotedID(ns.GetId())
+				}
+				name := safe(a.GetName())
+				if a.GetName() == "" {
+					name = quotedID(a.GetId())
+				}
+				names.add(scope, name, cmp.Or(ns.GetId(), ns.GetFqn(), ns.GetName()))
 			}
-			sort.Strings(names)
-			lines = append(lines, "    value="+safe(fqn)+" actions=["+strings.Join(names, ", ")+"]")
+			lines = append(lines, "    Value: "+safe(fqn), "      Actions: "+names.render("(none returned)"))
 		}
 	}
 	if count == 0 {
@@ -145,76 +155,163 @@ func evaluate(ctx context.Context, h authorizationHandler, actor, action string,
 	return appendPolicyContext(lines, s, contextValues), nil
 }
 
+func entityLabel(e *authorizationv2.EntityEntitlements) string {
+	var category string
+	switch e.GetEntityCategory() {
+	case entity.Entity_CATEGORY_SUBJECT:
+		category = "Subject"
+	case entity.Entity_CATEGORY_ENVIRONMENT:
+		category = "Environment"
+	case entity.Entity_CATEGORY_UNSPECIFIED:
+		category = "Unspecified entity"
+	default:
+		category = "Unknown entity"
+	}
+	if id := e.GetEphemeralId(); id != "" && !strings.EqualFold(category, id) {
+		category += " " + quotedID(id)
+	}
+	return category
+}
+
+var uuid = regexp.MustCompile(`(?i)^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$`)
+
+// Only the generated marker is non-ASCII. Never unescape a literal ellipsis.
+func quotedID(id string) string {
+	if uuid.MatchString(id) {
+		return `"` + id[:8] + `…"`
+	}
+	return safe(id)
+}
+
+// Each label can represent more than one namespace. Retain the full scope
+// identity until rendering, including when two IDs have the same short form.
+type actionList map[string][]string
+
+func (a actionList) add(scope, name, scopeID string) {
+	if scope != "" {
+		name = strings.TrimSuffix(scope, `"`) + " / " + strings.TrimPrefix(name, `"`)
+	}
+	a[name] = append(a[name], scopeID)
+}
+
+func (a actionList) render(empty string) string {
+	var labels []string
+	for _, name := range slices.Sorted(maps.Keys(a)) {
+		scopes := a[name]
+		slices.Sort(scopes)
+		scopes = slices.Compact(scopes)
+		if len(scopes) == 1 {
+			labels = append(labels, name)
+			continue
+		}
+		for i, id := range scopes {
+			scope := "global"
+			if id != "" {
+				scope = quotedID(id)
+			}
+			if (i > 0 && quotedID(scopes[i-1]) == scope) || (i+1 < len(scopes) && quotedID(scopes[i+1]) == scope) {
+				scope += " #" + strconv.Itoa(i+1)
+			}
+			labels = append(labels, name+" ("+scope+")")
+		}
+	}
+	return cmp.Or(strings.Join(labels, ", "), empty)
+}
+
+func list(items []string, empty string) string {
+	if len(items) == 0 {
+		return empty
+	}
+	slices.Sort(items)
+	return strings.Join(slices.Compact(items), ", ")
+}
+
 // Quote dynamic data as ASCII so controls, escape sequences and bidi marks
 // cannot alter the terminal or forge lines.
 func safe(value string) string { return strconv.QuoteToASCII(value) }
 
 func appendPolicyContext(lines []string, s *console.Snapshot, fqns []string) []string {
-	lines = append(lines, "Related policy mappings (inventory context only; not decision explanations):")
+	lines = append(lines, "Related mappings", "  Inventory only; not a decision explanation.")
 	if s == nil {
 		return append(lines, "  (inventory unavailable)")
 	}
 	if len(s.Warnings) > 0 {
 		lines = append(lines, "  (inventory incomplete)")
 	}
-	valueRefs := make(map[string]bool)
+	// Accept links in either direction, including incomplete inventories.
+	values := make(map[string]string)
+	byMapping := make(map[string][]string)
 	for ref, n := range s.Nodes {
 		if n == nil || n.Kind != "value" || n.FQN == "" {
 			continue
 		}
 		for _, fqn := range fqns {
 			if strings.EqualFold(fqn, n.FQN) {
-				valueRefs[ref] = true
+				values[ref] = safe(n.FQN)
+				for _, link := range n.Links {
+					if m := s.Nodes[link]; m != nil && m.Kind == "mapping" {
+						byMapping[link] = append(byMapping[link], values[ref])
+					}
+				}
 				break
 			}
 		}
 	}
-	mappingRefs := make(map[string]bool)
 	for ref, n := range s.Nodes {
-		if n == nil {
-			continue
-		}
-		if n.Kind == "mapping" {
+		if n != nil && n.Kind == "mapping" {
 			for _, link := range n.Links {
-				if valueRefs[link] {
-					mappingRefs[ref] = true
-				}
-			}
-		}
-		if valueRefs[ref] {
-			for _, link := range n.Links {
-				if linked := s.Nodes[link]; linked != nil && linked.Kind == "mapping" {
-					mappingRefs[link] = true
+				if value, ok := values[link]; ok {
+					byMapping[ref] = append(byMapping[ref], value)
 				}
 			}
 		}
 	}
-	refs := make([]string, 0, len(mappingRefs))
-	for ref := range mappingRefs {
-		refs = append(refs, ref)
-	}
-	sort.Strings(refs)
-	if len(refs) == 0 {
+	if len(byMapping) == 0 {
 		return append(lines, "  (none found in inventory)")
 	}
-	for _, ref := range refs {
+	for _, ref := range slices.Sorted(maps.Keys(byMapping)) {
 		mapping := s.Nodes[ref]
-		lines = append(lines, "  mapping id="+safe(mapping.ID)+" label="+safe(mapping.Label))
-		for _, detail := range mapping.Details {
-			lines = append(lines, "    detail="+safe(detail))
-		}
-		links := append([]string(nil), mapping.Links...)
-		sort.Strings(links)
-		for _, link := range links {
+		actions := make(actionList)
+		var condition *console.Node
+		for _, link := range mapping.Links {
 			n := s.Nodes[link]
-			if n == nil || (n.Kind != "condition" && n.Kind != "action" && n.Kind != "value") {
+			if n == nil {
 				continue
 			}
-			lines = append(lines, "    "+n.Kind+" id="+safe(n.ID)+" label="+safe(n.Label)+" fqn="+safe(n.FQN))
-			for _, detail := range n.Details {
-				lines = append(lines, "      detail="+safe(detail))
+			switch n.Kind {
+			case "condition":
+				condition = n
+			case "action":
+				name := cmp.Or(n.Label, n.ID)
+				var scope string
+				if n.NamespaceID == "" {
+					name = strings.TrimPrefix(name, "global / ")
+				} else if strings.HasPrefix(name, n.NamespaceID+" / ") {
+					scope = quotedID(n.NamespaceID)
+					name = strings.TrimPrefix(name, n.NamespaceID+" / ")
+				} else if !strings.Contains(name, " / ") {
+					scope = quotedID(n.NamespaceID)
+				}
+				actions.add(scope, quotedID(name), n.NamespaceID)
 			}
 		}
+		lines = append(lines, "  Mapping "+quotedID(mapping.ID)+"  Value: "+list(byMapping[ref], "(unavailable)"),
+			"    Actions: "+actions.render("(unavailable)"), "    Rule: "+mappingRule(condition))
 	}
 	return lines
+}
+
+func mappingRule(condition *console.Node) string {
+	// Literal strings are already quoted. Escape printable non-ASCII without
+	// re-escaping quotes, backslashes or controls inside them.
+	var out strings.Builder
+	for _, r := range console.CompactCondition(condition) {
+		if r > 127 {
+			escaped := strconv.QuoteRuneToASCII(r)
+			out.WriteString(escaped[1 : len(escaped)-1])
+		} else {
+			out.WriteRune(r)
+		}
+	}
+	return out.String()
 }

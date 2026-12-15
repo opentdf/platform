@@ -14,6 +14,7 @@ func TestConditionLiterals(t *testing.T) {
 	}{
 		{console.Clause{Selector: ".clientId", Operator: "IN", Values: []string{"opentdf"}}, `clientId = "opentdf"`},
 		{console.Clause{Selector: ".clientId", Operator: "IN", Values: []string{`  a, "b"\  `}}, `clientId = "  a, \"b\"\\  "`},
+		{console.Clause{Selector: ".groups[]", Operator: "IN", Values: []string{"admin"}}, `.groups[] IN ["admin"]`},
 		{console.Clause{Selector: ".realm.roles[]", Operator: "IN", Values: []string{"a, b", "", "12345678-1234-1234-1234-123456789012"}}, `.realm.roles[] IN ["a, b", "", "12345678-1234-1234-1234-123456789012"]`},
 		{console.Clause{Selector: ".role", Operator: "87", Values: []string{"x\n\x1b[2J\u202e"}}, `role 87 ["x\n\x1b[2J\u202e"]`},
 	} {
@@ -40,12 +41,12 @@ func TestConditionGroupSemantics(t *testing.T) {
   • ALL OF (AND):
       • ANY OF (OR):
           • a = "x"
-          • b NOT_IN ["y"]
-      • c IN_CONTAINS ["z"]
+          • b not in ["y"]
+      • c contains any of ["z"]
   • d = "w"`, conditionSummary(n))
-	require.Equal(t, `(((a = "x" OR b NOT_IN ["y"]) AND c IN_CONTAINS ["z"]) AND d = "w")`, compactCondition(n))
+	require.Equal(t, `(((a = "x" OR b not in ["y"]) AND c contains any of ["z"]) AND d = "w")`, compactCondition(n))
 	n.SubjectSets[0][0].Operator = "88"
-	require.Contains(t, compactCondition(n), `Group operator (88): (a = "x"; b NOT_IN ["y"])`)
+	require.Contains(t, compactCondition(n), `Group operator (88): (a = "x"; b not in ["y"])`)
 }
 
 func TestMappingPartsPreserveScope(t *testing.T) {

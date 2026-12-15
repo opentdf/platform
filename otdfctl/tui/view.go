@@ -3,10 +3,11 @@ package tui
 import (
 	"net/url"
 	"strings"
-	"unicode"
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/opentdf/platform/otdfctl/tui/console"
 )
 
 var (
@@ -19,15 +20,7 @@ var (
 
 // safeText rejects terminal controls, escape sequences, and invisible format
 // characters even when a remote server violates the display-safe contract.
-func safeText(s string) string {
-	s = ansi.Strip(s)
-	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || !unicode.IsPrint(r) {
-			return -1
-		}
-		return r
-	}, s)
-}
+func safeText(s string) string { return console.SafeText(s) }
 func safeEndpoint(s string) string {
 	u, err := url.Parse(s)
 	if err == nil && u.Host != "" {
@@ -85,16 +78,6 @@ func wrapLines(lines []string, width int) []string {
 		wrapped = append(wrapped, strings.Split(ansi.Hardwrap(line, max(1, width), true), "\n")...)
 	}
 	return wrapped
-}
-func (m *model) resultLines(width int) []string {
-	lines := []string{accentStyle.Render("DECISION RESULTS"), ""}
-	for _, line := range m.results {
-		lines = append(lines, plainLines(line)...)
-	}
-	if len(m.results) == 0 {
-		lines = append(lines, "No results returned.")
-	}
-	return wrapLines(lines, width)
 }
 func visibleOffset(selected, offset, height int) int {
 	if height <= 0 {
@@ -272,6 +255,15 @@ func (m *model) View() string {
 			}
 		case modeDecision:
 			footer = "tab next field  ctrl+s evaluate  esc back"
+			if width < 41 {
+				footer = "enter next  esc back  ctrl+s evaluate"
+			}
+			if m.decisionField == len(m.decisionFields)-1 {
+				footer = "enter evaluate  esc back  shift+tab previous field"
+			}
+			if m.loading {
+				footer = ""
+			}
 		case modeResults:
 			footer = "↑↓ / pgup pgdn scroll  esc back"
 		}
@@ -507,20 +499,14 @@ func (m *model) modalView(width, height int) []string {
 	case modeCreate, modeEditor:
 		return m.dialogView(width, height)
 	case modeDecision:
-		lines = []string{accentStyle.Render("TEST A DECISION"), "", "Username or email", "  " + safeText(m.decisionFields[0]), "", "Action name", "  " + safeText(m.decisionFields[1]), "", "Value FQNs (comma-separated)", "  " + safeText(m.decisionFields[2]), "", "Enter on the last field or Ctrl+S to evaluate."}
-		selected = 3 + m.decisionField*3
-		if selected < len(lines) {
-			lines[selected] = selectedStyle.Render(fit(lines[selected]+"_", width))
-		}
+		return m.decisionView(width, height)
 	case modeResults:
-		lines = m.resultLines(width)
+		return m.resultView(width, height)
 	}
 	offset := 0
 	switch m.mode {
 	case modeHelp:
 		offset = min(m.modalOffset, max(0, len(lines)-height))
-	case modeResults:
-		offset = m.resultOffset
 	default:
 		if selected >= height {
 			offset = selected - height + 1

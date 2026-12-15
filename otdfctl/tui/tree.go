@@ -4,10 +4,14 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/opentdf/platform/otdfctl/tui/console"
 )
 
 // Column widths include the gap before the next column.
-type treeColumns struct{ name, rule, algorithm, mode, summary, actions, condition int }
+type treeColumns struct {
+	name, rule, algorithm, mode, summary, actions, condition, detail int
+	tags                                                             map[string]string
+}
 
 func columnsFor(domain string, width int) (treeColumns, string) {
 	c := treeColumns{name: width}
@@ -31,13 +35,30 @@ func columnsFor(domain string, width int) (treeColumns, string) {
 		if width >= 47 {
 			c.mode = 10
 		}
-	case "provider", "condition", "action":
-		if domain == "condition" {
-			title = "CONDITION"
+	case "condition":
+		if width >= 26 {
+			c.summary = min(width/2, 46)
+			c.name -= c.summary
 		}
-		if width >= 34 {
-			c.summary = min(24, width/2)
+		return c, c.line("   CONDITION", "", "", "", "USED BY")
+	case "action", "provider":
+		if width >= 24 {
+			c.summary = 5
+			if domain == "action" {
+				c.summary = 9
+			}
 		}
+		if width >= 32 {
+			c.detail = 10
+			if domain == "provider" {
+				c.detail = width / 3
+			}
+		}
+		c.name -= c.detail + c.summary
+		if domain == "action" {
+			return c, c.inventoryLine("   ACTION", "TYPE", "MAPPINGS")
+		}
+		return c, c.inventoryLine("   PROVIDER", "MANAGER", "KEYS")
 	case "mapping":
 		// Reserve room for two standard actions and a short equality predicate
 		// even in the split view of a 100-column terminal.
@@ -48,7 +69,17 @@ func columnsFor(domain string, width int) (treeColumns, string) {
 		}
 		return c, c.mappingLine("   VALUE", "ACTIONS", "WHEN (CONDITION)")
 	case "audit":
-		title = "UNUSED RESOURCES"
+		if width < 12 {
+			return c, ansi.Truncate(" RESOURCE", width, "…")
+		}
+		c.name = 22
+		if width < 32 {
+			c.name = 7
+			c.summary = width - c.name
+			return c, c.line(" TYPE", "", "", "", "RESOURCE")
+		}
+		c.summary = width - c.name
+		return c, c.line("   FINDING", "", "", "", "RESOURCE")
 	case "tester":
 		return c, ""
 	}
@@ -80,8 +111,7 @@ func (c treeColumns) line(name, rule, alg, mode, summary string) string {
 	}
 	if c.algorithm > 0 && c.summary > 0 {
 		// MAPS aligns on its final digit with a gutter before the pane border.
-		summary = ansi.Truncate(summary, c.summary-1, "…")
-		summary = strings.Repeat(" ", max(0, c.summary-1-ansi.StringWidth(summary))) + summary + " "
+		summary = countCell(summary, c.summary)
 	}
 	return treeCell(name, c.name) + treeCell(rule, c.rule) + treeCell(alg, c.algorithm) + treeCell(mode, c.mode) + ansi.Truncate(summary, c.summary, "…")
 }
@@ -117,6 +147,61 @@ func (f rowFields) summaryText(width int, selected bool) string {
 	return strings.Join(parts, sep)
 }
 
+func countCell(count string, width int) string {
+	count = ansi.Truncate(count, width-1, "…")
+	return strings.Repeat(" ", max(0, width-1-ansi.StringWidth(count))) + count + " "
+}
+
+func (c treeColumns) inventoryLine(name, detail, count string) string {
+	if c.summary == 0 {
+		return ansi.Truncate(name, c.name, "…")
+	}
+	return treeCell(name, c.name) + treeCell(detail, c.detail) + countCell(count, c.summary)
+}
+
+func (m *model) auditLine(c treeColumns, prefix, ref string, n *console.Node) string {
+	finding, category, resource := "Finding", "Other", shortIDs(rowName(n))
+	compact := c.name+c.summary < 32
+	switch n.Kind {
+	case "value":
+		finding, category = "No subject mapping", "Value"
+		if !compact {
+			label := "Value: "
+			if c.summary < 13 {
+				label = "Val: "
+			}
+			space := c.summary - len(label)
+			if path := mappingPath(n, m.snapshot.Nodes, space); ansi.StringWidth(path) <= space {
+				resource = path
+			}
+			resource = label + resource
+		}
+	case "key":
+		finding, category = "Unmapped key", "Key"
+		resource = shortIDs(m.describeRow(n).name)
+	case "condition":
+		finding, category = "Orphan condition", "Cond."
+		tag := c.tags[ref]
+		if tag == "" {
+			tag = conditionTag(n)
+		}
+		resource = compactCondition(n)
+		if c.name+c.summary < 47 && c.tags[ref] != "" {
+			resource = strings.TrimSpace(tag) + " " + resource
+		} else if !compact && c.summary >= 20 {
+			resource = ansi.Truncate(resource, max(1, c.summary-ansi.StringWidth(tag)), "…") + tag
+		}
+	}
+	if compact {
+		marker := ansi.Cut(prefix, 0, 1)
+		if c.summary == 0 {
+			return ansi.Truncate(marker+resource, c.name, "…")
+		}
+		prefix, finding = marker, category
+	}
+	return c.line(prefix+finding, "", "", "", resource)
+}
+
 func (m *model) treeLine(c treeColumns, row treeRow, selected bool) string {
 	icon := "·"
 	if row.hasChildren {
@@ -131,20 +216,31 @@ func (m *model) treeLine(c treeColumns, row treeRow, selected bool) string {
 	}
 	prefix := marker + strings.Repeat("  ", min(row.depth, 12)) + icon + " "
 	n := m.snapshot.Nodes[row.ref]
-	if n.Kind == "mapping" {
+	if domains[m.domain] == "audit" {
+		return m.auditLine(c, prefix, row.ref, n)
+	}
+	switch n.Kind {
+	case "condition":
+		tag := c.tags[row.ref]
+		if tag == "" && len(n.Links) == 0 && !n.DynamicUse {
+			tag = conditionTag(n)
+		}
+		space := c.summary - ansi.StringWidth(tag)
+		use := m.conditionUse(n, space)
+		if tag != "" && space < 12 {
+			return c.line(prefix+strings.TrimSpace(tag)+" "+compactCondition(n), "", "", "", m.conditionUse(n, c.summary))
+		}
+		return c.line(prefix+compactCondition(n), "", "", "", use+tag)
+	case "action", "provider":
+		f := m.describeRow(n)
+		return c.inventoryLine(prefix+shortIDs(f.name), shortIDs(f.detail), f.maps)
+	case "mapping":
 		value, condition, actions := mappingParts(n, m.snapshot.Nodes)
 		path := mappingPath(value, m.snapshot.Nodes, c.name-ansi.StringWidth(prefix)-1)
-		return c.mappingLine(prefix+path, actions, compactCondition(condition))
+		return c.mappingLine(prefix+path, shortIDs(actions), compactCondition(condition))
 	}
 	f := m.describeRow(n)
 	name := shortIDs(f.name)
-	if n.Kind == "condition" {
-		// UUIDs in subject literals are significant, unlike inventory IDs.
-		name = compactCondition(n)
-	}
-	if domains[m.domain] == "audit" {
-		name = safeText(n.Kind) + "  " + name
-	}
 	badges := ""
 	if n.Base {
 		badges = " [BASE]"
@@ -166,7 +262,7 @@ func (m *model) treeLine(c treeColumns, row treeRow, selected bool) string {
 		f.rule = brandStyle.Render(f.rule)
 	}
 	if n.Kind == "kas" {
-		return prefix + name + "  " + f.summaryText(c.name, selected)
+		return ansi.Truncate(prefix+name+"  "+f.summaryText(c.name, selected), c.name+c.algorithm+c.mode+c.summary, "…")
 	}
 	return c.line(prefix+name+badges, f.rule, f.algorithm, mode, f.summaryText(c.summary, selected))
 }
@@ -210,25 +306,26 @@ func (m *model) treeView(width, height int) []string {
 	m.treeOffset = clamp(visibleOffset(m.treeIndex, m.treeOffset, h), 0, max(0, len(rows)-h))
 	var lines []string
 	if domains[m.domain] == "tester" {
-		prompt := accentStyle.Render("Press Enter to test access.")
-		if reason := m.testerUnavailable(); reason != "" {
-			prompt = mutedStyle.Render(reason)
-		}
-		lines = wrapLines([]string{prompt}, width)
+		lines = m.accessIntro(width, false)
 	} else if len(rows) == 0 {
 		text := "No items"
 		switch {
 		case m.loading:
 			text = "Loading…"
-		case m.query != "":
-			text = "No matches"
 		case m.snapshot == nil:
 			text = "Inventory unavailable"
 		case domains[m.domain] == "audit" && len(m.snapshot.Warnings) > 0:
 			text = "Audit unavailable: incomplete inventory"
+		case m.query != "":
+			text = "No matches"
+		case domains[m.domain] == "audit":
+			text = "No audit findings"
 		}
 		lines = wrapLines([]string{mutedStyle.Render("  " + text)}, width)
 	} else {
+		if domain := domains[m.domain]; domain == "condition" || domain == "audit" {
+			columns.tags = m.conditionTags(columns, domain == "audit")
+		}
 		for i := m.treeOffset; i < min(len(rows), m.treeOffset+h); i++ {
 			line := ansi.Truncate(m.treeLine(columns, rows[i], i == m.treeIndex), width, "…")
 			if i == m.treeIndex {

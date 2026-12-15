@@ -36,14 +36,16 @@ func TestEvaluateServerDecisionsAndContext(t *testing.T) {
 	const requested = "https://example.com/attr/class/value/secret"
 	const entitled = "https://example.com/attr/class/value/public"
 	snapshot := &console.Snapshot{Nodes: map[string]*console.Node{
-		"value":            {Kind: "value", FQN: requested, ID: "value-1", Label: "secret", Links: []string{"mapping"}},
-		"mapping":          {Kind: "mapping", ID: "m1", Label: "map\x1b[31m\nforged", Links: []string{"condition", "action", "value"}},
-		"condition":        {Kind: "condition", ID: "c1", Label: "group", Details: []string{"selector: team\u202e"}},
+		"value":   {Kind: "value", FQN: requested, ID: "value-1", Label: "secret", Links: []string{"mapping"}},
+		"mapping": {Kind: "mapping", ID: "m1", Label: "map\x1b[31m\nforged", Links: []string{"condition", "action", "value"}},
+		"condition": {Kind: "condition", ID: "c1", Label: "group", Details: []string{"duplicate detail"}, SubjectSets: [][]console.ConditionGroup{{{
+			Operator: "OR", Clauses: []console.Clause{console.NewClause(".team", "IN", []string{"red\u202e"}), console.NewClause(".role", "NOT_IN", []string{"guest\x1b"})},
+		}}}},
 		"action":           {Kind: "action", ID: "a1", Label: "read"},
 		"other-value":      {Kind: "value", FQN: "https://other", Links: []string{"other"}},
 		"other":            {Kind: "mapping", ID: "unrelated", Links: []string{"other-value"}},
 		"entitled-value":   {Kind: "value", FQN: entitled, Links: []string{"entitled-mapping"}},
-		"entitled-mapping": {Kind: "mapping", ID: "m2", Links: []string{"entitled-value"}},
+		"entitled-mapping": {Kind: "mapping", ID: "m2"},
 	}, Warnings: []string{"unsafe raw warning"}}
 	for _, tc := range []struct {
 		name, actor, result string
@@ -77,18 +79,20 @@ func TestEvaluateServerDecisionsAndContext(t *testing.T) {
 			require.Equal(t, []string{requested}, fake.decisionRequest.GetResource().GetAttributeValues().GetFqns())
 			require.Equal(t, fake.decisionRequest.GetEntityIdentifier(), fake.entitlementsRequest.GetEntityIdentifier())
 			output := strings.Join(lines, "\n")
-			require.Contains(t, output, `entity_id="subject" category="CATEGORY_SUBJECT"`)
-			require.Contains(t, output, `value="`+entitled+`" actions=[name="read" namespace_id="ns1" namespace_fqn="https://example.com" namespace_name="", name="write"]`)
+			require.Contains(t, output, "Request\n  ")
+			require.Contains(t, output, "Entitlements\n  Subject\n    Value: "+safe(entitled))
+			require.Contains(t, output, `Actions: "https://example.com / read", "write"`)
 			require.Contains(t, output, "Fulfillable obligations: (none supplied)")
 			require.Contains(t, output, "https://obligation")
-			require.Contains(t, output, "inventory context only; not decision explanations")
+			require.Contains(t, output, "Related mappings\n  Inventory only; not a decision explanation.")
 			require.Contains(t, output, "inventory incomplete")
-			require.Contains(t, output, `mapping id="m1"`)
-			require.Contains(t, output, `mapping id="m2"`)
-			require.Contains(t, output, `condition id="c1"`)
-			require.Contains(t, output, `action id="a1"`)
-			require.Contains(t, output, `\x1b`)
-			require.Contains(t, output, `\u202e`)
+			require.Contains(t, output, `Mapping "m1"`)
+			require.Contains(t, output, `Mapping "m2"  Value: "`+entitled+`"`)
+			require.Contains(t, output, `Actions: "read"`)
+			require.Contains(t, output, `Rule: (team = "red\u202e" OR role not in ["guest\x1b"])`)
+			for _, unwanted := range []string{"duplicate detail", "CATEGORY_", "namespace_id", "forged", "entity_id"} {
+				require.NotContains(t, output, unwanted)
+			}
 			require.NotContains(t, output, "\x1b")
 			require.NotContains(t, output, "unrelated")
 			require.NotContains(t, output, "unsafe raw warning")
@@ -195,10 +199,10 @@ func TestEvaluateDecisionSurvivesUnavailableEntitlements(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, "Decision: "+outcome.label, lines[0])
 				output := strings.Join(lines, "\n")
-				require.Contains(t, output, "Required obligations:")
+				require.Contains(t, output, "Required obligations\n")
 				require.Contains(t, output, "https://example.com/obl/a/value/b")
-				require.Contains(t, output, "Entitlements: unavailable")
-				require.Contains(t, output, `mapping id="m1"`)
+				require.Contains(t, output, "Entitlements\n  (unavailable)")
+				require.Contains(t, output, `Mapping "m1"`)
 				require.NotContains(t, output, "secret")
 				require.NotContains(t, output, "untrusted partial data")
 				require.NotContains(t, output, "\x1b")
@@ -241,4 +245,83 @@ func TestEvaluateAcceptsValidValueFQNs(t *testing.T) {
 	_, err := evaluate(t.Context(), fake, "alice", "read", values, nil)
 	require.NoError(t, err)
 	require.Equal(t, []string{"https://sub.example.com/attr/class-1/value/top_secret", "https://example.com/attr/a/value/B"}, fake.decisionRequest.GetResource().GetAttributeValues().GetFqns())
+}
+
+func TestMappingKeepsRuleLiteralsAndShortensOnlyIDs(t *testing.T) {
+	const id = "12345678-1234-1234-1234-123456789abc"
+	const value = "https://example.com/attr/team/value/blue"
+	condition := &console.Node{Kind: "condition", SubjectSets: [][]console.ConditionGroup{{{
+		Operator: "AND", Clauses: []console.Clause{console.NewClause(".team\nRequest", "IN_CONTAINS", []string{id, "é", `a\b`, "\n"})},
+	}}}}
+	snapshot := &console.Snapshot{Nodes: map[string]*console.Node{
+		"v": {Kind: "value", FQN: value},
+		"m": {Kind: "mapping", ID: id, Label: id, Links: []string{"v", "c", "a", "a"}},
+		"c": condition,
+		"a": {Kind: "action", Label: id + " / read", NamespaceID: id},
+	}}
+	lines := appendPolicyContext(nil, snapshot, []string{value})
+	require.Contains(t, lines, `  Mapping "12345678…"  Value: "`+value+`"`)
+	require.Contains(t, lines, `    Actions: "12345678… / read"`)
+	require.Contains(t, lines, `    Rule: ".team\nRequest" contains any of ["`+id+`", "\u00e9", "a\\b", "\n"]`)
+	require.Equal(t, 1, strings.Count(strings.Join(lines, "\n"), id))
+	require.Equal(t, "IN_CONTAINS", condition.SubjectSets[0][0].Clauses[0].Operator)
+}
+
+func TestActionScopeCollisions(t *testing.T) {
+	const value = "https://example.com/attr/team/value/blue"
+	const first = "12345678-1234-1234-1234-123456789abc"
+	const second = "12345678-1234-1234-1234-123456789def"
+	fake := &fakeAuthorization{
+		decision: &authorizationv2.GetDecisionResponse{Decision: &authorizationv2.ResourceDecision{Decision: authorizationv2.Decision_DECISION_PERMIT}},
+		entitlements: &authorizationv2.GetEntitlementsResponse{Entitlements: []*authorizationv2.EntityEntitlements{{
+			ActionsPerAttributeValueFqn: map[string]*authorizationv2.EntityEntitlements_ActionsList{
+				value: {Actions: []*policy.Action{
+					{Name: "read", Namespace: &policy.Namespace{Name: "team", Id: second}},
+					{Name: "read", Namespace: &policy.Namespace{Name: "team", Id: first}},
+					{Name: "read", Namespace: &policy.Namespace{Name: "team", Id: first}},
+					{Name: "write…"},
+				}},
+			},
+		}}},
+	}
+	snapshot := &console.Snapshot{Nodes: map[string]*console.Node{
+		"v": {Kind: "value", FQN: value},
+		"m": {Kind: "mapping", ID: "m", Links: []string{"v", "a", "b"}},
+		"a": {Kind: "action", Label: "team / read", NamespaceID: first},
+		"b": {Kind: "action", Label: "team / read", NamespaceID: second},
+	}}
+	lines, err := evaluate(t.Context(), fake, "alice", "read", []string{value}, snapshot)
+	require.NoError(t, err)
+	const actions = `Actions: "team / read" ("12345678…" #1), "team / read" ("12345678…" #2)`
+	require.Contains(t, lines, "      "+actions+`, "write\u2026"`)
+	require.Contains(t, lines, "    "+actions)
+}
+
+func TestEvaluateChecksDecisionResourceID(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		decision authorizationv2.Decision
+		id, want string
+	}{
+		{"permit mismatch", authorizationv2.Decision_DECISION_PERMIT, "other\nsecret", ""},
+		{"deny mismatch", authorizationv2.Decision_DECISION_DENY, "Resource", ""},
+		{"matching", authorizationv2.Decision_DECISION_PERMIT, "resource", "Decision: ALLOW"},
+		{"omitted", authorizationv2.Decision_DECISION_DENY, "", "Decision: DENY"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := &fakeAuthorization{decision: &authorizationv2.GetDecisionResponse{Decision: &authorizationv2.ResourceDecision{
+				Decision: tc.decision, EphemeralResourceId: tc.id,
+			}}}
+			lines, err := evaluate(t.Context(), fake, "alice", "read", []string{"https://example.com/attr/a/value/b"}, nil)
+			if tc.want == "" {
+				require.ErrorContains(t, err, "different resource")
+				require.NotContains(t, err.Error(), tc.id)
+				require.Empty(t, lines)
+				require.Nil(t, fake.entitlementsRequest)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.want, lines[0])
+		})
+	}
 }

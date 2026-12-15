@@ -24,7 +24,7 @@ func TestPolicyRowSummaries(t *testing.T) {
 	nodes["k"].Details = []string{"Algorithm: ALGORITHM_RSA_2048", "SECRET"}
 	nodes["k"].Links = []string{"p", "n", "v"}
 	for ref, want := range map[string][]string{
-		"n": {"Engineering", "1 attr · 1 key"}, "a": {"Clearance inactive", "HIERARCHY", "1 value · 1 subj · 0 keys"}, "v": {"Secret", "1 subj · 1 key"}, "m": {"Engineering/Clearance/Secret", "read", "Condition unavailable"}, "c": {"Condition unavailable", "1 mapping · dynamic use"}, "p": {"Remote", "1 key"}, "k": {"kid [BASE] rotated", "RSA_2048", "2"},
+		"n": {"Engineering", "1 attr · 1 key"}, "a": {"Clearance inactive", "HIERARCHY", "1 value · 1 subj · 0 keys"}, "v": {"Secret", "1 subj · 1 key"}, "m": {"Engineering/Clearance/Secret", "read", "Condition unavailable"}, "c": {"Condition unavailable", "Engineering/Clearance/Secret · dynamic use"}, "p": {"Remote", "—", "1 "}, "k": {"kid [BASE] rotated", "RSA_2048", "2"},
 	} {
 		m.domain = domainForKind(nodes[ref].Kind)
 		cols, _ := columnsFor(domains[m.domain], 100)

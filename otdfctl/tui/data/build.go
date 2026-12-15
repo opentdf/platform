@@ -259,6 +259,18 @@ func (b *builder) markDynamicConditionUse(mappings []*policy.DynamicValueMapping
 }
 
 func (b *builder) finish() *console.Snapshot {
+	// Sort each resource kind before collecting findings so Audit keeps its
+	// category order, with stable alphabetical rows inside each category.
+	less := func(a, c string) bool {
+		x, y := b.s.Nodes[a], b.s.Nodes[c]
+		if x.Label != y.Label {
+			return x.Label < y.Label
+		}
+		return a < c
+	}
+	for kind := range b.s.Roots {
+		sort.Slice(b.s.Roots[kind], func(i, j int) bool { return less(b.s.Roots[kind][i], b.s.Roots[kind][j]) })
+	}
 	// Suppress all absence-based findings if any part of the snapshot is incomplete.
 	if len(b.s.Warnings) == 0 {
 		for _, kind := range []string{"value", "condition", "key"} {
@@ -288,16 +300,6 @@ func (b *builder) finish() *console.Snapshot {
 				b.s.Roots["audit"] = append(b.s.Roots["audit"], ref)
 			}
 		}
-	}
-	less := func(a, c string) bool {
-		x, y := b.s.Nodes[a], b.s.Nodes[c]
-		if x.Label != y.Label {
-			return x.Label < y.Label
-		}
-		return a < c
-	}
-	for kind := range b.s.Roots {
-		sort.Slice(b.s.Roots[kind], func(i, j int) bool { return less(b.s.Roots[kind][i], b.s.Roots[kind][j]) })
 	}
 	for _, n := range b.s.Nodes {
 		sort.Slice(n.Children, func(i, j int) bool { return less(n.Children[i], n.Children[j]) })

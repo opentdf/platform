@@ -15,6 +15,7 @@ type inspectorRow struct{ label, ref string }
 // One ordered stream for display, cursor positions and Enter. Rows without
 // indexed references are informational only.
 type inspector struct {
+	audit    bool
 	rows     []inspectorRow
 	snapshot *console.Snapshot
 	selected *console.Node
@@ -28,7 +29,15 @@ func (d *inspector) text(lines ...string) {
 	}
 }
 
-func (d *inspector) heading(title string) {
+func (d *inspector) section(title string, count int) {
+	unit := strconv.Itoa(count)
+	if title == "Used By" {
+		unit = rowCount(count, "mapping")
+		if d.selected.DynamicUse {
+			unit = rowCount(count, "subject mapping")
+		}
+	}
+	title += " (" + unit + ")"
 	if len(d.snapshot.Warnings) > 0 {
 		title += " (partial inventory)"
 	}
@@ -83,15 +92,22 @@ func (d *inspector) target(n *console.Node, label string) {
 	d.indexed[n.Ref] = false
 	d.rows = append(d.rows, inspectorRow{label: label, ref: n.Ref})
 	if ordinal > 0 {
-		d.text("  KAS  " + safeEndpoint(n.KASURI))
+		d.field("  KAS", safeEndpoint(n.KASURI))
 	}
 }
 
 func (d *inspector) list(title string, targets []*console.Node) {
-	d.heading(title)
+	d.section(title, len(targets))
 	for _, n := range targets {
 		name := inspectorName(n)
 		switch n.Kind {
+		case "key":
+			if n.Base {
+				name += " [BASE]"
+			}
+			if n.Status == "rotated" {
+				name += " rotated"
+			}
 		case "condition":
 			name = conditionSummary(n)
 		case "mapping":
@@ -100,9 +116,6 @@ func (d *inspector) list(title string, targets []*console.Node) {
 			name = resourcePath(n, d.parents(n))
 		}
 		d.target(n, name)
-	}
-	if len(targets) == 0 && len(d.snapshot.Warnings) == 0 {
-		d.text("None")
 	}
 }
 
@@ -131,53 +144,61 @@ func (d *inspector) policyDetails(n *console.Node, parents []*console.Node) {
 		}
 		children := d.related(n.Children, kind)
 		if n.Kind == "namespace" {
-			d.text(d.mappedValues(children))
+			d.field("Coverage", d.mappedValues(children))
 		}
-		d.heading(title + " (" + strconv.Itoa(len(children)) + ")")
+		d.section(title, len(children))
 		for _, child := range children {
 			d.target(child, rowName(child))
 		}
 	case "value":
-		d.heading("Who Has Access")
 		mappings := d.related(n.Links, "mapping")
-		for _, mapping := range mappings {
-			d.target(mapping, d.mappingSummary(mapping))
-		}
-		if len(mappings) == 0 && len(d.snapshot.Warnings) == 0 {
-			d.text("No subject mappings")
+		if !d.audit || len(mappings) > 0 {
+			d.list("Who Has Access", mappings)
+			if len(mappings) == 0 && len(d.snapshot.Warnings) == 0 {
+				d.text("Use Access Test to check a specific request.")
+			}
 		}
 	}
-	d.heading("Assigned Keys")
-	start := len(d.rows)
-	for _, k := range d.related(n.Links, "key") {
-		d.target(k, "Direct key  "+keyName(k))
+	type assignment struct {
+		role string
+		keys []*console.Node
 	}
+	groups := []assignment{{"Direct key", d.related(n.Links, "key")}}
+	count := len(groups[0].keys)
 	for i := len(parents) - 1; i >= 0; i-- {
 		p := parents[i]
-		for _, k := range d.related(p.Links, "key") {
-			d.target(k, "Parent key ("+p.Kind+")  "+keyName(k))
+		keys := d.related(p.Links, "key")
+		groups = append(groups, assignment{"Parent key (" + p.Kind + ")", keys})
+		count += len(keys)
+	}
+	d.section("Assigned Keys", count)
+	for _, group := range groups {
+		for _, k := range group.keys {
+			d.target(k, group.role+"  "+keyName(k))
 		}
 	}
-	if len(d.rows) == start {
+	if count == 0 {
 		d.text(d.keyFallback())
 	}
 }
 
 func (d *inspector) keyDetails(n *console.Node, parents []*console.Node) {
-	d.heading("Policy Mappings")
-	start := len(d.rows)
-	for _, kind := range []string{"namespace", "attribute", "value"} {
-		targets := d.related(n.Links, kind)
+	groups := [][]*console.Node{d.related(n.Links, "namespace"), d.related(n.Links, "attribute"), d.related(n.Links, "value")}
+	count := 0
+	for _, group := range groups {
+		count += len(group)
+	}
+	if !d.audit || count > 0 {
+		d.section("Policy Mappings", count)
+	}
+	for _, targets := range groups {
 		if len(targets) == 0 {
 			continue
 		}
-		d.text(strings.ToUpper(kind[:1]) + kind[1:])
+		d.text(inspectorTypes[targets[0].Kind])
 		for _, target := range targets {
 			d.target(target, resourcePath(target, d.parents(target)))
 		}
-	}
-	if len(d.rows) == start && len(d.snapshot.Warnings) == 0 {
-		d.text("No direct policy mappings")
 	}
 	if providers := d.related(n.Links, "provider"); len(providers) > 0 {
 		d.list("Provider", providers)
@@ -187,25 +208,38 @@ func (d *inspector) keyDetails(n *console.Node, parents []*console.Node) {
 	}
 }
 
-func (m *model) inspect() inspector {
+func (m *model) inspect(width int) inspector {
 	d := inspector{snapshot: m.snapshot, indexed: make(map[string]bool)}
 	n := m.selectedNode()
 	if n == nil {
-		prompt := "Select an item"
-		if m.domain >= 0 && m.domain < len(domains) && domains[m.domain] == "tester" {
-			prompt = m.testerUnavailable()
-			if prompt == "" {
-				prompt = "Check whether a subject can perform an action on a resource."
+		switch m.domain {
+		case domainForKind("tester"):
+			d.text(m.accessIntro(max(1, width-1), true)...)
+		case domainForKind("audit"):
+			switch {
+			case m.loading:
+				d.text("Checking inventory for audit findings…")
+			case m.snapshot == nil || len(m.snapshot.Warnings) > 0:
+				d.text("Refresh the inventory to run all audit checks.")
+			case len(m.rows()) > 0:
+				d.text("Select a finding to review its details.")
+			case m.query != "":
+				d.text("Clear the filter to see all findings.")
+			default:
+				d.text("No findings in this inventory.", "", "Audit checks for values without direct subject mappings, unused condition sets and active non-base keys without direct policy mappings.", "", "Use Access Test to check a specific request.")
 			}
+		default:
+			d.text("Select an item")
 		}
-		d.text(prompt)
 		return d
 	}
 	d.selected = n
 	d.ordinals = m.duplicateKeys()
 	parents := d.parents(n)
-	for _, line := range overview(n, parents) {
-		d.text(shortIDs(line))
+	d.overview(n, parents)
+	d.audit = m.domain == domainForKind("audit") && len(d.snapshot.Warnings) == 0
+	if d.audit {
+		d.finding(n.Kind)
 	}
 	switch n.Kind {
 	case "namespace", "attribute", "value":
@@ -222,12 +256,15 @@ func (m *model) inspect() inspector {
 		d.list("Actions", d.related(n.Links, "action"))
 	case "condition", "action":
 		if n.Kind == "condition" {
-			d.text(conditionSummary(n))
+			d.text("", accentStyle.Render("Rule"), conditionSummary(n))
 		}
-		d.list("Subject Mappings", d.related(n.Links, "mapping"))
-	}
-	if (n.Kind == "mapping" || n.Kind == "condition" || n.Kind == "action") && len(parents) > 0 {
-		d.list("Namespace", parents)
+		mappings := d.related(n.Links, "mapping")
+		if !d.audit || len(mappings) > 0 {
+			d.list("Used By", mappings)
+		}
+		if n.DynamicUse {
+			d.field("Dynamic mappings", "In use")
+		}
 	}
 	d.indexTargets()
 	return d
@@ -261,9 +298,9 @@ func (d *inspector) indexTargets() {
 }
 
 func (m *model) relationshipRefs() []string {
-	d := m.inspect()
+	width, height := m.detailsSize()
+	d := m.inspect(width)
 	if m.focus == focusDetails && m.detailIndex >= 0 {
-		width, height := m.detailsSize()
 		if height <= 0 || width < 3 {
 			m.detailIndex = -1
 		} else if m.detailManual {
@@ -317,7 +354,7 @@ func (m *model) detailsContent(width int) ([]string, []int) {
 	if m.focus == focusDetails {
 		selected = m.detailIndex
 	}
-	d := m.inspect()
+	d := m.inspect(width)
 	return d.render(width, selected)
 }
 
@@ -334,6 +371,8 @@ func wrapInspector(label string, width int) []string {
 		switch {
 		case strings.HasPrefix(body, "• "):
 			body = strings.TrimPrefix(body, "• ")
+		case strings.HasPrefix(line, "FQN: "):
+			body = strings.TrimPrefix(line, "FQN: ")
 		case strings.HasPrefix(line, "WHEN   "):
 			body = strings.TrimPrefix(line, "WHEN   ")
 		case strings.HasPrefix(line, "ALLOW  "):

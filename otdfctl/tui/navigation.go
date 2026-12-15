@@ -455,14 +455,19 @@ func (m *model) handleKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		switch k {
 		case "esc", "q":
 			m.mode = modeDecision
-		case "up", "k":
-			m.resultOffset = max(0, m.resultOffset-1)
-		case "down", "j":
-			m.resultOffset = min(max(0, len(m.resultLines(m.width))-1), m.resultOffset+1)
-		case "pgup":
-			m.resultOffset = max(0, m.resultOffset-max(1, m.height-6))
-		case "pgdown":
-			m.resultOffset = min(max(0, len(m.resultLines(m.width))-1), m.resultOffset+max(1, m.height-6))
+		case "up", "k", "down", "j", "pgup", "pgdown":
+			page := max(1, m.resultPageSize())
+			delta := 1
+			if k == "pgup" || k == "pgdown" {
+				delta = page
+				if m.pinResultBanner() {
+					delta--
+				}
+			}
+			if k == "up" || k == "k" || k == "pgup" {
+				delta = -delta
+			}
+			m.resultOffset = clamp(m.resultOffset+delta, 0, max(0, len(m.resultLines(m.width))-page))
 		}
 	case modeBrowse:
 		switch k {

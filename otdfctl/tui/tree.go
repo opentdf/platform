@@ -7,7 +7,7 @@ import (
 )
 
 // Column widths include the gap before the next column.
-type treeColumns struct{ name, rule, algorithm, mode, summary int }
+type treeColumns struct{ name, rule, algorithm, mode, summary, actions, condition int }
 
 func columnsFor(domain string, width int) (treeColumns, string) {
 	c := treeColumns{name: width}
@@ -32,11 +32,21 @@ func columnsFor(domain string, width int) (treeColumns, string) {
 			c.mode = 10
 		}
 	case "provider", "condition", "action":
+		if domain == "condition" {
+			title = "CONDITION"
+		}
 		if width >= 34 {
 			c.summary = min(24, width/2)
 		}
 	case "mapping":
-		title = "VALUE ← CONDITION [ACTIONS]"
+		// Reserve room for two standard actions and a short equality predicate
+		// even in the split view of a 100-column terminal.
+		if width >= 32 {
+			c.actions = max(9, (width+2)/4)
+			c.condition = min(width-21, max(20, (width-1)/3))
+			c.name -= c.actions + c.condition
+		}
+		return c, c.mappingLine("   VALUE", "ACTIONS", "WHEN (CONDITION)")
 	case "audit":
 		title = "UNUSED RESOURCES"
 	case "tester":
@@ -55,6 +65,13 @@ func treeCell(text string, width int) string {
 		return ""
 	}
 	return fit(ansi.Truncate(text, width-1, "…"), width)
+}
+
+func (c treeColumns) mappingLine(value, actions, condition string) string {
+	if c.actions == 0 {
+		return ansi.Truncate(value, c.name, "…")
+	}
+	return treeCell(value, c.name) + treeCell(actions, c.actions) + ansi.Truncate(condition, c.condition, "…")
 }
 
 func (c treeColumns) line(name, rule, alg, mode, summary string) string {
@@ -115,10 +132,16 @@ func (m *model) treeLine(c treeColumns, row treeRow, selected bool) string {
 	prefix := marker + strings.Repeat("  ", min(row.depth, 12)) + icon + " "
 	n := m.snapshot.Nodes[row.ref]
 	if n.Kind == "mapping" {
-		return prefix + mappingRow(n, m.snapshot.Nodes, max(1, c.name-ansi.StringWidth(prefix)))
+		value, condition, actions := mappingParts(n, m.snapshot.Nodes)
+		path := mappingPath(value, m.snapshot.Nodes, c.name-ansi.StringWidth(prefix)-1)
+		return c.mappingLine(prefix+path, actions, compactCondition(condition))
 	}
 	f := m.describeRow(n)
 	name := shortIDs(f.name)
+	if n.Kind == "condition" {
+		// UUIDs in subject literals are significant, unlike inventory IDs.
+		name = compactCondition(n)
+	}
 	if domains[m.domain] == "audit" {
 		name = safeText(n.Kind) + "  " + name
 	}

@@ -24,7 +24,7 @@ func TestPolicyRowSummaries(t *testing.T) {
 	nodes["k"].Details = []string{"Algorithm: ALGORITHM_RSA_2048", "SECRET"}
 	nodes["k"].Links = []string{"p", "n", "v"}
 	for ref, want := range map[string][]string{
-		"n": {"Engineering", "1 attr · 1 key"}, "a": {"Clearance inactive", "HIERARCHY", "1 value · 1 subj · 0 keys"}, "v": {"Secret", "1 subj · 1 key"}, "m": {"Engineering/Clearance/Secret ← Staff [global / read]"}, "c": {"Staff", "1 mapping · dynamic use"}, "p": {"Remote", "1 key"}, "k": {"kid [BASE] rotated", "RSA_2048", "2"},
+		"n": {"Engineering", "1 attr · 1 key"}, "a": {"Clearance inactive", "HIERARCHY", "1 value · 1 subj · 0 keys"}, "v": {"Secret", "1 subj · 1 key"}, "m": {"Engineering/Clearance/Secret", "read", "Condition unavailable"}, "c": {"Condition unavailable", "1 mapping · dynamic use"}, "p": {"Remote", "1 key"}, "k": {"kid [BASE] rotated", "RSA_2048", "2"},
 	} {
 		m.domain = domainForKind(nodes[ref].Kind)
 		cols, _ := columnsFor(domains[m.domain], 100)
@@ -43,7 +43,7 @@ func TestViewBarAndCompactFocus(t *testing.T) {
 	m, _ := setupModel(t)
 	m.width, m.height = 132, 24
 	view := ansi.Strip(m.View())
-	for _, want := range []string{"OPEN TDF", "[p] Profiles", "[1] Policy", "[2] Keys", "[3] Mappings", "[4] Access Test", "[5] Audit", "NAME", "RULE", "SUMMARY"} {
+	for _, want := range []string{"OpenTDF", "[p] Profiles", "[1] Policy", "[2] Keys", "[3] Mappings", "[4] Access Test", "[5] Audit", "NAME", "RULE", "SUMMARY"} {
 		require.Contains(t, view, want)
 	}
 	require.NotContains(t, view, "NAVIGATION")
@@ -101,13 +101,30 @@ func TestTreeSelectionAndCompactMapping(t *testing.T) {
 	require.NotContains(t, view, "›▾ Engineering")
 	require.Contains(t, view, "›  ▸ Clearance")
 
-	const id = "d73c58a6-50ee-46ae-8557-66ca67886fb1"
-	nodes["c"] = &console.Node{Kind: "condition", ID: id, Label: "Engineering / " + id}
-	nodes["read"] = &console.Node{Kind: "action", Label: "global / read"}
-	nodes["m"].Links = []string{"v", "c", "read"}
+	setupTableRows(m)
 	m.changeDomain(domainForKind("mapping"))
-	require.Contains(t, ansi.Strip(m.View()), "Clearance/Secret ← d73c58a6… [read]")
-	require.NotContains(t, ansi.Strip(m.View()), id)
+	for _, size := range [][2]int{{100, 32}, {140, 42}} {
+		m.width, m.height = size[0], size[1]
+		lines := strings.Split(ansi.Strip(m.View()), "\n")
+		require.Len(t, lines, m.height)
+		var header, row string
+		for _, line := range lines {
+			require.Equal(t, m.width, ansi.StringWidth(line))
+			left := ansi.Truncate(line, listWidth(m.width), "")
+			if strings.Contains(left, "ACTIONS") {
+				header = left
+			}
+			if strings.Contains(left, "›· ") {
+				row = left
+			}
+		}
+		path := "Clearance/Secret"
+		if m.width == 140 {
+			path = "Engineering/" + path
+		}
+		assertMappingColumns(t, header, row, path)
+		require.NotContains(t, row, nodes["c"].ID[:8])
+	}
 }
 
 func TestFooterKeepsWholeHints(t *testing.T) {
@@ -119,22 +136,22 @@ func TestFooterKeepsWholeHints(t *testing.T) {
 }
 
 func TestMappingActionScopeAcrossMappings(t *testing.T) {
-	m := &model{snapshot: fixture()}
+	m := &model{snapshot: fixture(), domain: domainForKind("action")}
 	nodes := m.snapshot.Nodes
 	nodes["global"] = &console.Node{Kind: "action", Label: "global / read"}
-	nodes["local"] = &console.Node{Kind: "action", Label: "Engineering / read"}
-	nodes["write"] = &console.Node{Kind: "action", Label: "Engineering / write"}
-	nodes["c"] = &console.Node{Kind: "condition", Label: "Staff"}
-	mapping := nodes["m"]
-	mapping.Links = []string{"v", "c", "global"}
-	require.Contains(t, mappingRow(mapping, nodes, 40), "[global / read]")
-	mapping.Links = []string{"v", "c", "local"}
-	require.Contains(t, mappingRow(mapping, nodes, 40), "[Engineering / read]")
-	mapping.Links = []string{"v", "c", "global", "local", "write"}
-	require.Contains(t, mappingRow(mapping, nodes, 100), "[global / read, Engineering / read, Engineering / write]")
-	compact := mappingRow(mapping, nodes, 65)
-	require.Contains(t, compact, "[global / read, Engineering / read, write]")
-	require.LessOrEqual(t, ansi.StringWidth(compact), 65)
+	nodes["scoped"] = &console.Node{Kind: "action", NamespaceID: "global-ns-id", Label: "global / read"}
+	nodes["local"] = &console.Node{Kind: "action", NamespaceID: "n-id", Label: "Engineering / read"}
+	nodes["write"] = &console.Node{Kind: "action", NamespaceID: "n-id", Label: "Engineering / write"}
+	cols, _ := columnsFor("mapping", 100)
+	actionCols, _ := columnsFor("action", 53)
+	for ref, want := range map[string]string{"global": "read", "scoped": "global / read", "local": "Engineering / read", "write": "Engineering / write"} {
+		actionLine := m.treeLine(actionCols, treeRow{ref: ref}, false)
+		require.Equal(t, "· "+want, strings.TrimSpace(ansi.Cut(actionLine, 0, actionCols.name)))
+
+		nodes["m"].Links = []string{"v", ref}
+		line := m.treeLine(cols, treeRow{ref: "m"}, false)
+		require.Equal(t, want, strings.TrimSpace(ansi.Cut(line, cols.name, cols.name+cols.actions)))
+	}
 }
 
 func TestTesterExplainsUnavailableInventory(t *testing.T) {

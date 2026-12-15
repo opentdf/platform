@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/opentdf/platform/otdfctl/tui/console"
 	"github.com/stretchr/testify/require"
 )
@@ -263,7 +264,7 @@ func TestGroupedViewShortcuts(t *testing.T) {
 		view        int
 	}{
 		{"[", "audit", 4}, {"]", "namespace", 0}, {"2", "kas", 1},
-		{"{", "provider", 1}, {"}", "kas", 1}, {"]", "mapping", 2},
+		{"{", "provider", 1}, {"}", "kas", 1}, {"3", "mapping", 2},
 		{"}", "condition", 2}, {"}", "action", 2}, {"}", "mapping", 2},
 		{"{", "action", 2}, {"4", "tester", 3}, {"5", "audit", 4},
 		{"3", "mapping", 2}, {"1", "namespace", 0},
@@ -281,6 +282,97 @@ func TestGroupedViewShortcuts(t *testing.T) {
 	require.Equal(t, 0, m.viewIndex())
 }
 
+func TestSubtabBrackets(t *testing.T) {
+	for _, pair := range []string{"[]", "{}"} {
+		m, _ := setupModel(t)
+		prev, next := pair[:1], pair[1:]
+		for _, tc := range []struct{ button, want string }{
+			{"2", "kas"}, {next, "provider"}, {next, "kas"}, {prev, "provider"}, {prev, "kas"},
+			{"3", "mapping"}, {next, "condition"}, {next, "action"}, {next, "mapping"},
+			{prev, "action"}, {prev, "condition"}, {prev, "mapping"},
+		} {
+			key(m, tea.KeyTab)
+			chars(m, tc.button)
+			require.Equal(t, tc.want, domains[m.domain], pair)
+			require.Equal(t, focusTree, m.focus)
+		}
+	}
+}
+
+func TestSubtabArrows(t *testing.T) {
+	m, _ := setupModel(t)
+	m.snapshot.Nodes["s"] = &console.Node{Ref: "s", Kind: "kas", Children: []string{"k"}}
+	m.snapshot.Roots["kas"] = []string{"s"}
+	m.snapshot.Nodes["k"].Parent = "s"
+	chars(m, "2")
+	move := func(direction tea.KeyType, want string) {
+		t.Helper()
+		key(m, direction)
+		require.Equal(t, want, domains[m.domain])
+		require.Equal(t, focusTree, m.focus)
+	}
+	move(tea.KeyLeft, "kas")
+	require.Len(t, m.rows(), 1)
+	move(tea.KeyRight, "kas")
+	require.Len(t, m.rows(), 2)
+	move(tea.KeyRight, "provider")
+	move(tea.KeyRight, "kas")
+	chars(m, "l")
+	require.Equal(t, "k", m.selectedNode().Ref)
+	move(tea.KeyLeft, "provider")
+	move(tea.KeyLeft, "kas")
+	move(tea.KeyLeft, "kas")
+	require.Len(t, m.rows(), 1)
+	move(tea.KeyLeft, "provider")
+	chars(m, "3")
+	for _, want := range []string{"condition", "action", "mapping"} {
+		move(tea.KeyRight, want)
+	}
+	for _, want := range []string{"action", "condition", "mapping"} {
+		move(tea.KeyLeft, want)
+	}
+	key(m, tea.KeyEnter)
+	require.Equal(t, focusDetails, m.focus)
+	move(tea.KeyLeft, "mapping")
+}
+func TestSubtabShortcutsStayInModal(t *testing.T) {
+	m, _ := setupModel(t)
+	chars(m, "3")
+	for _, trigger := range []string{"?", "/"} {
+		chars(m, trigger)
+		modal := m.mode
+		require.NotEqual(t, modeBrowse, modal)
+		for _, k := range "[]{}" {
+			chars(m, string(k))
+			require.Equal(t, "mapping", domains[m.domain])
+		}
+		for _, k := range []tea.KeyType{tea.KeyLeft, tea.KeyRight} {
+			key(m, k)
+			require.Equal(t, "mapping", domains[m.domain])
+			require.Equal(t, modal, m.mode)
+		}
+		if trigger == "/" {
+			require.Equal(t, "[]{}", m.searchDraft)
+		}
+		key(m, tea.KeyEsc)
+	}
+}
+
+func TestSubtabHints(t *testing.T) {
+	m, _ := setupModel(t)
+	for _, start := range []string{"2", "3"} {
+		chars(m, start)
+		for _, pane := range []focus{focusTree, focusDetails} {
+			m.setFocus(pane)
+			for _, width := range []int{20, 38, 48, 100} {
+				bar := ansi.Strip(m.subTabs(width))
+				require.Equal(t, width, ansi.StringWidth(bar))
+				require.Contains(t, bar, "[] Subtabs")
+				require.Contains(t, m.browseFooter(width), "[] Subtabs")
+			}
+		}
+	}
+}
 func TestDirectionalTreeAndInspectorNavigation(t *testing.T) {
 	m, _ := setupModel(t)
 	chars(m, "l")

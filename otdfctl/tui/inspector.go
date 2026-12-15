@@ -13,6 +13,16 @@ func keyName(n *console.Node) string {
 	return rowName(n)
 }
 
+func inspectorName(n *console.Node) string {
+	switch n.Kind {
+	case "key":
+		return keyName(n)
+	case "action":
+		return actionName(n)
+	}
+	return rowName(n)
+}
+
 func resourcePath(n *console.Node, parents []*console.Node) string {
 	var path []string
 	for _, p := range parents {
@@ -21,18 +31,11 @@ func resourcePath(n *console.Node, parents []*console.Node) string {
 		}
 		path = append(path, rowName(p))
 	}
-	name := rowName(n)
-	if n.Kind == "key" {
-		name = keyName(n)
-	}
-	return strings.Join(append(path, name), " / ")
+	return strings.Join(append(path, inspectorName(n)), " / ")
 }
 
 func overview(n *console.Node, parents []*console.Node) []string {
-	name := rowName(n)
-	if n.Kind == "key" {
-		name = keyName(n)
-	}
+	name := inspectorName(n)
 	lines := []string{resourcePath(n, parents)}
 	if n.FQN != "" {
 		lines = append(lines, "FQN  "+safeText(n.FQN))
@@ -88,85 +91,21 @@ func (d *inspector) keyFallback() string {
 	return "None — no base key found"
 }
 
-// Each group keeps its own operator. Keep set/group labels when more than
-// one group exists, rather than implying an operator between separate groups.
-func conditionSummary(c *console.Node) string {
-	if c == nil {
-		return "Condition unavailable"
+func (d *inspector) mappingSummary(mapping *console.Node) string {
+	value, condition, actions := mappingParts(mapping, d.snapshot.Nodes)
+	line := "ALLOW  " + shortIDs(actions)
+	if value != nil && d.selected != value {
+		line = shortIDs(resourcePath(value, d.parents(value))) + "\n" + line
 	}
-	var groups []string
-	var title, op string
-	var clauses []string
-	flush := func() {
-		if len(clauses) > 0 {
-			text := strings.Join(clauses, "; ")
-			if op != "" {
-				text += " (" + op + ")"
-			}
-			if title != "" {
-				text = title + ": " + text
-			}
-			groups = append(groups, text)
-		}
-		clauses = nil
+	if condition != nil && d.selected == condition {
+		return line
 	}
-	for _, detail := range c.Details {
-		line := safeText(detail)
-		switch {
-		case strings.HasPrefix(line, "Subject set "):
-			flush()
-			title, op, _ = strings.Cut(line, " (")
-			op = strings.TrimPrefix(strings.TrimSuffix(op, ")"), "CONDITION_BOOLEAN_TYPE_ENUM_")
-		case strings.HasPrefix(line, "Used by "), strings.HasPrefix(line, "Audit:"):
-		default:
-			clauses = append(clauses, line)
-		}
+	when := conditionSummary(condition)
+	if strings.Contains(when, "\n") {
+		line += "\nWHEN\n  " + strings.ReplaceAll(when, "\n", "\n  ")
+	} else {
+		line += "\nWHEN   " + when
 	}
-	flush()
-	if len(groups) == 0 {
-		return "Condition unavailable"
-	}
-	if len(groups) == 1 {
-		return strings.TrimPrefix(groups[0], title+": ")
-	}
-	return strings.Join(groups, " · ")
-}
 
-func (d *inspector) mappingSummary(mapping *console.Node, qualified bool) string {
-	if d.actions == nil {
-		d.actions = make(map[string]int)
-		for _, node := range d.snapshot.Nodes {
-			if node != nil && node.Kind == "action" {
-				d.actions[localActionName(rowName(node))]++
-			}
-		}
-	}
-	var value, condition *console.Node
-	var actions []string
-	for _, ref := range mapping.Links {
-		target := d.snapshot.Nodes[ref]
-		if target == nil {
-			continue
-		}
-		switch target.Kind {
-		case "value":
-			value = target
-		case "condition":
-			condition = target
-		case "action":
-			name := rowName(target)
-			if local := localActionName(name); target.NamespaceID == mapping.NamespaceID && d.actions[local] == 1 {
-				name = local
-			}
-			actions = append(actions, shortIDs(name))
-		}
-	}
-	if len(actions) == 0 {
-		actions = append(actions, "Actions unavailable")
-	}
-	line := conditionSummary(condition) + " → " + strings.Join(actions, ", ")
-	if qualified && value != nil {
-		line = shortIDs(resourcePath(value, d.parents(value))) + ": " + line
-	}
 	return line
 }

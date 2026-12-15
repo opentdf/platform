@@ -52,26 +52,36 @@ Launch with `otdfctl tui`, `otdfctl policy tui`, or `otdfctl interactive`
 
 Uses a two-pane layout (55% active view, 45% **Overview**) on terminals 90
 columns wide or wider, or a compact single-pane view showing only the focused
-pane below 90 columns. Top-bar navigation switches across five views (`1`–`5`
-or `[`/`]`), and `{`/`}` cycles subtabs in **Keys** and **Mappings**:
+pane below 90 columns. Top-bar navigation uses `1`–`5` to switch top-level
+views in browse mode. `[`/`]` cycles subtabs in views that have them (**Keys** and
+**Mappings**) and cycles top-level views elsewhere; `{`/`}` also cycles
+subtabs. When the list is focused in **Keys** or **Mappings**, `←`/`→` cycle
+subtabs unless collapsing an open KAS branch (`←`) or expanding a collapsed KAS
+branch (`→`), while `h`/`l` keep tree and **Overview** navigation as before:
 
 - **`[1]` Policy:** **Policy Tree** (default namespace → attribute → value
   hierarchy).
 - **`[2]` Keys:** **KAS & Keys** (expandable, including rotated, unmapped, and
   global base keys) and **Providers** (config redacted).
-- **`[3]` Mappings:** **Subject Mappings**, **Conditions**, and **Actions**.
+- **`[3]` Mappings:** **Subject Mappings** (columns `VALUE`, `ACTIONS`, and
+  `WHEN (CONDITION)`), **Conditions** (human-readable condition sets), and
+  **Actions**.
 - **`[4]` Access Test:** **Access Tester** (open with `Enter` or global `t`).
 - **`[5]` Audit:** Review unused resources and unmapped values.
 
 **Overview** displays item metadata and direct (not transitive) navigable links:
 namespaces link to their attributes with a mapped-value summary, attributes to
-values, values to readable **Who Has Access** subject mappings, each KAS to its
-keys, and keys to **Policy Mappings** grouped by kind (**Namespace**,
-**Attribute**, **Value**). Policy items also show **Assigned Keys** context
-(direct and parent-level key assignments plus base-key fallback). Press `Tab`
-to focus **Overview**, use `↑`/`↓` to select a link, and press `Enter` to
-follow it. The inspector shortens resource IDs. Press `y` or `Y` to copy the
-selected item's full ID or full FQN to the system clipboard when available.
+values, values to **Who Has Access** entries formatted as `ALLOW` (actions) and
+`WHEN` (human-readable condition sets), each KAS to its keys, and keys to
+**Policy Mappings** grouped by kind (**Namespace**, **Attribute**, **Value**).
+**Subject Mappings** and **Who Has Access** show configured static
+subject-mapping inventory rather than effective authorization; **Access Tester**
+(`t`) and Authorization Service decisions remain authoritative. Policy items
+also show **Assigned Keys** context (direct and parent-level key assignments
+plus base-key fallback). Press `Tab` to focus **Overview**, use `↑`/`↓` to
+select a link, and press `Enter` to follow it. The inspector shortens resource
+IDs. Press `y` or `Y` to copy the selected item's full ID or full FQN to the
+system clipboard when available.
 
 Press `n` or `c` to open a contextual creation chooser listing only resource
 types valid for the current view and selection; key creation is available only
@@ -82,12 +92,15 @@ surface contextual shortcuts for the selected item.
 
 | Keys | Action |
 | --- | --- |
-| `1`–`5`, `[`/`]`, `{`/`}` | Switch views / cycle subtabs in **Keys** or **Mappings** |
+| `1`–`5` | Switch top-level views in browse mode |
+| `[`/`]` | Cycle subtabs in **Keys** and **Mappings**; switch top-level views elsewhere |
+| `{`/`}` | Cycle subtabs in **Keys** and **Mappings** |
+| `←`/`→` | In list focus, cycle subtabs in **Keys** and **Mappings** unless collapsing (`←`) or expanding (`→`) a KAS branch; match `h`/`l` elsewhere |
 | `↑`/`↓`, `k`/`j`, `PgUp`/`PgDn` | Move selection or scroll (`k` moves up) |
 | `Tab`/`Shift+Tab`, `Ctrl+U`/`Ctrl+D` | Toggle focus between list and **Overview** / scroll **Overview** or forms |
 | `Enter` | Toggle a branch, open **Access Tester**, focus **Overview**, or follow a selected link |
-| `→`/`l` | Expand a branch or move to its first child, focus **Overview**, or follow a selected link |
-| `←`/`h`, `Backspace`, `Esc` | Return to list, collapse/move to parent, go back, or cancel form, chooser, or search |
+| `l` | Expand a branch or move to its first child, focus **Overview**, or follow a selected link |
+| `h`, `Backspace`, `Esc` | Return to list (`h`, `Esc`), collapse or move to parent (`h`), go back, or cancel form, chooser, or search |
 | `y`, `Y` | Copy full ID (`y`) or full FQN (`Y`) to the system clipboard when available |
 | `/`, `R`, `?`, `p`/`Ctrl+P`, `q` | Filter view, refresh, help, switch profiles, quit (`Ctrl+C` also quits) |
 | `D` | Delete a subject mapping or an unused condition set |

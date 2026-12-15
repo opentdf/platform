@@ -15,10 +15,11 @@ type inspectorRow struct{ label, ref string }
 // One ordered stream for display, cursor positions and Enter. Rows without
 // indexed references are informational only.
 type inspector struct {
-	rows              []inspectorRow
-	snapshot          *console.Snapshot
-	indexed           map[string]bool
-	ordinals, actions map[string]int
+	rows     []inspectorRow
+	snapshot *console.Snapshot
+	selected *console.Node
+	indexed  map[string]bool
+	ordinals map[string]int
 }
 
 func (d *inspector) text(lines ...string) {
@@ -89,14 +90,12 @@ func (d *inspector) target(n *console.Node, label string) {
 func (d *inspector) list(title string, targets []*console.Node) {
 	d.heading(title)
 	for _, n := range targets {
-		name := rowName(n)
+		name := inspectorName(n)
 		switch n.Kind {
-		case "key":
-			name = keyName(n)
 		case "condition":
 			name = conditionSummary(n)
 		case "mapping":
-			name = d.mappingSummary(n, true)
+			name = d.mappingSummary(n)
 		case "value":
 			name = resourcePath(n, d.parents(n))
 		}
@@ -142,7 +141,7 @@ func (d *inspector) policyDetails(n *console.Node, parents []*console.Node) {
 		d.heading("Who Has Access")
 		mappings := d.related(n.Links, "mapping")
 		for _, mapping := range mappings {
-			d.target(mapping, d.mappingSummary(mapping, false))
+			d.target(mapping, d.mappingSummary(mapping))
 		}
 		if len(mappings) == 0 && len(d.snapshot.Warnings) == 0 {
 			d.text("No subject mappings")
@@ -202,6 +201,7 @@ func (m *model) inspect() inspector {
 		d.text(prompt)
 		return d
 	}
+	d.selected = n
 	d.ordinals = m.duplicateKeys()
 	parents := d.parents(n)
 	for _, line := range overview(n, parents) {
@@ -321,6 +321,43 @@ func (m *model) detailsContent(width int) ([]string, []int) {
 	return d.render(width, selected)
 }
 
+// Wrap each clause separately so continuation lines start under its text.
+// Fall back to the full width when indentation would crowd out the content.
+func wrapInspector(label string, width int) []string {
+	var lines []string
+	for _, line := range strings.Split(label, "\n") {
+		if ansi.StringWidth(line) <= width {
+			lines = append(lines, line)
+			continue
+		}
+		body := strings.TrimLeft(line, " ")
+		switch {
+		case strings.HasPrefix(body, "• "):
+			body = strings.TrimPrefix(body, "• ")
+		case strings.HasPrefix(line, "WHEN   "):
+			body = strings.TrimPrefix(line, "WHEN   ")
+		case strings.HasPrefix(line, "ALLOW  "):
+			body = strings.TrimPrefix(line, "ALLOW  ")
+		default:
+			body = line
+		}
+		prefix := line[:len(line)-len(body)]
+		indent := ansi.StringWidth(prefix)
+		if width-indent < 8 {
+			prefix, body, indent = "", line, 0
+		}
+		// Breakpoints such as consecutive hyphens can overflow ansi.Wrap.
+		// Hard-wrap the overflow before selection styling truncates the line.
+		wrapped := ansi.Wrap(body, width-indent, "/")
+		wrapped = ansi.Hardwrap(wrapped, width-indent, true)
+		for _, part := range strings.Split(wrapped, "\n") {
+			lines = append(lines, prefix+part)
+			prefix = strings.Repeat(" ", indent)
+		}
+	}
+	return lines
+}
+
 func (d *inspector) render(width, selected int) (lines []string, positions []int) {
 	for _, row := range d.rows {
 		prefix := " "
@@ -332,8 +369,7 @@ func (d *inspector) render(width, selected int) (lines []string, positions []int
 				positions = append(positions, len(lines))
 			}
 		}
-		wrapped := ansi.Wrap(row.label, max(1, width-len(prefix)), "/")
-		for index, part := range strings.Split(wrapped, "\n") {
+		for index, part := range wrapInspector(row.label, max(1, width-len(prefix))) {
 			line := prefix + part
 			if active {
 				if index == 0 {

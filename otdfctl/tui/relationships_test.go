@@ -10,10 +10,21 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func inspectorCondition(values ...string) *console.Node {
+	return &console.Node{
+		Ref: "c", Kind: "condition", Label: "Staff", Links: []string{"m"},
+		SubjectSets: [][]console.ConditionGroup{{{
+			Operator: "AND",
+			Clauses:  []console.Clause{{Selector: ".clientId", Operator: "IN", Values: values}},
+		}}},
+	}
+}
+
 func TestInspectorDirectSectionsAndFollow(t *testing.T) {
 	m, _ := setupModel(t)
 	s := m.snapshot
-	s.Nodes["c"] = &console.Node{Ref: "c", Kind: "condition", Label: "Staff", Details: []string{"Subject set 1, group 1 (AND)", ".clientId IN [opentdf]\x1b]52;c;SECRET\a"}, Links: []string{"m"}}
+	s.Nodes["c"] = inspectorCondition("opentdf")
+	s.Nodes["c"].SubjectSets[0][0].Clauses[0].Selector += "\x1b]52;c;SECRET\a"
 	s.Roots["condition"] = []string{"c"}
 	for _, ref := range []string{"create", "read"} {
 		s.Nodes[ref] = &console.Node{Ref: ref, Kind: "action", Label: "global / " + ref, Links: []string{"m"}}
@@ -44,14 +55,22 @@ func TestInspectorDirectSectionsAndFollow(t *testing.T) {
 		require.Equal(t, tc.links, m.links())
 		require.Len(t, positions, len(tc.links))
 		if tc.ref == "n" || tc.ref == "a" {
-			require.NotContains(t, text, ".clientId")
+			require.NotContains(t, text, "clientId")
+			continue
 		}
-		if tc.ref == "v" {
+		require.Contains(t, text, `clientId = "opentdf"`)
+		require.NotContains(t, text, "(AND)")
+		require.NotContains(t, text, "global / ")
+		switch tc.ref {
+		case "v":
 			require.NotContains(t, text, "11223344")
-			require.Contains(t, lines[positions[0]], ".clientId IN [opentdf] (AND) → create, read")
-		}
-		if tc.ref == "read" {
-			require.Contains(t, text, "Engineering / Clearance / Secret: .clientId")
+			require.Equal(t, "  ALLOW  create, read", lines[positions[0]])
+			require.Equal(t, `  WHEN   clientId = "opentdf"`, lines[positions[0]+1])
+		case "m":
+			require.Equal(t, `  clientId = "opentdf"`, lines[positions[1]])
+		case "read", "c":
+			require.Equal(t, "  Engineering / Clearance / Secret", lines[positions[0]])
+			require.Equal(t, "  ALLOW  create, read", lines[positions[0]+1])
 		}
 	}
 	m.goTo("v", false)
@@ -155,12 +174,11 @@ func TestInspectorPolicySummary(t *testing.T) {
 	for _, ref := range []string{"king", "queen"} {
 		s.Nodes[ref] = &console.Node{Ref: ref, Kind: "value", Label: ref, Parent: "a"}
 	}
-	s.Nodes["c"] = &console.Node{Ref: "c", Kind: "condition", Label: "Staff", Details: []string{"Subject set 1, group 1 (CONDITION_BOOLEAN_TYPE_ENUM_AND)", ".clientId IN [opentdf]"}}
+	s.Nodes["c"] = inspectorCondition("opentdf")
 	for _, ref := range []string{"create", "read"} {
 		s.Nodes[ref] = &console.Node{Ref: ref, Kind: "action", Label: "global / " + ref}
 	}
 	s.Nodes["m"].Links = []string{"v", "c", "create", "read"}
-	s.Nodes["m"].Details = s.Nodes["c"].Details
 	m.goTo("a", false)
 	lines, _ := m.detailsContent(100)
 	text := ansi.Strip(strings.Join(lines, "\n"))
@@ -169,7 +187,7 @@ func TestInspectorPolicySummary(t *testing.T) {
 	}
 	require.NotContains(t, text, "ENUM_")
 	require.NotContains(t, text, attr.ID)
-	require.NotContains(t, text, ".clientId")
+	require.NotContains(t, text, "clientId")
 	require.Equal(t, []string{"v", "k"}, m.links(), "unindexed nodes are not jump targets")
 	require.Equal(t, "11223344… / 11223344…", shortIDs(attr.ID+" / "+attr.ID))
 }
@@ -313,7 +331,7 @@ func TestInspectorAmbiguousActionsStayQualified(t *testing.T) {
 	nodes["write"] = &console.Node{Kind: "action", Label: "Engineering / write", NamespaceID: "eng"}
 	m.goTo("v", false)
 	lines, _ := m.detailsContent(100)
-	require.Contains(t, strings.Join(lines, "\n"), "→ Engineering / read, write")
+	require.Contains(t, strings.Join(lines, "\n"), "ALLOW  Engineering / read, Engineering / write")
 }
 
 func TestInspectorDuplicateKeyIdentity(t *testing.T) {
@@ -387,14 +405,54 @@ func TestInspectorCannotFollowWithNoViewport(t *testing.T) {
 }
 
 func TestInspectorWrappedSelection(t *testing.T) {
-	const width = 42
-	d := inspector{rows: []inspectorRow{{label: ".clientId IN [opentdf] (AND) → create, read", ref: "m"}}, indexed: map[string]bool{"m": true}}
+	const width = 24
+	d := inspector{rows: []inspectorRow{{label: "ALLOW  create, read\nWHEN   clientId = \"opentdf\"", ref: "m"}}, indexed: map[string]bool{"m": true}}
 	lines, positions := d.render(width, 0)
 	require.Equal(t, []int{0}, positions)
 	require.Equal(t, []string{
-		selectedStyle.Render(fit("› .clientId IN [opentdf] (AND) → create,", width)),
-		selectedStyle.Render(fit("  read", width)),
+		selectedStyle.Render(fit("› ALLOW  create, read", width)),
+		selectedStyle.Render(fit("  WHEN   clientId =", width)),
+		selectedStyle.Render(fit(`         "opentdf"`, width)),
 	}, lines)
+}
+
+func TestInspectorWrappedBulletLiteral(t *testing.T) {
+	const literal = `"11223344-aaaa-bbbb-cccc-111111111111/long/path"`
+	d := inspector{rows: []inspectorRow{{label: "    • clientId = " + literal, ref: "m"}}, indexed: map[string]bool{"m": true}}
+	for _, width := range []int{3, 8, 14, 24, 36} {
+		lines, positions := d.render(width, 0)
+		require.Equal(t, []int{0}, positions)
+		var joined strings.Builder
+		for i, line := range lines {
+			plain := ansi.Strip(line)
+			require.LessOrEqual(t, ansi.StringWidth(plain), width)
+			if width >= 24 && i > 0 {
+				require.True(t, strings.HasPrefix(plain, "        "), plain)
+			}
+			joined.WriteString(strings.TrimSpace(plain))
+		}
+		require.Contains(t, joined.String(), literal, "width %d", width)
+	}
+}
+
+func TestInspectorGroupedMappingTarget(t *testing.T) {
+	m, _ := setupModel(t)
+	s := m.snapshot
+	condition := inspectorCondition("opentdf")
+	group := &condition.SubjectSets[0][0]
+	group.Operator = "OR"
+	group.Clauses = append(group.Clauses, console.Clause{Selector: ".team", Operator: "IN", Values: []string{"engineering"}})
+	s.Nodes["c"] = condition
+	s.Nodes["read"] = &console.Node{Ref: "read", Kind: "action", Label: "global / read"}
+	s.Nodes["m"].Links = []string{"v", "c", "read"}
+	m.goTo("v", false)
+	lines, positions := m.detailsContent(80)
+	require.Equal(t, []string{"m", "k"}, m.links())
+	require.Len(t, positions, 2)
+	block := strings.Join(lines[positions[0]:positions[1]], "\n")
+	require.Contains(t, block, "  ALLOW  read\n  WHEN\n    ANY OF (OR):")
+	require.Contains(t, block, `clientId = "opentdf"`)
+	require.Contains(t, block, `team = "engineering"`)
 }
 
 func TestInspectorPreservesConditionUUIDLiterals(t *testing.T) {
@@ -404,7 +462,8 @@ func TestInspectorPreservesConditionUUIDLiterals(t *testing.T) {
 	const first = "11223344-aaaa-bbbb-cccc-111111111111"
 	const second = "11223344-aaaa-bbbb-cccc-222222222222"
 	s.Nodes["v"].Label = id
-	s.Nodes["c"] = &console.Node{Ref: "c", Kind: "condition", Label: id, Links: []string{"m"}, Details: []string{"Subject set 1, group 1 (AND)", ".clientId IN [" + first + ", " + second + "]"}}
+	s.Nodes["c"] = inspectorCondition(first, second)
+	s.Nodes["c"].Label = id
 	s.Nodes["read"] = &console.Node{Ref: "read", Kind: "action", Label: "read", Links: []string{"m"}}
 	s.Nodes["m"].Links = []string{"v", "c", "read"}
 	s.Roots["condition"] = []string{"c"}
@@ -415,10 +474,15 @@ func TestInspectorPreservesConditionUUIDLiterals(t *testing.T) {
 		text := ansi.Strip(strings.Join(lines, "\n"))
 		require.Contains(t, text, "aabbccdd…", ref)
 		require.NotContains(t, text, id, ref)
-		require.Contains(t, text, ".clientId IN ["+first+", "+second+"] (AND)", ref)
+		require.Contains(t, text, first, ref)
+		require.Contains(t, text, second, ref)
 		require.NotContains(t, text, "11223344…", ref)
 		if ref == "c" {
-			require.Equal(t, 2, strings.Count(text, first), "overview and reverse mapping")
+			require.Equal(t, 1, strings.Count(text, first))
+			require.NotContains(t, text, "WHEN")
+			require.Contains(t, text, "ALLOW  read")
+		} else if ref == "read" || ref == "v" {
+			require.Contains(t, text, "WHEN   clientId")
 		}
 	}
 }

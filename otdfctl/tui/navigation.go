@@ -30,20 +30,19 @@ func (m *model) switchView(key string) {
 	view := m.viewIndex()
 	sub := 0
 	switch key {
-	case "[":
-		view = (view + len(viewGroups) - 1) % len(viewGroups)
-	case "]":
-		view = (view + 1) % len(viewGroups)
-	case "{", "}":
-		group := viewGroups[view]
-		if len(group) == 1 {
-			return
-		}
+	case "[", "]", "{", "}":
 		step := 1
-		if key == "{" {
+		if key == "[" || key == "{" {
 			step = -1
 		}
-		sub = (slices.Index(group, domains[m.domain]) + step + len(group)) % len(group)
+		group := viewGroups[view]
+		if len(group) > 1 {
+			sub = (slices.Index(group, domains[m.domain]) + step + len(group)) % len(group)
+		} else if key == "[" || key == "]" {
+			view = (view + step + len(viewGroups)) % len(viewGroups)
+		} else {
+			return
+		}
 	default:
 		view = int(key[0] - '1')
 	}
@@ -546,9 +545,9 @@ func (m *model) handleKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.scrollDetails(1)
 			}
 		case "left", "h":
-			m.navigateLeft()
+			m.navigateLeft(k)
 		case "right", "l", "enter":
-			m.navigateRight(k == "enter")
+			m.navigateRight(k)
 		}
 	}
 	return m, nil
@@ -578,7 +577,7 @@ func (m *model) copySelection(fqn bool) {
 	}
 }
 
-func (m *model) navigateLeft() {
+func (m *model) navigateLeft(key string) {
 	m.clearOperationNotice()
 	if m.focus == focusDetails {
 		m.setFocus(focusTree)
@@ -588,6 +587,8 @@ func (m *model) navigateLeft() {
 	if branch && row.open {
 		m.expanded[row.ref] = false
 		m.clampSelection()
+	} else if key == "left" && len(viewGroups[m.viewIndex()]) > 1 {
+		m.switchView("[")
 	} else if row.depth > 0 {
 		rows := m.rows()
 		for i := m.treeIndex - 1; i >= 0; i-- {
@@ -601,7 +602,8 @@ func (m *model) navigateLeft() {
 	}
 }
 
-func (m *model) navigateRight(enter bool) {
+func (m *model) navigateRight(key string) {
+	enter := key == "enter"
 	m.clearOperationNotice()
 	if m.focus == focusDetails {
 		links := m.links()
@@ -615,7 +617,9 @@ func (m *model) navigateRight(enter bool) {
 		return
 	}
 	row, branch := m.selectedBranch()
-	if !branch {
+	if key == "right" && (!branch || row.open) && len(viewGroups[m.viewIndex()]) > 1 {
+		m.switchView("]")
+	} else if !branch {
 		m.setFocus(focusDetails)
 	} else if enter || !row.open {
 		m.expanded[row.ref] = !row.open

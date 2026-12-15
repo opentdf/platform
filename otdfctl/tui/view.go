@@ -121,7 +121,7 @@ func viewport(lines []string, offset, height, width int) []string {
 	return result
 }
 func (m *model) header(width int) string {
-	left := brandStyle.Render("OPEN TDF")
+	left := brandStyle.Render("OpenTDF")
 	right := mutedStyle.Render("○ DISCONNECTED")
 	if m.lease != nil {
 		s := m.lease.session
@@ -180,6 +180,16 @@ func tabs(labels []string, active, width int) string {
 	return ansi.Truncate(line, max(0, width), "…")
 }
 
+func subTabHint(width int, pane focus) string {
+	if width < 12 {
+		return "[] Tabs"
+	}
+	if pane == focusTree && width >= 40 {
+		return "←→/[] Subtabs"
+	}
+	return "[] Subtabs"
+}
+
 func (m *model) subTabs(width int) string {
 	group := viewGroups[m.viewIndex()]
 	if len(group) < 2 {
@@ -193,8 +203,14 @@ func (m *model) subTabs(width int) string {
 			active = i
 		}
 	}
-	const hint = "{ } "
-	space := max(0, width-len(hint))
+	hint := "  " + subTabHint(width, m.focus)
+	if m.mode != modeBrowse {
+		hint = ""
+	}
+	space := max(0, width-ansi.StringWidth(hint))
+	if group[0] == "mapping" && space < ansi.StringWidth(strings.Join(labels, " "))+2 {
+		labels[0] = "Mappings"
+	}
 	return fit(tabs(labels, active, space), space) + mutedStyle.Render(ansi.Truncate(hint, width, ""))
 }
 
@@ -320,7 +336,13 @@ func (m *model) browseFooter(width int) string {
 			open = ""
 		}
 	}
-	hints := []string{open}
+	primary := open
+	var hints []string
+	if len(viewGroups[m.viewIndex()]) > 1 {
+		primary = subTabHint(width, m.focus)
+		hints = append(hints, primary)
+	}
+	hints = append(hints, open)
 	if scroll != "" {
 		hints = append(hints, scroll)
 	}
@@ -341,8 +363,8 @@ func (m *model) browseFooter(width int) string {
 	}
 	hints = append(hints, "[R] Refresh", "[q] Quit")
 	const help = "[?] Help"
-	if size := ansi.StringWidth(open); size > 0 && size <= width && size+2+len(help) > width {
-		return open
+	if size := ansi.StringWidth(primary); size > 0 && size <= width && size+2+len(help) > width {
+		return primary
 	}
 	if prefix := fitHints(width-len(help)-2, hints); prefix != "" {
 		return prefix + "  " + help
@@ -422,12 +444,14 @@ func (m *model) helpLines(width int) []string {
 		accentStyle.Render("KEYBOARD GUIDE  ·  " + domainLabels[m.domain]),
 		fitHints(width, m.actionHints()),
 		"1–5            Policy, Keys, Mappings, Access Test, Audit",
-		"[ / ]          Previous / next view",
-		"{ / }          Previous / next tab in Keys or Mappings",
+		"[] or {}       Switch subtabs in Keys and Mappings",
+		"[]             Switch views elsewhere",
+		"← / →          In lists, collapse / expand first, then switch subtabs",
 		"↑↓ / k,j       Move up, down",
 		"Tab / Shift+Tab  Switch between list and details",
-		"Enter / →      Open or follow link",
-		"← / Backspace  Collapse / go back",
+		"Enter          Toggle branch, open details or follow link",
+		"h / l          Navigate tree or leave / follow details",
+		"Backspace      Go back",
 		"Ctrl+U/D       Scroll details or form",
 		"y / Y          Copy full ID / full FQN when available",
 		"/              Filter domain",

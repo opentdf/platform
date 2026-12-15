@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/opentdf/platform/otdfctl/tui/console"
 	"github.com/stretchr/testify/require"
 )
 
@@ -61,4 +62,68 @@ func TestPolicyColumns(t *testing.T) {
 			require.Equal(t, strings.Index(header, heading), ansi.StringWidth(before), line)
 		}
 	}
+}
+
+func setupTableRows(m *model) {
+	const id = "d73c58a6-50ee-46ae-8557-66ca67886fb1"
+	nodes := m.snapshot.Nodes
+	nodes["c"] = &console.Node{Kind: "condition", ID: id, Label: "Engineering / " + id, Links: []string{"m"}, DynamicUse: true,
+		SubjectSets: [][]console.ConditionGroup{{{Operator: "AND", Clauses: []console.Clause{{Selector: ".clientId", Operator: "IN", Values: []string{"opentdf"}}}}}},
+	}
+	nodes["create"] = &console.Node{Kind: "action", Label: "global / create"}
+	nodes["read"] = &console.Node{Kind: "action", Label: "global / read"}
+	nodes["m"].Links = []string{"v", "c", "create", "read"}
+}
+
+func assertMappingColumns(t *testing.T, header, line, path string) {
+	t.Helper()
+	for heading, cell := range map[string]string{"VALUE": path, "ACTIONS": "create, read", "WHEN (CONDITION)": `clientId = "opentdf"`} {
+		beforeHeader, _, found := strings.Cut(header, heading)
+		require.True(t, found, header)
+		beforeCell, _, found := strings.Cut(line, cell)
+		require.True(t, found, line)
+		require.Equal(t, ansi.StringWidth(beforeHeader), ansi.StringWidth(beforeCell), line)
+	}
+}
+
+func TestMappingTableUnicodeAndClipping(t *testing.T) {
+	m := &model{snapshot: fixture(), domain: domainForKind("mapping")}
+	setupTableRows(m)
+	nodes := m.snapshot.Nodes
+	nodes["a"].Label = "権限"
+	nodes["v"].Label = "秘密"
+	nodes["n"].Label = strings.Repeat("界", 30)
+	cols, header := columnsFor("mapping", 53)
+	assertMappingColumns(t, header, m.treeLine(cols, treeRow{ref: "m"}, false), "権限/秘密")
+	nodes["v"].Label = strings.Repeat("秘", 60)
+	nodes["read"].Label = strings.Repeat("読", 60)
+	nodes["c"].SubjectSets[0][0].Clauses[0].Values = []string{strings.Repeat("値", 60)}
+	for width := 1; width <= 100; width++ {
+		cols, header := columnsFor("mapping", width)
+		line := m.treeLine(cols, treeRow{ref: "m"}, true)
+		require.LessOrEqual(t, ansi.StringWidth(header), width)
+		require.LessOrEqual(t, ansi.StringWidth(line), width)
+		if width >= 53 {
+			require.Equal(t, 3, strings.Count(line, "…"), line)
+			require.Equal(t, strings.Index(header, "WHEN"), ansi.StringWidth(strings.Split(line, "clientId")[0]), line)
+		}
+	}
+}
+
+func TestConditionTableSummary(t *testing.T) {
+	m := &model{snapshot: fixture(), domain: domainForKind("condition")}
+	setupTableRows(m)
+	c := m.snapshot.Nodes["c"]
+	for _, width := range []int{53, 75} {
+		cols, header := columnsFor("condition", width)
+		line := ansi.Strip(m.treeLine(cols, treeRow{ref: "c"}, false))
+		require.Contains(t, line, `clientId = "opentdf"`)
+		require.NotContains(t, line, c.ID[:8])
+		before, _, found := strings.Cut(line, "1 mapping · dynamic use")
+		require.True(t, found, line)
+		require.Equal(t, strings.Index(header, "SUMMARY"), ansi.StringWidth(before))
+	}
+	c.SubjectSets[0][0].Clauses[0].Values = []string{c.ID}
+	cols, _ := columnsFor("condition", 100)
+	require.Contains(t, m.treeLine(cols, treeRow{ref: "c"}, true), c.ID)
 }

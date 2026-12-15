@@ -22,21 +22,28 @@ func active(v *wrapperspb.BoolValue) string {
 	return "inactive"
 }
 
-func conditionDetails(c *policy.SubjectConditionSet) []string {
+func conditionData(c *policy.SubjectConditionSet) ([][]console.ConditionGroup, []string) {
+	var sets [][]console.ConditionGroup
 	var lines []string
 	for i, set := range c.GetSubjectSets() {
+		var groups []console.ConditionGroup
 		for j, group := range set.GetConditionGroups() {
-			lines = append(lines, fmt.Sprintf("Subject set %d, group %d (%s)", i+1, j+1, strings.TrimPrefix(group.GetBooleanOperator().String(), "CONDITION_BOOLEAN_TYPE_ENUM_")))
+			g := console.ConditionGroup{Operator: strings.TrimPrefix(group.GetBooleanOperator().String(), "CONDITION_BOOLEAN_TYPE_ENUM_")}
+			lines = append(lines, fmt.Sprintf("Subject set %d, group %d (%s)", i+1, j+1, g.Operator))
 			for _, condition := range group.GetConditions() {
-				vals := make([]string, 0, len(condition.GetSubjectExternalValues()))
-				for _, value := range condition.GetSubjectExternalValues() {
-					vals = append(vals, safe(value))
-				}
-				lines = append(lines, fmt.Sprintf("%s %s [%s]", safe(condition.GetSubjectExternalSelectorValue()), safe(handlers.GetSubjectMappingOperatorChoiceFromEnum(condition.GetOperator())), strings.Join(vals, ", ")))
+				clause := console.NewClause(
+					safe(condition.GetSubjectExternalSelectorValue()),
+					strings.TrimPrefix(condition.GetOperator().String(), "SUBJECT_MAPPING_OPERATOR_ENUM_"),
+					condition.GetSubjectExternalValues(),
+				)
+				g.Clauses = append(g.Clauses, clause)
+				lines = append(lines, fmt.Sprintf("%s %s [%s]", clause.Selector, clause.Operator, strings.Join(clause.Values, ", ")))
 			}
+			groups = append(groups, g)
 		}
+		sets = append(sets, groups)
 	}
-	return lines
+	return sets, lines
 }
 
 // setNamespace uses only the object's own namespace. Global legacy objects are
@@ -105,7 +112,7 @@ func (b *builder) build(namespaces []*policy.Namespace, attrs []*policy.Attribut
 		n := b.add("condition", c.GetId(), c.GetId(), "")
 		b.setNamespace(n, c.GetNamespace(), true)
 		if n != nil {
-			n.Details = conditionDetails(c)
+			n.SubjectSets, n.Details = conditionData(c)
 		}
 	}
 	for _, a := range actions {

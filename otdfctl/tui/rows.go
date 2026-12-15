@@ -119,6 +119,9 @@ func (m *model) describeRow(n *console.Node) rowFields {
 		f.maps = strconv.Itoa(assignments)
 		meta = append(meta, rowCount(assignments, "map"))
 	case "condition", "action":
+		if n.Kind == "action" {
+			f.name = actionName(n)
+		}
 		meta = append(meta, rowCount(counts["mapping"], "mapping"))
 		if n.DynamicUse {
 			meta = append(meta, "dynamic use")
@@ -130,87 +133,21 @@ func (m *model) describeRow(n *console.Node) rowFields {
 	return f
 }
 
-func mappingRow(n *console.Node, nodes map[string]*console.Node, width int) string {
-	var value, condition *console.Node
-	var actions []string
-	for _, ref := range n.Links {
-		linked := nodes[ref]
-		if linked == nil {
-			continue
+func mappingPath(value *console.Node, nodes map[string]*console.Node, width int) string {
+	if value == nil {
+		return "?"
+	}
+	path := shortIDs(rowName(value))
+	attr := nodes[value.Parent]
+	if attr == nil {
+		return path
+	}
+	path = shortIDs(rowName(attr)) + "/" + path
+	if ns := nodes[attr.Parent]; ns != nil {
+		qualified := shortIDs(rowName(ns)) + "/" + path
+		if ansi.StringWidth(qualified) <= width {
+			return qualified
 		}
-		switch linked.Kind {
-		case "value":
-			value = linked
-		case "condition":
-			condition = linked
-		case "action":
-			actions = append(actions, rowName(linked))
-		}
 	}
-	path := rowName(n)
-	scope := ""
-	if value != nil {
-		attr := nodes[value.Parent]
-		var ns *console.Node
-		if attr != nil {
-			ns = nodes[attr.Parent]
-		}
-		scope = rowName(ns)
-		path = scope + "/" + rowName(attr) + "/" + rowName(value)
-	}
-	cond := rowName(condition)
-	suffix := ""
-	if len(actions) > 0 {
-		suffix = " [" + strings.Join(actions, ", ") + "]"
-	}
-	full := path + " ← " + cond + suffix
-	// Preserve full labels for unbounded output. For single-line tree rows, keep
-	// the action list visible even when the condition is a qualified UUID.
-	if width <= 0 {
-		return full
-	}
-	path, cond = shortIDs(path), shortIDs(cond)
-	if ansi.StringWidth(full) <= width {
-		return shortIDs(full)
-	}
-	if len(actions) > 0 {
-		// Two mappings may refer to different scopes of the same action.
-		// Check the whole inventory, not just the links on this mapping.
-		counts := make(map[string]int)
-		for _, node := range nodes {
-			if node != nil && node.Kind == "action" {
-				counts[localActionName(rowName(node))]++
-			}
-		}
-		for i, action := range actions {
-			if local := localActionName(action); counts[local] == 1 {
-				actions[i] = local
-			}
-		}
-		suffix = shortIDs(" [" + strings.Join(actions, ", ") + "]")
-	}
-	scope = shortIDs(scope)
-	if scope != "" {
-		cond = strings.TrimPrefix(cond, scope+" / ")
-	}
-	available := width - ansi.StringWidth(" ← "+suffix)
-	if ansi.StringWidth(path+cond) <= available {
-		return path + " ← " + cond + suffix
-	}
-	if available < 4 {
-		return ansi.Truncate(path+" ← "+cond+suffix, width, "…")
-	}
-	cond = ansi.Truncate(cond, min(9, available/2), "…")
-	if scope != "" && ansi.StringWidth(path+cond) > available {
-		path = strings.TrimPrefix(path, scope+"/")
-	}
-	path = ansi.Truncate(path, available-ansi.StringWidth(cond), "…")
-	return path + " ← " + cond + suffix
-}
-
-func localActionName(label string) string {
-	if _, local, ok := strings.Cut(label, " / "); ok && local != "" {
-		return local
-	}
-	return label
+	return path
 }

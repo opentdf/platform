@@ -349,3 +349,41 @@ func TestBaseKeyErrorsAreIncomplete(t *testing.T) {
 	require.Contains(t, s.Warnings, "base key inventory incomplete")
 	require.Empty(t, s.Roots["audit"])
 }
+
+func TestLoadStructuredConditionSets(t *testing.T) {
+	f := fixture()
+	first := f.conditions[0].SubjectSets[0].ConditionGroups[0]
+	first.BooleanOperator = policy.ConditionBooleanTypeEnum_CONDITION_BOOLEAN_TYPE_ENUM_OR
+	first.Conditions[0].SubjectExternalValues = []string{"a, b", " [x] "}
+	first.Conditions = append(first.Conditions, &policy.Condition{SubjectExternalSelectorValue: ".role", Operator: policy.SubjectMappingOperatorEnum_SUBJECT_MAPPING_OPERATOR_ENUM_NOT_IN, SubjectExternalValues: []string{"guest"}})
+	f.conditions[0].SubjectSets = append(f.conditions[0].SubjectSets, &policy.SubjectSet{ConditionGroups: []*policy.ConditionGroup{
+		{BooleanOperator: 88, Conditions: []*policy.Condition{{SubjectExternalSelectorValue: ".x\x1b", Operator: 89, SubjectExternalValues: []string{"v\n\u202e"}}}},
+	}})
+	s, err := load(context.Background(), f)
+	require.NoError(t, err)
+	n := refs(s, "condition:c")
+	first.Conditions[0].SubjectExternalValues[0] = "changed"
+	require.Equal(t, [][]console.ConditionGroup{
+		{{Operator: "OR", Clauses: []console.Clause{
+			{Selector: ".email", Operator: "IN", Values: []string{"a, b", " [x] "}},
+			{Selector: ".role", Operator: "NOT_IN", Values: []string{"guest"}},
+		}}},
+		{{Operator: "88", Clauses: []console.Clause{console.NewClause(".x ", "89", []string{"v\n\u202e"})}}},
+	}, n.SubjectSets)
+	require.Contains(t, n.Details, "Subject set 1, group 1 (OR)")
+	require.Contains(t, n.Details, ".role NOT_IN [guest]")
+}
+
+func TestLoadConditionLiteralDisplay(t *testing.T) {
+	f := fixture()
+	f.conditions[0].SubjectSets[0].ConditionGroups[0].Conditions[0].SubjectExternalValues = []string{"a\nb", "a b", `a\nb`, "a\u202eb", "a\x1bb", `"quoted"`}
+	s, err := load(context.Background(), f)
+	require.NoError(t, err)
+	n := refs(s, "condition:c")
+	clause := n.SubjectSets[0][0].Clauses[0]
+	for _, value := range clause.Values {
+		require.Equal(t, safe(value), value)
+	}
+	require.Equal(t, []string{`"a\nb"`, `"a b"`, `"a\\nb"`, `"a\u202eb"`, `"a\x1bb"`, `"\"quoted\""`}, clause.QuotedValues())
+	require.Contains(t, n.Details, `.email IN ["a\nb", "a b", "a\\nb", "a\u202eb", "a\x1bb", "\"quoted\""]`)
+}

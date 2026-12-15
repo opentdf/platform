@@ -58,7 +58,7 @@ tidy:
 license:
 	for m in $(MODS); do (cd $$m && go run github.com/google/go-licenses@v1.6.0 check --disallowed_types=forbidden --include_tests ./) || exit 1; done
 
-lint: proto-lint go-lint govulncheck
+lint: jwx-api-check proto-lint go-lint govulncheck
 
 proto-lint:
 	buf lint service || (exit_code=$$?; \
@@ -172,3 +172,7 @@ otdfctl/otdfctl: $(shell find otdfctl)
 
 docker-build: build
 	docker build -t opentdf .
+
+.PHONY: jwx-api-check
+jwx-api-check:
+	go run ./scripts/check-jwx-api/main.go

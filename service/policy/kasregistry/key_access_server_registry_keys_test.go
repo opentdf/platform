@@ -343,17 +343,16 @@ func Test_CreateKeyAccessServer_Keys(t *testing.T) {
 			errorMessage: errMessageKeyAlgo,
 		},
 		{
-			name: "Invalid - Key Algo unspecified",
+			name: "Valid - Key Algo unspecified (auto-detected from PEM)",
 			req: &kasregistry.CreateKeyRequest{
 				KasId:         validUUID,
 				KeyId:         validKeyID,
-				KeyAlgorithm:  policy.Algorithm_ALGORITHM_UNSPECIFIED, // Unspecified Algo
+				KeyAlgorithm:  policy.Algorithm_ALGORITHM_UNSPECIFIED, // Unspecified Algo (auto-detected)
 				KeyMode:       policy.KeyMode_KEY_MODE_CONFIG_ROOT_KEY,
 				PublicKeyCtx:  validPubCtx,
 				PrivateKeyCtx: validPrivCtx,
 			},
-			expectError:  true,
-			errorMessage: errMessageKeyAlgo,
+			expectError: false,
 		},
 		{
 			name: "Invalid - Valid Key Mode required",
@@ -1071,7 +1070,7 @@ func Test_RotateKeyAccessServer_Keys(t *testing.T) {
 			errorMessage: errMessageNewKeyAlgo,
 		},
 		{
-			name: "Invalid New Key - Algorithm Unspecified",
+			name: "Valid New Key - Algorithm Unspecified (auto-detected from PEM)",
 			req: &kasregistry.RotateKeyRequest{
 				ActiveKey: &kasregistry.RotateKeyRequest_Id{
 					Id: validUUID,
@@ -1085,8 +1084,7 @@ func Test_RotateKeyAccessServer_Keys(t *testing.T) {
 					Metadata:      validMetadata,
 				},
 			},
-			expectError:  true,
-			errorMessage: errMessageNewKeyAlgo,
+			expectError: false,
 		},
 		{
 			name: "Invalid New Key - KeyMode",

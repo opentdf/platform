@@ -1,9 +1,11 @@
 package db
 
 import (
+	"encoding/base64"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/opentdf/platform/lib/ocrypto"
 	"github.com/opentdf/platform/protocol/go/policy"
 	"github.com/opentdf/platform/protocol/go/policy/unsafe"
 	servicedb "github.com/opentdf/platform/service/pkg/db"
@@ -127,6 +129,141 @@ func TestValidateUnsafeUpdateKey(t *testing.T) {
 			require.Equal(t, unsafeUpdateKeyTestUUID, gotParams.ID)
 			require.Equal(t, tt.wantMode, gotParams.KeyMode)
 			require.Equal(t, tt.wantProvider, gotParams.ProviderConfigID)
+		})
+	}
+}
+
+func TestResolveKeyAlgorithm(t *testing.T) {
+	b64PEM := func(t *testing.T, kt ocrypto.KeyType) string {
+		t.Helper()
+		kp, err := ocrypto.NewKeyPair(kt)
+		require.NoError(t, err)
+		pubPEM, err := kp.PublicKeyInPemFormat()
+		require.NoError(t, err)
+		return base64.StdEncoding.EncodeToString([]byte(pubPEM))
+	}
+
+	ecP256PEM := b64PEM(t, ocrypto.EC256Key)
+	rsa2048PEM := b64PEM(t, ocrypto.RSA2048Key)
+	rsa3072PEM := b64PEM(t, ocrypto.RSA3072Key)
+	mlkem768PEM := b64PEM(t, ocrypto.MLKEM768Key)
+	mlkem1024PEM := b64PEM(t, ocrypto.MLKEM1024Key)
+
+	tests := []struct {
+		name      string
+		requested policy.Algorithm
+		pemB64    string
+		want      policy.Algorithm
+		wantErr   error
+	}{
+		{
+			name:      "auto-detect RSA-2048",
+			requested: policy.Algorithm_ALGORITHM_UNSPECIFIED,
+			pemB64:    rsa2048PEM,
+			want:      policy.Algorithm_ALGORITHM_RSA_2048,
+		},
+		{
+			name:      "auto-detect RSA-4096",
+			requested: policy.Algorithm_ALGORITHM_UNSPECIFIED,
+			pemB64:    b64PEM(t, ocrypto.RSA4096Key),
+			want:      policy.Algorithm_ALGORITHM_RSA_4096,
+		},
+		{
+			name:      "auto-detect EC P-256",
+			requested: policy.Algorithm_ALGORITHM_UNSPECIFIED,
+			pemB64:    ecP256PEM,
+			want:      policy.Algorithm_ALGORITHM_EC_P256,
+		},
+		{
+			name:      "auto-detect EC P-384",
+			requested: policy.Algorithm_ALGORITHM_UNSPECIFIED,
+			pemB64:    b64PEM(t, ocrypto.EC384Key),
+			want:      policy.Algorithm_ALGORITHM_EC_P384,
+		},
+		{
+			name:      "auto-detect EC P-521",
+			requested: policy.Algorithm_ALGORITHM_UNSPECIFIED,
+			pemB64:    b64PEM(t, ocrypto.EC521Key),
+			want:      policy.Algorithm_ALGORITHM_EC_P521,
+		},
+		{
+			name:      "auto-detect ML-KEM-768",
+			requested: policy.Algorithm_ALGORITHM_UNSPECIFIED,
+			pemB64:    mlkem768PEM,
+			want:      policy.Algorithm_ALGORITHM_MLKEM_768,
+		},
+		{
+			name:      "auto-detect ML-KEM-1024",
+			requested: policy.Algorithm_ALGORITHM_UNSPECIFIED,
+			pemB64:    mlkem1024PEM,
+			want:      policy.Algorithm_ALGORITHM_MLKEM_1024,
+		},
+		{
+			name:      "auto-detect Hybrid X-Wing",
+			requested: policy.Algorithm_ALGORITHM_UNSPECIFIED,
+			pemB64:    b64PEM(t, ocrypto.HybridXWingKey),
+			want:      policy.Algorithm_ALGORITHM_HPQT_XWING,
+		},
+		{
+			name:      "auto-detect Hybrid P-256 + ML-KEM-768",
+			requested: policy.Algorithm_ALGORITHM_UNSPECIFIED,
+			pemB64:    b64PEM(t, ocrypto.HybridSecp256r1MLKEM768Key),
+			want:      policy.Algorithm_ALGORITHM_HPQT_SECP256R1_MLKEM768,
+		},
+		{
+			name:      "auto-detect Hybrid P-384 + ML-KEM-1024",
+			requested: policy.Algorithm_ALGORITHM_UNSPECIFIED,
+			pemB64:    b64PEM(t, ocrypto.HybridSecp384r1MLKEM1024Key),
+			want:      policy.Algorithm_ALGORITHM_HPQT_SECP384R1_MLKEM1024,
+		},
+		{
+			name:      "explicit algorithm passes through unchanged",
+			requested: policy.Algorithm_ALGORITHM_MLKEM_768,
+			pemB64:    mlkem768PEM,
+			want:      policy.Algorithm_ALGORITHM_MLKEM_768,
+		},
+		{
+			name:      "explicit algorithm skips PEM inspection",
+			requested: policy.Algorithm_ALGORITHM_EC_P256,
+			pemB64:    base64.StdEncoding.EncodeToString([]byte("a-pem\n")),
+			want:      policy.Algorithm_ALGORITHM_EC_P256,
+		},
+		{
+			name:      "auto-detect unsupported RSA-3072 fails",
+			requested: policy.Algorithm_ALGORITHM_UNSPECIFIED,
+			pemB64:    rsa3072PEM,
+			wantErr:   servicedb.ErrInvalidPublicKeyPEM,
+		},
+		{
+			name:      "auto-detect non-PEM base64 fails",
+			requested: policy.Algorithm_ALGORITHM_UNSPECIFIED,
+			pemB64:    base64.StdEncoding.EncodeToString([]byte("not-a-pem")),
+			wantErr:   servicedb.ErrInvalidPublicKeyPEM,
+		},
+		{
+			name:      "invalid base64 fails",
+			requested: policy.Algorithm_ALGORITHM_UNSPECIFIED,
+			pemB64:    "not-valid-base64!!!",
+			wantErr:   servicedb.ErrExpectedBase64EncodedValue,
+		},
+		{
+			name:      "invalid base64 fails even with explicit algorithm",
+			requested: policy.Algorithm_ALGORITHM_EC_P256,
+			pemB64:    "not-valid-base64!!!",
+			wantErr:   servicedb.ErrExpectedBase64EncodedValue,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := resolveKeyAlgorithm(tt.requested, tt.pemB64)
+			if tt.wantErr != nil {
+				require.Error(t, err)
+				require.ErrorIs(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.want, got)
 		})
 	}
 }

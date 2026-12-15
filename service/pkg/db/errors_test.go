@@ -85,6 +85,12 @@ func TestStatusifyErrorUnsafeUpdateKeyErrors(t *testing.T) {
 			code: connect.CodeInvalidArgument,
 			text: ErrorTextUnsafeUpdateKeyProviderConfigNotAllowed,
 		},
+		{
+			name: "invalid public key PEM",
+			err:  ErrInvalidPublicKeyPEM,
+			code: connect.CodeInvalidArgument,
+			text: ErrorTextInvalidPublicKeyPEM,
+		},
 	}
 
 	for _, tc := range testCases {

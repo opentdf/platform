@@ -32,7 +32,7 @@ func decryptRun(cmd *cobra.Command, args []string) {
 	defer h.Close()
 
 	output := c.Flags.GetOptionalString("out")
-	disableAssertionVerification := c.Flags.GetOptionalBool("no-verify-assertions")
+	disableAssertionVerification, enableAssertionVerification := assertionCheckFlags(cmd)
 	sessionKeyAlgStr := c.Flags.GetOptionalString("session-key-algorithm")
 	var sessionKeyAlgorithm ocrypto.KeyType
 	switch sessionKeyAlgStr {
@@ -97,6 +97,7 @@ func decryptRun(cmd *cobra.Command, args []string) {
 	err = h.Decrypt(c.Context(), dest, in, handlers.DecryptOptions{
 		AssertionVerificationKeysFile: assertionVerification,
 		DisableAssertionCheck:         disableAssertionVerification,
+		EnableAssertionCheck:          enableAssertionVerification,
 		SessionKeyAlgorithm:           sessionKeyAlgorithm,
 		KASAllowList:                  kasAllowList,
 		IgnoreAllowlist:               ignoreAllowlist,
@@ -115,6 +116,7 @@ func decryptRun(cmd *cobra.Command, args []string) {
 }
 
 func InitDecryptCommand() {
+	decryptDoc.PreRunE = validateDecryptFlags
 	decryptDoc.Flags().StringP(
 		decryptDoc.GetDocFlag("out").Name,
 		decryptDoc.GetDocFlag("out").Shorthand,
@@ -167,4 +169,22 @@ func InitDecryptCommand() {
 	)
 
 	decryptDoc.GroupID = TDF
+}
+
+func validateDecryptFlags(cmd *cobra.Command, _ []string) error {
+	const flag = "with-assertion-verification-keys"
+	path, err := cmd.Flags().GetString(flag)
+	if err != nil {
+		return err
+	}
+	if cmd.Flags().Changed(flag) && path == "" {
+		return errors.New("--with-assertion-verification-keys requires a non-empty path")
+	}
+	return nil
+}
+
+func assertionCheckFlags(cmd *cobra.Command) (bool, bool) {
+	disable, _ := cmd.Flags().GetBool("no-verify-assertions")
+	enable := cmd.Flags().Changed("no-verify-assertions") && !disable
+	return disable, enable
 }

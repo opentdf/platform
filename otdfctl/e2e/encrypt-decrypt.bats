@@ -393,10 +393,20 @@ assert_algorithm_roundtrip() {
 
 @test "roundtrip TDF3, assertions, stdin" {
   echo $SECRET_TEXT | ./otdfctl encrypt -o $OUT_TXT --host $HOST $DEBUG_LEVEL $WITH_CREDS -a $FQN --with-assertions "$ASSERTIONS"
-  ./otdfctl decrypt --host $HOST $DEBUG_LEVEL $WITH_CREDS $OUTFILE_TXT | grep "$SECRET_TEXT"
+  ./otdfctl decrypt --host $HOST $DEBUG_LEVEL $WITH_CREDS --no-verify-assertions=false $OUTFILE_TXT | grep "$SECRET_TEXT"
   ./otdfctl --host $HOST $WITH_CREDS inspect $OUTFILE_TXT
   assertions_present=$(./otdfctl --host $HOST $WITH_CREDS inspect $OUTFILE_TXT | jq '.manifest.assertions[0].id')
   [[ $assertions_present == "\"assertion1\"" ]]
+}
+
+@test "external assertions without keys warn on stderr and decrypt by default" {
+  ./otdfctl encrypt -o $OUTFILE_GO_MOD --host $HOST $DEBUG_LEVEL $WITH_CREDS -a $FQN --with-assertions $SIGNED_ASSERTIONS_HS256 $INFILE_GO_MOD
+  ./otdfctl decrypt --host $HOST $WITH_CREDS $OUTFILE_GO_MOD > "$RESULTFILE_GO_MOD" 2> "$BATS_TEST_TMPDIR/assertions.stderr"
+  diff "$INFILE_GO_MOD" "$RESULTFILE_GO_MOD"
+  grep -q 'assertion verification skipped' "$BATS_TEST_TMPDIR/assertions.stderr"
+
+  run ./otdfctl decrypt --host $HOST $WITH_CREDS --no-verify-assertions=false $OUTFILE_GO_MOD
+  assert_failure
 }
 
 @test "roundtrip TDF3, assertions with HS256 keys and verification, file" {

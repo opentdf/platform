@@ -33,11 +33,10 @@ The platform leverages [viper](https://github.com/spf13/viper) to help load conf
       - [Example: Entity Resolution v1](#example-entity-resolution-v1)
       - [Example: Entity Resolution v2](#example-entity-resolution-v2)
     - [Policy](#policy)
-    - [Casbin Endpoint Authorization](#casbin-endpoint-authorization)
-      - [Key Aspects of Authorization Configuration](#key-aspects-of-authorization-configuration)
-      - [Configuration in opentdf-example.yaml](#configuration-in-opentdf-exampleyaml)
-      - [Role Permissions](#role-permissions)
-      - [Managing Authorization Policy](#managing-authorization-policy)
+    - [Casbin endpoint authorization](#casbin-endpoint-authorization)
+      - [Client ID claim extraction](#client-id-claim-extraction)
+      - [Extend the built-in policy](#extend-the-built-in-policy)
+      - [Replace the built-in policy](#replace-the-built-in-policy)
   - [Cache Configuration](#cache-configuration)
 
 ## Deployment Mode
@@ -660,108 +659,61 @@ services:
     namespaced_policy: false
 ```
 
-### Casbin Endpoint Authorization
+### Casbin endpoint authorization
 
-OpenTDF uses Casbin to manage authorization policies. This document provides an overview of how to configure and manage the default authorization policy in OpenTDF.
+Use `server.auth.policy` to control which endpoints authenticated callers can
+access. The examples below use the Casbin v1 model. Choose `extension` to keep
+the built-in permissions or `csv` to replace them. If you set both, the Platform
+appends `extension` to your `csv`, not to the built-in policy.
 
-#### Key Aspects of Authorization Configuration
+#### Client ID claim extraction
 
-1. **Username Claim**: The claim in the OIDC token used to extract a username.
-2. **Group Claim**: The claim in the OIDC token used to find group claims.
-3. **Client ID Claim**: The claim in the OIDC token used to extract the IdP client ID (default `azp`; see [Client ID Claim Extraction](#client-id-claim-extraction)).
-4. **Map (Deprecated)**: Mapping between policy roles and IdP roles.
-5. **Extension**: Policy that will extend the builtin policy.
-6. **CSV**: The authorization policy in CSV format. This will override the builtin policy.
-7. **Model**: The Casbin policy model. This should only be set if you have a deep understanding of how casbin works.
+`server.auth.policy.client_id_claim` defaults to `azp` and supports dot notation.
+The claim must be a nonempty string or a single-element string array, such as a
+single-valued `aud`. If extraction fails, normal requests still authenticate
+without a client ID and the Platform logs a warning. Operations that require a
+client ID, such as in-process KAS reauthentication and Authorization v2
+decisions, fail. For per-client rules such as Casbin v2 `client:<id>`, use a
+dedicated client claim rather than a shared `aud`.
 
-#### Client ID Claim Extraction
+#### Extend the built-in policy
 
-`server.auth.policy.client_id_claim` (default `azp`) supports dot notation and accepts a string or a single-element string array (e.g. single-valued `aud`). Empty, multi-element, or non-string values are rejected: normal requests still authenticate without a client ID (warning logged), while paths requiring a client ID (such as in-process KAS reauth and authorization v2 decisions) fail. For distinct per-client IDs (e.g. Casbin v2 `client:<id>` rules), use a dedicated client claim rather than a shared `aud`.
-
-#### Configuration in opentdf-example.yaml
-
-Below is an example configuration snippet from
-opentdf-example.yaml:
+Use `g` rules to map identity provider groups or usernames to roles instead of
+the deprecated `map` setting. Setting `extension` disables the automatic group
+mappings, so include any mappings you want to keep. This example preserves both
+default groups and grants the standard role to one user by email.
 
 ```yaml
 server:
   auth:
-    enabled: true
-    dpop:
-      enforce: false
-    # public_client_id: 'opentdf-public' # DEPRECATED
-    audience: 'http://localhost:8080'
-    issuer: http://keycloak:8888/auth/realms/opentdf
     policy:
-      
-      ## Deprecated
-      ## Dot notation is used to access nested claims (i.e. realm_access.roles)
-      claim: "realm_access.roles"
-
-      ## Dot notation is used to access the username claim
-      username_claim: "email"
-
-      ## Dot notation is used to access the groups claim
-      groups_claim: "realm_access.roles"
-
-      # Dot notation is used to access the claim that represents the IdP client ID.
-      # Accepts a string or a single-element string array (for example, a single-valued aud claim).
-      client_id_claim: # azp
-      
-      ## Deprecated: Use standard casbin policy groupings (g, <user/group>, <role>)
-      ## Maps the external role to the OpenTDF role
-      ## Note: left side is used in the policy, right side is the external role
-      map:
-        standard: opentdf-standard
-        admin: opentdf-admin
-
-      ## Policy that will extend the builtin policy.
+      username_claim: email
+      groups_claim: realm_access.roles
       extension: |
-        p, role:admin, *, *, allow
-        p, role:standard, policy:attributes, read, allow
-        p, role:standard, policy:subject-mappings, read, allow
         g, opentdf-admin, role:admin
-        g, alice@opentdf.io, role:standard
-
-      ## Custom policy (see examples https://github.com/casbin/casbin/tree/master/examples)
-      ## This will overwrite the builtin policy. Use with caution. 
-      csv: |
-        p, role:admin, *, *, allow
-        p, role:standard, policy:attributes, read, allow
-        p, role:standard, policy:subject-mappings, read, allow
-        p, role:standard, policy:resource-mappings, read, allow
-        p, role:standard, policy:kas-registry, read, allow
-        p, role:unknown, entityresolution.EntityResolutionService.ResolveEntities, write, allow
-        p, role:unknown, kas.AccessService/Rewrap, *, allow
-
-      ## Custom model (see https://casbin.org/docs/syntax-for-models/)
-      ## Avoid setting this unless you have a deep understanding of how casbin works. 
-      model: |
-        [request_definition]
-        r = sub, res, act, obj
-        
-        [policy_definition]
-        p = sub, res, act, obj, eft
-        
-        [role_definition]
-        g = _, _
-        
-        [policy_effect]
-        e = some(where (p.eft == allow)) && !some(where (p.eft == deny))
-        
-        [matchers]
-        m = g(r.sub, p.sub) && globOrRegexMatch(r.res, p.res) && globOrRegexMatch(r.act, p.act) && globOrRegexMatch(r.obj, p.obj)
+        g, opentdf-standard, role:standard
+        g, alice@example.com, role:standard
 ```
 
-#### Role Permissions
+#### Replace the built-in policy
 
-- **Admin**: Can perform all operations.
-- **Standard User**: Can read.
-- **Public Endpoints**: Accessible without specific roles.
+Each `p` rule specifies a role, resource, action, and effect. For RPCs, use the
+fully qualified service name followed by `/` and the method name, without a
+leading slash. Methods beginning with `Get` or `List` use the `read` action.
 
-#### Managing Authorization Policy
+This example lets members of `attribute-readers` list attributes. It omits all
+other permissions, including admin access and KAS rewrap. Add rules for any
+other operations your deployment requires before applying it.
 
-Admins can manage the authorization policy directly in the YAML configuration file. For detailed configuration options, refer to the [Casbin documentation](https://casbin.org/docs/en/syntax-for-models).
+```yaml
+server:
+  auth:
+    policy:
+      groups_claim: realm_access.roles
+      csv: |
+        g, attribute-readers, role:attribute-reader
+        p, role:attribute-reader, policy.attributes.AttributesService/ListAttributes, read, allow
+```
 
 ## Cache Configuration
 

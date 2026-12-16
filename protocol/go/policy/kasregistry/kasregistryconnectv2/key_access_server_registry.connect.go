@@ -40,9 +40,6 @@ const (
 	// KeyAccessServerRegistryServiceDeleteKeyAccessServerProcedure is the procedure name of the
 	// KeyAccessServerRegistryService's DeleteKeyAccessServer RPC.
 	KeyAccessServerRegistryServiceDeleteKeyAccessServerProcedure = "/policy.kasregistry.KeyAccessServerRegistryService/DeleteKeyAccessServer"
-	// KeyAccessServerRegistryServiceListKeyAccessServerGrantsProcedure is the procedure name of the
-	// KeyAccessServerRegistryService's ListKeyAccessServerGrants RPC.
-	KeyAccessServerRegistryServiceListKeyAccessServerGrantsProcedure = "/policy.kasregistry.KeyAccessServerRegistryService/ListKeyAccessServerGrants"
 	// KeyAccessServerRegistryServiceCreateKeyProcedure is the procedure name of the
 	// KeyAccessServerRegistryService's CreateKey RPC.
 	KeyAccessServerRegistryServiceCreateKeyProcedure = "/policy.kasregistry.KeyAccessServerRegistryService/CreateKey"
@@ -105,14 +102,6 @@ var (
 			StreamType: connect.StreamTypeUnary,
 			Schema:     kasregistry.File_policy_kasregistry_key_access_server_registry_proto.Services().ByName("KeyAccessServerRegistryService").Methods().ByName("DeleteKeyAccessServer"),
 			Procedure:  KeyAccessServerRegistryServiceDeleteKeyAccessServerProcedure,
-		}
-	})
-	keyAccessServerRegistryServiceListKeyAccessServerGrantsSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType:       connect.StreamTypeUnary,
-			Schema:           kasregistry.File_policy_kasregistry_key_access_server_registry_proto.Services().ByName("KeyAccessServerRegistryService").Methods().ByName("ListKeyAccessServerGrants"),
-			Procedure:        KeyAccessServerRegistryServiceListKeyAccessServerGrantsProcedure,
-			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	keyAccessServerRegistryServiceCreateKeySpec = sync.OnceValue(func() connect.Spec {
@@ -181,10 +170,6 @@ type KeyAccessServerRegistryServiceClient interface {
 	CreateKeyAccessServer(context.Context, *kasregistry.CreateKeyAccessServerRequest) (*kasregistry.CreateKeyAccessServerResponse, error)
 	UpdateKeyAccessServer(context.Context, *kasregistry.UpdateKeyAccessServerRequest) (*kasregistry.UpdateKeyAccessServerResponse, error)
 	DeleteKeyAccessServer(context.Context, *kasregistry.DeleteKeyAccessServerRequest) (*kasregistry.DeleteKeyAccessServerResponse, error)
-	// Deprecated
-	//
-	// Deprecated: do not use.
-	ListKeyAccessServerGrants(context.Context, *kasregistry.ListKeyAccessServerGrantsRequest) (*kasregistry.ListKeyAccessServerGrantsResponse, error)
 	// KAS Key Management
 	// Request to create a new key in the Key Access Service.
 	CreateKey(context.Context, *kasregistry.CreateKeyRequest) (*kasregistry.CreateKeyResponse, error)
@@ -219,10 +204,6 @@ type KeyAccessServerRegistryServiceHandler interface {
 	CreateKeyAccessServer(context.Context, *kasregistry.CreateKeyAccessServerRequest) (*kasregistry.CreateKeyAccessServerResponse, error)
 	UpdateKeyAccessServer(context.Context, *kasregistry.UpdateKeyAccessServerRequest) (*kasregistry.UpdateKeyAccessServerResponse, error)
 	DeleteKeyAccessServer(context.Context, *kasregistry.DeleteKeyAccessServerRequest) (*kasregistry.DeleteKeyAccessServerResponse, error)
-	// Deprecated
-	//
-	// Deprecated: do not use.
-	ListKeyAccessServerGrants(context.Context, *kasregistry.ListKeyAccessServerGrantsRequest) (*kasregistry.ListKeyAccessServerGrantsResponse, error)
 	// KAS Key Management
 	// Request to create a new key in the Key Access Service.
 	CreateKey(context.Context, *kasregistry.CreateKeyRequest) (*kasregistry.CreateKeyResponse, error)
@@ -252,7 +233,6 @@ func RegisterKeyAccessServerRegistryServiceHandler(server *connect.Server, svc K
 		connect.Method{Spec: keyAccessServerRegistryServiceCreateKeyAccessServerSpec(), Handler: adapter.createKeyAccessServer},
 		connect.Method{Spec: keyAccessServerRegistryServiceUpdateKeyAccessServerSpec(), Handler: adapter.updateKeyAccessServer},
 		connect.Method{Spec: keyAccessServerRegistryServiceDeleteKeyAccessServerSpec(), Handler: adapter.deleteKeyAccessServer},
-		connect.Method{Spec: keyAccessServerRegistryServiceListKeyAccessServerGrantsSpec(), Handler: adapter.listKeyAccessServerGrants},
 		connect.Method{Spec: keyAccessServerRegistryServiceCreateKeySpec(), Handler: adapter.createKey},
 		connect.Method{Spec: keyAccessServerRegistryServiceGetKeySpec(), Handler: adapter.getKey},
 		connect.Method{Spec: keyAccessServerRegistryServiceListKeysSpec(), Handler: adapter.listKeys},
@@ -285,10 +265,6 @@ func (UnimplementedKeyAccessServerRegistryServiceHandler) UpdateKeyAccessServer(
 
 func (UnimplementedKeyAccessServerRegistryServiceHandler) DeleteKeyAccessServer(context.Context, *kasregistry.DeleteKeyAccessServerRequest) (*kasregistry.DeleteKeyAccessServerResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "policy.kasregistry.KeyAccessServerRegistryService.DeleteKeyAccessServer is not implemented")
-}
-
-func (UnimplementedKeyAccessServerRegistryServiceHandler) ListKeyAccessServerGrants(context.Context, *kasregistry.ListKeyAccessServerGrantsRequest) (*kasregistry.ListKeyAccessServerGrantsResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "policy.kasregistry.KeyAccessServerRegistryService.ListKeyAccessServerGrants is not implemented")
 }
 
 func (UnimplementedKeyAccessServerRegistryServiceHandler) CreateKey(context.Context, *kasregistry.CreateKeyRequest) (*kasregistry.CreateKeyResponse, error) {
@@ -362,14 +338,6 @@ func (c *keyAccessServerRegistryServiceClient) UpdateKeyAccessServer(ctx context
 func (c *keyAccessServerRegistryServiceClient) DeleteKeyAccessServer(ctx context.Context, req *kasregistry.DeleteKeyAccessServerRequest) (*kasregistry.DeleteKeyAccessServerResponse, error) {
 	var res kasregistry.DeleteKeyAccessServerResponse
 	if err := c.client.CallUnary(ctx, keyAccessServerRegistryServiceDeleteKeyAccessServerSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-func (c *keyAccessServerRegistryServiceClient) ListKeyAccessServerGrants(ctx context.Context, req *kasregistry.ListKeyAccessServerGrantsRequest) (*kasregistry.ListKeyAccessServerGrantsResponse, error) {
-	var res kasregistry.ListKeyAccessServerGrantsResponse
-	if err := c.client.CallUnary(ctx, keyAccessServerRegistryServiceListKeyAccessServerGrantsSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -497,18 +465,6 @@ func (h keyAccessServerRegistryServiceHandler) deleteKeyAccessServer(ctx context
 		return err
 	}
 	res, err := h.svc.DeleteKeyAccessServer(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
-func (h keyAccessServerRegistryServiceHandler) listKeyAccessServerGrants(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req kasregistry.ListKeyAccessServerGrantsRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.ListKeyAccessServerGrants(ctx, &req)
 	if err != nil {
 		return err
 	}

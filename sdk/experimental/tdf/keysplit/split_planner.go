@@ -3,6 +3,7 @@
 package keysplit
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -68,7 +69,10 @@ func processAllOfClause(clause AttributeClause) ([]SplitAssignment, error) {
 	for _, value := range clause.Values {
 		grant, err := resolveAttributeGrants(value)
 		if err != nil {
-			slog.Debug("skipping value without grants in allOf clause",
+			if !errors.Is(err, ErrNoKASFound) {
+				return nil, err
+			}
+			slog.Debug("skipping value without mapped keys in allOf clause",
 				slog.String("fqn", value.GetFqn()),
 				slog.Any("error", err))
 			continue
@@ -103,7 +107,10 @@ func processAnyOfClause(clause AttributeClause) ([]SplitAssignment, error) {
 	for _, value := range clause.Values {
 		grant, err := resolveAttributeGrants(value)
 		if err != nil {
-			slog.Debug("skipping value without grants in anyOf clause",
+			if !errors.Is(err, ErrNoKASFound) {
+				return nil, err
+			}
+			slog.Debug("skipping value without mapped keys in anyOf clause",
 				slog.String("fqn", value.GetFqn()),
 				slog.Any("error", err))
 			continue
@@ -119,7 +126,7 @@ func processAnyOfClause(clause AttributeClause) ([]SplitAssignment, error) {
 	}
 
 	if !hasValidGrants {
-		slog.Debug("no valid grants found in anyOf clause, will fall back to default KAS",
+		slog.Debug("no mapped keys found in anyOf clause, will fall back to default KAS",
 			slog.String("def_fqn", clause.Definition.GetFqn()))
 		return []SplitAssignment{}, nil // Return empty assignments, not error
 	}
@@ -152,7 +159,7 @@ func processHierarchyClause(clause AttributeClause) ([]SplitAssignment, error) {
 	return processAnyOfClause(clause)
 }
 
-// extractKASURLs gets all KAS URLs from grants
+// extractKASURLs gets all KAS URLs from mapped keys
 func extractKASURLs(grants []KASGrant) []string {
 	var urls []string
 	for _, grant := range grants {
@@ -162,7 +169,7 @@ func extractKASURLs(grants []KASGrant) []string {
 	return urls
 }
 
-// extractKASKeys gets all KAS public keys from grants
+// extractKASKeys gets all KAS public keys from mapped keys
 func extractKASKeys(grants []KASGrant) map[string]*policy.SimpleKasPublicKey {
 	keys := make(map[string]*policy.SimpleKasPublicKey)
 	for _, grant := range grants {

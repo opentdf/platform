@@ -233,7 +233,17 @@ sdk.WithTokenExchange("subject-token", []string{"audience1", "audience2"})
 
 ## Base key
 
-The platform may publish a base KAS public key in its well-known configuration. Retrieve it via:
+Automatic encryption uses mapped attribute keys when available. If no mapped
+keys are found, it uses the Base Key published in the Platform's well-known
+configuration. If neither is available, encryption fails. Configure a key
+mapping or Base Key, or use `WithAutoconfigure(false)` with explicit KAS
+information, including its public key. Mapping lookup failures are returned
+instead of falling back.
+
+The experimental offline writer does not discover a Base Key. Obtain it
+separately and pass it using `WithDefaultKAS` when finalizing the writer.
+
+Retrieve the Base Key via:
 
 ```go
 baseKey, err := s.GetBaseKey(ctx)

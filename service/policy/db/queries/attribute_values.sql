@@ -103,21 +103,11 @@ SELECT
     JSON_STRIP_NULLS(JSON_BUILD_OBJECT('labels', av.metadata -> 'labels', 'created_at', av.created_at, 'updated_at', av.updated_at)) as metadata,
     av.attribute_definition_id,
     tav.fqn,
-    JSONB_AGG(
-        DISTINCT JSONB_BUILD_OBJECT(
-            'id', kas.id,
-            'uri', kas.uri,
-            'name', kas.name,
-            'public_key', kas.public_key
-        )
-    ) FILTER (WHERE avkag.attribute_value_id IS NOT NULL) AS grants,
     value_keys.keys as keys,
     ao.obligations,
     asm.subject_mappings
 FROM attribute_values av
 JOIN target_attribute_value tav ON av.id = tav.id
-LEFT JOIN attribute_value_key_access_grants avkag ON av.id = avkag.attribute_value_id
-LEFT JOIN key_access_servers kas ON avkag.key_access_server_id = kas.id
 LEFT JOIN (
     SELECT
         k.value_id,
@@ -209,10 +199,6 @@ WHERE id = $1;
 
 -- name: deleteAttributeValue :execrows
 DELETE FROM attribute_values WHERE id = $1;
-
--- name: removeKeyAccessServerFromAttributeValue :execrows
-DELETE FROM attribute_value_key_access_grants
-WHERE attribute_value_id = $1 AND key_access_server_id = $2;
 
 -- name: assignPublicKeyToAttributeValue :one
 INSERT INTO attribute_value_public_key_map (value_id, key_access_server_key_id)

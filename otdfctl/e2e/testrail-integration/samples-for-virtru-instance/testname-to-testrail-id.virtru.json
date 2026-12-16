@@ -59,7 +59,7 @@
   },
   "Encrypt/Decrypt": {
     "roundtrip TDF3, no attributes, file": "C793423",
-    "roundtrip TDF3, no attributes, ec-wrapping, file": "C797126",
+    "roundtrip TDF3, no attributes, wrapping preference uses Base Key, file": "C797126",
     "roundtrip TDF3, no attributes, mlkem:768 session key, file": "C11739313",
     "roundtrip TDF3, no attributes, mlkem:1024 session key, file": "C11739314",
     "roundtrip TDF3, one attribute, stdin": "C793424",
@@ -105,11 +105,6 @@
     "encrypt streams a process substitution": "C11739310",
     "encrypt streams a multi-segment pipe": "C11739311",
     "encrypt and decrypt peak memory stay bounded on a large payload": "C11739312"
-  },
-  "KAS Grants": {
-    "Unassign rejects more than one type of grant at once": "C793434",
-    "Assign grant prints warning": "C874455",
-    "Optional ID flag string error message": "C793435"
   },
   "KAS Keys Mappings": {
     "kas-keys-mappings: list key mappings for a specific key by kas id": "C874696",

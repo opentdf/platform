@@ -220,17 +220,6 @@ func (s KeyAccessServerRegistry) DeleteKeyAccessServer(ctx context.Context,
 	return rsp, nil
 }
 
-func (s KeyAccessServerRegistry) ListKeyAccessServerGrants(ctx context.Context,
-	req *kasr.ListKeyAccessServerGrantsRequest, //nolint:staticcheck // Compatibility path for deprecated RPC.
-) (*kasr.ListKeyAccessServerGrantsResponse, error) { //nolint:staticcheck // Compatibility path for deprecated RPC.
-	rsp, err := s.dbClient.ListKeyAccessServerGrants(ctx, req)
-	if err != nil {
-		return nil, db.StatusifyError(ctx, s.logger, err, db.ErrTextListRetrievalFailed)
-	}
-
-	return rsp, nil
-}
-
 func (s KeyAccessServerRegistry) CreateKey(ctx context.Context, r *kasr.CreateKeyRequest) (*kasr.CreateKeyResponse, error) {
 	s.logger.DebugContext(ctx, "creating key", slog.String("kas_keys", r.GetKasId()))
 

@@ -49,9 +49,6 @@ const (
 	// KeyAccessServerRegistryServiceDeleteKeyAccessServerProcedure is the fully-qualified name of the
 	// KeyAccessServerRegistryService's DeleteKeyAccessServer RPC.
 	KeyAccessServerRegistryServiceDeleteKeyAccessServerProcedure = "/policy.kasregistry.KeyAccessServerRegistryService/DeleteKeyAccessServer"
-	// KeyAccessServerRegistryServiceListKeyAccessServerGrantsProcedure is the fully-qualified name of
-	// the KeyAccessServerRegistryService's ListKeyAccessServerGrants RPC.
-	KeyAccessServerRegistryServiceListKeyAccessServerGrantsProcedure = "/policy.kasregistry.KeyAccessServerRegistryService/ListKeyAccessServerGrants"
 	// KeyAccessServerRegistryServiceCreateKeyProcedure is the fully-qualified name of the
 	// KeyAccessServerRegistryService's CreateKey RPC.
 	KeyAccessServerRegistryServiceCreateKeyProcedure = "/policy.kasregistry.KeyAccessServerRegistryService/CreateKey"
@@ -86,10 +83,6 @@ type KeyAccessServerRegistryServiceClient interface {
 	CreateKeyAccessServer(context.Context, *connect.Request[kasregistry.CreateKeyAccessServerRequest]) (*connect.Response[kasregistry.CreateKeyAccessServerResponse], error)
 	UpdateKeyAccessServer(context.Context, *connect.Request[kasregistry.UpdateKeyAccessServerRequest]) (*connect.Response[kasregistry.UpdateKeyAccessServerResponse], error)
 	DeleteKeyAccessServer(context.Context, *connect.Request[kasregistry.DeleteKeyAccessServerRequest]) (*connect.Response[kasregistry.DeleteKeyAccessServerResponse], error)
-	// Deprecated
-	//
-	// Deprecated: do not use.
-	ListKeyAccessServerGrants(context.Context, *connect.Request[kasregistry.ListKeyAccessServerGrantsRequest]) (*connect.Response[kasregistry.ListKeyAccessServerGrantsResponse], error)
 	// KAS Key Management
 	// Request to create a new key in the Key Access Service.
 	CreateKey(context.Context, *connect.Request[kasregistry.CreateKeyRequest]) (*connect.Response[kasregistry.CreateKeyResponse], error)
@@ -153,13 +146,6 @@ func NewKeyAccessServerRegistryServiceClient(httpClient connect.HTTPClient, base
 			connect.WithSchema(keyAccessServerRegistryServiceMethods.ByName("DeleteKeyAccessServer")),
 			connect.WithClientOptions(opts...),
 		),
-		listKeyAccessServerGrants: connect.NewClient[kasregistry.ListKeyAccessServerGrantsRequest, kasregistry.ListKeyAccessServerGrantsResponse](
-			httpClient,
-			baseURL+KeyAccessServerRegistryServiceListKeyAccessServerGrantsProcedure,
-			connect.WithSchema(keyAccessServerRegistryServiceMethods.ByName("ListKeyAccessServerGrants")),
-			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-			connect.WithClientOptions(opts...),
-		),
 		createKey: connect.NewClient[kasregistry.CreateKeyRequest, kasregistry.CreateKeyResponse](
 			httpClient,
 			baseURL+KeyAccessServerRegistryServiceCreateKeyProcedure,
@@ -213,20 +199,19 @@ func NewKeyAccessServerRegistryServiceClient(httpClient connect.HTTPClient, base
 
 // keyAccessServerRegistryServiceClient implements KeyAccessServerRegistryServiceClient.
 type keyAccessServerRegistryServiceClient struct {
-	listKeyAccessServers      *connect.Client[kasregistry.ListKeyAccessServersRequest, kasregistry.ListKeyAccessServersResponse]
-	getKeyAccessServer        *connect.Client[kasregistry.GetKeyAccessServerRequest, kasregistry.GetKeyAccessServerResponse]
-	createKeyAccessServer     *connect.Client[kasregistry.CreateKeyAccessServerRequest, kasregistry.CreateKeyAccessServerResponse]
-	updateKeyAccessServer     *connect.Client[kasregistry.UpdateKeyAccessServerRequest, kasregistry.UpdateKeyAccessServerResponse]
-	deleteKeyAccessServer     *connect.Client[kasregistry.DeleteKeyAccessServerRequest, kasregistry.DeleteKeyAccessServerResponse]
-	listKeyAccessServerGrants *connect.Client[kasregistry.ListKeyAccessServerGrantsRequest, kasregistry.ListKeyAccessServerGrantsResponse]
-	createKey                 *connect.Client[kasregistry.CreateKeyRequest, kasregistry.CreateKeyResponse]
-	getKey                    *connect.Client[kasregistry.GetKeyRequest, kasregistry.GetKeyResponse]
-	listKeys                  *connect.Client[kasregistry.ListKeysRequest, kasregistry.ListKeysResponse]
-	updateKey                 *connect.Client[kasregistry.UpdateKeyRequest, kasregistry.UpdateKeyResponse]
-	rotateKey                 *connect.Client[kasregistry.RotateKeyRequest, kasregistry.RotateKeyResponse]
-	setBaseKey                *connect.Client[kasregistry.SetBaseKeyRequest, kasregistry.SetBaseKeyResponse]
-	getBaseKey                *connect.Client[kasregistry.GetBaseKeyRequest, kasregistry.GetBaseKeyResponse]
-	listKeyMappings           *connect.Client[kasregistry.ListKeyMappingsRequest, kasregistry.ListKeyMappingsResponse]
+	listKeyAccessServers  *connect.Client[kasregistry.ListKeyAccessServersRequest, kasregistry.ListKeyAccessServersResponse]
+	getKeyAccessServer    *connect.Client[kasregistry.GetKeyAccessServerRequest, kasregistry.GetKeyAccessServerResponse]
+	createKeyAccessServer *connect.Client[kasregistry.CreateKeyAccessServerRequest, kasregistry.CreateKeyAccessServerResponse]
+	updateKeyAccessServer *connect.Client[kasregistry.UpdateKeyAccessServerRequest, kasregistry.UpdateKeyAccessServerResponse]
+	deleteKeyAccessServer *connect.Client[kasregistry.DeleteKeyAccessServerRequest, kasregistry.DeleteKeyAccessServerResponse]
+	createKey             *connect.Client[kasregistry.CreateKeyRequest, kasregistry.CreateKeyResponse]
+	getKey                *connect.Client[kasregistry.GetKeyRequest, kasregistry.GetKeyResponse]
+	listKeys              *connect.Client[kasregistry.ListKeysRequest, kasregistry.ListKeysResponse]
+	updateKey             *connect.Client[kasregistry.UpdateKeyRequest, kasregistry.UpdateKeyResponse]
+	rotateKey             *connect.Client[kasregistry.RotateKeyRequest, kasregistry.RotateKeyResponse]
+	setBaseKey            *connect.Client[kasregistry.SetBaseKeyRequest, kasregistry.SetBaseKeyResponse]
+	getBaseKey            *connect.Client[kasregistry.GetBaseKeyRequest, kasregistry.GetBaseKeyResponse]
+	listKeyMappings       *connect.Client[kasregistry.ListKeyMappingsRequest, kasregistry.ListKeyMappingsResponse]
 }
 
 // ListKeyAccessServers calls
@@ -256,14 +241,6 @@ func (c *keyAccessServerRegistryServiceClient) UpdateKeyAccessServer(ctx context
 // policy.kasregistry.KeyAccessServerRegistryService.DeleteKeyAccessServer.
 func (c *keyAccessServerRegistryServiceClient) DeleteKeyAccessServer(ctx context.Context, req *connect.Request[kasregistry.DeleteKeyAccessServerRequest]) (*connect.Response[kasregistry.DeleteKeyAccessServerResponse], error) {
 	return c.deleteKeyAccessServer.CallUnary(ctx, req)
-}
-
-// ListKeyAccessServerGrants calls
-// policy.kasregistry.KeyAccessServerRegistryService.ListKeyAccessServerGrants.
-//
-// Deprecated: do not use.
-func (c *keyAccessServerRegistryServiceClient) ListKeyAccessServerGrants(ctx context.Context, req *connect.Request[kasregistry.ListKeyAccessServerGrantsRequest]) (*connect.Response[kasregistry.ListKeyAccessServerGrantsResponse], error) {
-	return c.listKeyAccessServerGrants.CallUnary(ctx, req)
 }
 
 // CreateKey calls policy.kasregistry.KeyAccessServerRegistryService.CreateKey.
@@ -314,10 +291,6 @@ type KeyAccessServerRegistryServiceHandler interface {
 	CreateKeyAccessServer(context.Context, *connect.Request[kasregistry.CreateKeyAccessServerRequest]) (*connect.Response[kasregistry.CreateKeyAccessServerResponse], error)
 	UpdateKeyAccessServer(context.Context, *connect.Request[kasregistry.UpdateKeyAccessServerRequest]) (*connect.Response[kasregistry.UpdateKeyAccessServerResponse], error)
 	DeleteKeyAccessServer(context.Context, *connect.Request[kasregistry.DeleteKeyAccessServerRequest]) (*connect.Response[kasregistry.DeleteKeyAccessServerResponse], error)
-	// Deprecated
-	//
-	// Deprecated: do not use.
-	ListKeyAccessServerGrants(context.Context, *connect.Request[kasregistry.ListKeyAccessServerGrantsRequest]) (*connect.Response[kasregistry.ListKeyAccessServerGrantsResponse], error)
 	// KAS Key Management
 	// Request to create a new key in the Key Access Service.
 	CreateKey(context.Context, *connect.Request[kasregistry.CreateKeyRequest]) (*connect.Response[kasregistry.CreateKeyResponse], error)
@@ -374,13 +347,6 @@ func NewKeyAccessServerRegistryServiceHandler(svc KeyAccessServerRegistryService
 		KeyAccessServerRegistryServiceDeleteKeyAccessServerProcedure,
 		svc.DeleteKeyAccessServer,
 		connect.WithSchema(keyAccessServerRegistryServiceMethods.ByName("DeleteKeyAccessServer")),
-		connect.WithHandlerOptions(opts...),
-	)
-	keyAccessServerRegistryServiceListKeyAccessServerGrantsHandler := connect.NewUnaryHandler(
-		KeyAccessServerRegistryServiceListKeyAccessServerGrantsProcedure,
-		svc.ListKeyAccessServerGrants,
-		connect.WithSchema(keyAccessServerRegistryServiceMethods.ByName("ListKeyAccessServerGrants")),
-		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 		connect.WithHandlerOptions(opts...),
 	)
 	keyAccessServerRegistryServiceCreateKeyHandler := connect.NewUnaryHandler(
@@ -443,8 +409,6 @@ func NewKeyAccessServerRegistryServiceHandler(svc KeyAccessServerRegistryService
 			keyAccessServerRegistryServiceUpdateKeyAccessServerHandler.ServeHTTP(w, r)
 		case KeyAccessServerRegistryServiceDeleteKeyAccessServerProcedure:
 			keyAccessServerRegistryServiceDeleteKeyAccessServerHandler.ServeHTTP(w, r)
-		case KeyAccessServerRegistryServiceListKeyAccessServerGrantsProcedure:
-			keyAccessServerRegistryServiceListKeyAccessServerGrantsHandler.ServeHTTP(w, r)
 		case KeyAccessServerRegistryServiceCreateKeyProcedure:
 			keyAccessServerRegistryServiceCreateKeyHandler.ServeHTTP(w, r)
 		case KeyAccessServerRegistryServiceGetKeyProcedure:
@@ -488,10 +452,6 @@ func (UnimplementedKeyAccessServerRegistryServiceHandler) UpdateKeyAccessServer(
 
 func (UnimplementedKeyAccessServerRegistryServiceHandler) DeleteKeyAccessServer(context.Context, *connect.Request[kasregistry.DeleteKeyAccessServerRequest]) (*connect.Response[kasregistry.DeleteKeyAccessServerResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("policy.kasregistry.KeyAccessServerRegistryService.DeleteKeyAccessServer is not implemented"))
-}
-
-func (UnimplementedKeyAccessServerRegistryServiceHandler) ListKeyAccessServerGrants(context.Context, *connect.Request[kasregistry.ListKeyAccessServerGrantsRequest]) (*connect.Response[kasregistry.ListKeyAccessServerGrantsResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("policy.kasregistry.KeyAccessServerRegistryService.ListKeyAccessServerGrants is not implemented"))
 }
 
 func (UnimplementedKeyAccessServerRegistryServiceHandler) CreateKey(context.Context, *connect.Request[kasregistry.CreateKeyRequest]) (*connect.Response[kasregistry.CreateKeyResponse], error) {

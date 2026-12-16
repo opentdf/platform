@@ -19,20 +19,19 @@ import (
 const _ = grpc.SupportPackageIsVersion7
 
 const (
-	KeyAccessServerRegistryService_ListKeyAccessServers_FullMethodName      = "/policy.kasregistry.KeyAccessServerRegistryService/ListKeyAccessServers"
-	KeyAccessServerRegistryService_GetKeyAccessServer_FullMethodName        = "/policy.kasregistry.KeyAccessServerRegistryService/GetKeyAccessServer"
-	KeyAccessServerRegistryService_CreateKeyAccessServer_FullMethodName     = "/policy.kasregistry.KeyAccessServerRegistryService/CreateKeyAccessServer"
-	KeyAccessServerRegistryService_UpdateKeyAccessServer_FullMethodName     = "/policy.kasregistry.KeyAccessServerRegistryService/UpdateKeyAccessServer"
-	KeyAccessServerRegistryService_DeleteKeyAccessServer_FullMethodName     = "/policy.kasregistry.KeyAccessServerRegistryService/DeleteKeyAccessServer"
-	KeyAccessServerRegistryService_ListKeyAccessServerGrants_FullMethodName = "/policy.kasregistry.KeyAccessServerRegistryService/ListKeyAccessServerGrants"
-	KeyAccessServerRegistryService_CreateKey_FullMethodName                 = "/policy.kasregistry.KeyAccessServerRegistryService/CreateKey"
-	KeyAccessServerRegistryService_GetKey_FullMethodName                    = "/policy.kasregistry.KeyAccessServerRegistryService/GetKey"
-	KeyAccessServerRegistryService_ListKeys_FullMethodName                  = "/policy.kasregistry.KeyAccessServerRegistryService/ListKeys"
-	KeyAccessServerRegistryService_UpdateKey_FullMethodName                 = "/policy.kasregistry.KeyAccessServerRegistryService/UpdateKey"
-	KeyAccessServerRegistryService_RotateKey_FullMethodName                 = "/policy.kasregistry.KeyAccessServerRegistryService/RotateKey"
-	KeyAccessServerRegistryService_SetBaseKey_FullMethodName                = "/policy.kasregistry.KeyAccessServerRegistryService/SetBaseKey"
-	KeyAccessServerRegistryService_GetBaseKey_FullMethodName                = "/policy.kasregistry.KeyAccessServerRegistryService/GetBaseKey"
-	KeyAccessServerRegistryService_ListKeyMappings_FullMethodName           = "/policy.kasregistry.KeyAccessServerRegistryService/ListKeyMappings"
+	KeyAccessServerRegistryService_ListKeyAccessServers_FullMethodName  = "/policy.kasregistry.KeyAccessServerRegistryService/ListKeyAccessServers"
+	KeyAccessServerRegistryService_GetKeyAccessServer_FullMethodName    = "/policy.kasregistry.KeyAccessServerRegistryService/GetKeyAccessServer"
+	KeyAccessServerRegistryService_CreateKeyAccessServer_FullMethodName = "/policy.kasregistry.KeyAccessServerRegistryService/CreateKeyAccessServer"
+	KeyAccessServerRegistryService_UpdateKeyAccessServer_FullMethodName = "/policy.kasregistry.KeyAccessServerRegistryService/UpdateKeyAccessServer"
+	KeyAccessServerRegistryService_DeleteKeyAccessServer_FullMethodName = "/policy.kasregistry.KeyAccessServerRegistryService/DeleteKeyAccessServer"
+	KeyAccessServerRegistryService_CreateKey_FullMethodName             = "/policy.kasregistry.KeyAccessServerRegistryService/CreateKey"
+	KeyAccessServerRegistryService_GetKey_FullMethodName                = "/policy.kasregistry.KeyAccessServerRegistryService/GetKey"
+	KeyAccessServerRegistryService_ListKeys_FullMethodName              = "/policy.kasregistry.KeyAccessServerRegistryService/ListKeys"
+	KeyAccessServerRegistryService_UpdateKey_FullMethodName             = "/policy.kasregistry.KeyAccessServerRegistryService/UpdateKey"
+	KeyAccessServerRegistryService_RotateKey_FullMethodName             = "/policy.kasregistry.KeyAccessServerRegistryService/RotateKey"
+	KeyAccessServerRegistryService_SetBaseKey_FullMethodName            = "/policy.kasregistry.KeyAccessServerRegistryService/SetBaseKey"
+	KeyAccessServerRegistryService_GetBaseKey_FullMethodName            = "/policy.kasregistry.KeyAccessServerRegistryService/GetBaseKey"
+	KeyAccessServerRegistryService_ListKeyMappings_FullMethodName       = "/policy.kasregistry.KeyAccessServerRegistryService/ListKeyMappings"
 )
 
 // KeyAccessServerRegistryServiceClient is the client API for KeyAccessServerRegistryService service.
@@ -44,9 +43,6 @@ type KeyAccessServerRegistryServiceClient interface {
 	CreateKeyAccessServer(ctx context.Context, in *CreateKeyAccessServerRequest, opts ...grpc.CallOption) (*CreateKeyAccessServerResponse, error)
 	UpdateKeyAccessServer(ctx context.Context, in *UpdateKeyAccessServerRequest, opts ...grpc.CallOption) (*UpdateKeyAccessServerResponse, error)
 	DeleteKeyAccessServer(ctx context.Context, in *DeleteKeyAccessServerRequest, opts ...grpc.CallOption) (*DeleteKeyAccessServerResponse, error)
-	// Deprecated: Do not use.
-	// Deprecated
-	ListKeyAccessServerGrants(ctx context.Context, in *ListKeyAccessServerGrantsRequest, opts ...grpc.CallOption) (*ListKeyAccessServerGrantsResponse, error)
 	// KAS Key Management
 	// Request to create a new key in the Key Access Service.
 	CreateKey(ctx context.Context, in *CreateKeyRequest, opts ...grpc.CallOption) (*CreateKeyResponse, error)
@@ -113,16 +109,6 @@ func (c *keyAccessServerRegistryServiceClient) UpdateKeyAccessServer(ctx context
 func (c *keyAccessServerRegistryServiceClient) DeleteKeyAccessServer(ctx context.Context, in *DeleteKeyAccessServerRequest, opts ...grpc.CallOption) (*DeleteKeyAccessServerResponse, error) {
 	out := new(DeleteKeyAccessServerResponse)
 	err := c.cc.Invoke(ctx, KeyAccessServerRegistryService_DeleteKeyAccessServer_FullMethodName, in, out, opts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-// Deprecated: Do not use.
-func (c *keyAccessServerRegistryServiceClient) ListKeyAccessServerGrants(ctx context.Context, in *ListKeyAccessServerGrantsRequest, opts ...grpc.CallOption) (*ListKeyAccessServerGrantsResponse, error) {
-	out := new(ListKeyAccessServerGrantsResponse)
-	err := c.cc.Invoke(ctx, KeyAccessServerRegistryService_ListKeyAccessServerGrants_FullMethodName, in, out, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -210,9 +196,6 @@ type KeyAccessServerRegistryServiceServer interface {
 	CreateKeyAccessServer(context.Context, *CreateKeyAccessServerRequest) (*CreateKeyAccessServerResponse, error)
 	UpdateKeyAccessServer(context.Context, *UpdateKeyAccessServerRequest) (*UpdateKeyAccessServerResponse, error)
 	DeleteKeyAccessServer(context.Context, *DeleteKeyAccessServerRequest) (*DeleteKeyAccessServerResponse, error)
-	// Deprecated: Do not use.
-	// Deprecated
-	ListKeyAccessServerGrants(context.Context, *ListKeyAccessServerGrantsRequest) (*ListKeyAccessServerGrantsResponse, error)
 	// KAS Key Management
 	// Request to create a new key in the Key Access Service.
 	CreateKey(context.Context, *CreateKeyRequest) (*CreateKeyResponse, error)
@@ -251,9 +234,6 @@ func (UnimplementedKeyAccessServerRegistryServiceServer) UpdateKeyAccessServer(c
 }
 func (UnimplementedKeyAccessServerRegistryServiceServer) DeleteKeyAccessServer(context.Context, *DeleteKeyAccessServerRequest) (*DeleteKeyAccessServerResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method DeleteKeyAccessServer not implemented")
-}
-func (UnimplementedKeyAccessServerRegistryServiceServer) ListKeyAccessServerGrants(context.Context, *ListKeyAccessServerGrantsRequest) (*ListKeyAccessServerGrantsResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method ListKeyAccessServerGrants not implemented")
 }
 func (UnimplementedKeyAccessServerRegistryServiceServer) CreateKey(context.Context, *CreateKeyRequest) (*CreateKeyResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method CreateKey not implemented")
@@ -379,24 +359,6 @@ func _KeyAccessServerRegistryService_DeleteKeyAccessServer_Handler(srv interface
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(KeyAccessServerRegistryServiceServer).DeleteKeyAccessServer(ctx, req.(*DeleteKeyAccessServerRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _KeyAccessServerRegistryService_ListKeyAccessServerGrants_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ListKeyAccessServerGrantsRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(KeyAccessServerRegistryServiceServer).ListKeyAccessServerGrants(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: KeyAccessServerRegistryService_ListKeyAccessServerGrants_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(KeyAccessServerRegistryServiceServer).ListKeyAccessServerGrants(ctx, req.(*ListKeyAccessServerGrantsRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -571,10 +533,6 @@ var KeyAccessServerRegistryService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "DeleteKeyAccessServer",
 			Handler:    _KeyAccessServerRegistryService_DeleteKeyAccessServer_Handler,
-		},
-		{
-			MethodName: "ListKeyAccessServerGrants",
-			Handler:    _KeyAccessServerRegistryService_ListKeyAccessServerGrants_Handler,
 		},
 		{
 			MethodName: "CreateKey",

@@ -66,46 +66,6 @@ func MarshalUpdateMetadata(m *common.MetadataMutable, b common.MetadataUpdateEnu
 	return nil, nil, fmt.Errorf("unknown metadata update type: %s", b.String())
 }
 
-func KeyAccessServerProtoJSON(keyAccessServerJSON []byte) ([]*policy.KeyAccessServer, error) {
-	var (
-		keyAccessServers []*policy.KeyAccessServer
-		raw              []json.RawMessage
-	)
-	if err := json.Unmarshal(keyAccessServerJSON, &raw); err != nil {
-		return nil, err
-	}
-	for _, r := range raw {
-		kas := policy.KeyAccessServer{}
-		if err := protojson.Unmarshal(r, &kas); err != nil {
-			return nil, err
-		}
-		keyAccessServers = append(keyAccessServers, &kas)
-	}
-	return keyAccessServers, nil
-}
-
-func GrantedPolicyObjectProtoJSON(grantsJSON []byte) ([]*kasregistry.GrantedPolicyObject, error) {
-	var (
-		policyObjectGrants []*kasregistry.GrantedPolicyObject
-		raw                []json.RawMessage
-	)
-	if grantsJSON == nil {
-		return nil, nil
-	}
-
-	if err := json.Unmarshal(grantsJSON, &raw); err != nil {
-		return nil, err
-	}
-	for _, r := range raw {
-		po := kasregistry.GrantedPolicyObject{}
-		if err := protojson.Unmarshal(r, &po); err != nil {
-			return nil, err
-		}
-		policyObjectGrants = append(policyObjectGrants, &po)
-	}
-	return policyObjectGrants, nil
-}
-
 func MappedPolicyObjectProtoJSON(mappingsJSON []byte) ([]*kasregistry.MappedPolicyObject, error) {
 	var (
 		policyObjectMappings []*kasregistry.MappedPolicyObject

@@ -14,7 +14,8 @@ command:
       description: Attribute value Fully Qualified Names (FQNs, i.e. 'https://example.com/attr/attr1/value/value1') to apply to the encrypted data.
     - name: wrapping-key-algorithm
       description: >
-        EXPERIMENTAL: The algorithm to use for the wrapping key 
+        EXPERIMENTAL: A legacy wrapping preference. Automatic encryption uses
+        the algorithm of the mapped key or Base Key; this flag does not override it.
       enum:
         - rsa:2048
         - ec:secp256r1
@@ -36,7 +37,7 @@ command:
         - tdf3
       default: ztdf
     - name: kas-url-path
-      description: DEPRECATED Use platform KAS grants and well-known base-key discovery. URL path to the KAS service at the platform endpoint domain. Leading slash is required if needed.
+      description: DEPRECATED Ignored by automatic encryption. Configure a key mapping or Base Key instead.
       default: /kas
     - name: target-mode
       description: The target TDF spec version (e.g., "4.3.0"); intended for legacy compatibility and subject to removal.
@@ -82,7 +83,12 @@ hello world
 
 ## Wrapping Key Algorithm - EXPERIMENTAL
 
-The wrapping-key-algorithm specifies the algorithm to use for the wrapping key. The available options are (default: rsa:2048):
+Automatic encryption uses the algorithm of the mapped key or Base Key.
+`--wrapping-key-algorithm` does not override that algorithm. To change it,
+configure a different mapped key or Base Key.
+
+Accepted flag values (flag default: `rsa:2048`):
+
 - rsa:2048
 - ec:secp256r1
 - ec:secp384r1
@@ -92,13 +98,6 @@ The wrapping-key-algorithm specifies the algorithm to use for the wrapping key. 
 - hpqt:secp384r1-mlkem1024
 - mlkem:768
 - mlkem:1024
-
-Example
-```shell
-# Encrypt a file using the ec:secp256r1 algorithm for the wrapping key
-# EXPERIMENTAL
-otdfctl encrypt hello.txt --wrapping-key-algorithm ec:secp256r1 --out hello.txt.tdf
-```
 
 ## Attributes
 

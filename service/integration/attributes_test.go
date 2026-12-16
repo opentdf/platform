@@ -1683,11 +1683,8 @@ func (s *AttributesSuite) Test_GetKeyMappingsByFqns() {
 		assertSingleKey(mappings[fqnGamma], policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_ANY_OF, key1)
 	})
 
-	s.Run("legacy grants are not resolved to keys (client resolves grants)", func() {
-		// value1 is configured only with legacy KeyAccessServer grants (no key
-		// mappings). This API returns mapped keys only, so the key set is empty and
-		// the client granter resolves the grants via GetAttributeValuesByFqns. The
-		// rule is still populated.
+	s.Run("value without mapped keys returns an empty key set", func() {
+		// The rule remains populated even when no key is mapped.
 		fqn := "https://example.com/attr/attr1/value/value1"
 		mappings := keysByFqn(fqn)
 		s.Require().Len(mappings, 1)
@@ -1755,12 +1752,11 @@ func (s *AttributesSuite) Test_GetEntitleableAttributesByFqns() {
 	s.Equal(policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_ANY_OF, def.GetRule())
 	s.Empty(def.GetValues())
 
-	// The definition carries its namespace identity (id, name, fqn) only; grants,
-	// keys, and metadata are not populated.
+	// The definition carries its namespace identity (id, name, fqn) only;
+	// keys and metadata are not populated.
 	s.NotEmpty(def.GetNamespace().GetId())
 	s.Equal("https://example.com", def.GetNamespace().GetFqn())
 	s.Equal("example.com", def.GetNamespace().GetName())
-	s.Empty(def.GetNamespace().GetGrants())
 	s.Empty(def.GetNamespace().GetKasKeys())
 
 	// Per-requested-value entries reference the definition and carry subject

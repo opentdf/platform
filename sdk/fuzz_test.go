@@ -64,6 +64,7 @@ func FuzzLoadTDF(f *testing.F) {
 	f.Add(writeBytes(func(writer io.Writer) error {
 		reader := bytes.NewReader([]byte("AAA"))
 		_, err := sdk.CreateTDF(writer, reader, func(tdfConfig *TDFConfig) error {
+			tdfConfig.autoconfigure = false
 			tdfConfig.kasInfoList = []KASInfo{{
 				URL:       "example.com",
 				PublicKey: mockRSAPublicKey1,
@@ -177,7 +178,8 @@ func FuzzLoadTDF(f *testing.F) {
 		size := math.MaxInt32 / 100 // just small enough to allow allocation for writing
 		reader := bytes.NewReader(make([]byte, size))
 		_, err := sdk.CreateTDF(writer, reader, func(tdfConfig *TDFConfig) error {
-			tdfConfig.kasInfoList = []KASInfo{{
+			tdfConfig.autoconfigure = false
+		tdfConfig.kasInfoList = []KASInfo{{
 				URL:       "example.com",
 				PublicKey: mockRSAPublicKey1,
 				Default:   true,

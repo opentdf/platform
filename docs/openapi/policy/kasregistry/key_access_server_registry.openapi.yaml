@@ -177,43 +177,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/policy.kasregistry.DeleteKeyAccessServerResponse'
-  /policy.kasregistry.KeyAccessServerRegistryService/ListKeyAccessServerGrants:
-    post:
-      tags:
-        - policy.kasregistry.KeyAccessServerRegistryService
-      summary: ListKeyAccessServerGrants
-      description: Deprecated
-      operationId: policy.kasregistry.KeyAccessServerRegistryService.ListKeyAccessServerGrants
-      parameters:
-        - name: Connect-Protocol-Version
-          in: header
-          required: true
-          schema:
-            $ref: '#/components/schemas/connect-protocol-version'
-        - name: Connect-Timeout-Ms
-          in: header
-          schema:
-            $ref: '#/components/schemas/connect-timeout-header'
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/policy.kasregistry.ListKeyAccessServerGrantsRequest'
-        required: true
-      responses:
-        default:
-          description: Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/connect.error'
-        "200":
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/policy.kasregistry.ListKeyAccessServerGrantsResponse'
-      deprecated: true
   /policy.kasregistry.KeyAccessServerRegistryService/CreateKey:
     post:
       tags:
@@ -1440,18 +1403,6 @@ components:
           $ref: '#/components/schemas/policy.Key'
       title: GetPublicKeyResponse
       additionalProperties: false
-    policy.kasregistry.GrantedPolicyObject:
-      type: object
-      properties:
-        id:
-          type: string
-          title: id
-        fqn:
-          type: string
-          title: fqn
-      title: GrantedPolicyObject
-      additionalProperties: false
-      description: Can be namespace, attribute definition, or value
     policy.kasregistry.KasKeyIdentifier:
       type: object
       oneOf:
@@ -1500,30 +1451,6 @@ components:
           $ref: '#/components/schemas/policy.SortDirection'
       title: KasKeysSort
       additionalProperties: false
-    policy.kasregistry.KeyAccessServerGrants:
-      type: object
-      properties:
-        keyAccessServer:
-          title: key_access_server
-          $ref: '#/components/schemas/policy.KeyAccessServer'
-        namespaceGrants:
-          type: array
-          items:
-            $ref: '#/components/schemas/policy.kasregistry.GrantedPolicyObject'
-          title: namespace_grants
-        attributeGrants:
-          type: array
-          items:
-            $ref: '#/components/schemas/policy.kasregistry.GrantedPolicyObject'
-          title: attribute_grants
-        valueGrants:
-          type: array
-          items:
-            $ref: '#/components/schemas/policy.kasregistry.GrantedPolicyObject'
-          title: value_grants
-      title: KeyAccessServerGrants
-      additionalProperties: false
-      description: Deprecated
     policy.kasregistry.KeyAccessServersSort:
       type: object
       properties:
@@ -1564,75 +1491,6 @@ components:
           description: List of attribute values mapped to the key
       title: KeyMapping
       additionalProperties: false
-    policy.kasregistry.ListKeyAccessServerGrantsRequest:
-      type: object
-      properties:
-        kasId:
-          type: string
-          title: kas_id
-          description: |+
-            Optional
-             Filter LIST by ID of a registered Key Access Server.
-             If neither is provided, grants from all registered KASs to policy attribute
-             objects are returned.
-            Optional field must be a valid UUID:
-            ```
-            size(this) == 0 || this.matches('[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}')
-            ```
-
-        kasUri:
-          type: string
-          title: kas_uri
-          description: |+
-            Optional
-             Filter LIST by URI of a registered Key Access Server.
-             If none is provided, grants from all registered KASs to policy attribute
-             objects are returned.
-            Optional URI must be a valid URL (e.g., 'https://demo.com/') followed by additional segments. Each segment must start and end with an alphanumeric character, can contain hyphens, alphanumeric characters, and slashes.:
-            ```
-            size(this) == 0 || this.isUri()
-            ```
-
-        kasName:
-          type: string
-          title: kas_name
-          maxLength: 253
-          description: |+
-            Optional
-             Filter LIST by name of a registered Key Access Server.
-             If none are provided, grants from all registered KASs to policy attribute
-             objects are returned.
-            Registered KAS name must be an alphanumeric string, allowing hyphens, and underscores but not as the first or last character. The stored KAS name will be normalized to lower case.:
-            ```
-            size(this) == 0 || this.matches('^[a-zA-Z0-9](?:[a-zA-Z0-9_-]*[a-zA-Z0-9])?$')
-            ```
-
-        pagination:
-          title: pagination
-          description: Optional
-          $ref: '#/components/schemas/policy.PageRequest'
-      title: ListKeyAccessServerGrantsRequest
-      additionalProperties: false
-      description: |-
-        LIST of KAS Grants returns flat response of grants to all policy objects. It
-         does not employ selectors for grants to specific policy objects or build the
-         attribute tree relation. If grants to a known namespace, attribute, or value
-         are needed, use the respective GET request to the specific policy object.
-    policy.kasregistry.ListKeyAccessServerGrantsResponse:
-      type: object
-      properties:
-        grants:
-          type: array
-          items:
-            $ref: '#/components/schemas/policy.kasregistry.KeyAccessServerGrants'
-          title: grants
-          deprecated: true
-        pagination:
-          title: pagination
-          $ref: '#/components/schemas/policy.PageResponse'
-      title: ListKeyAccessServerGrantsResponse
-      additionalProperties: false
-      description: Deprecated
     policy.kasregistry.ListKeyAccessServersRequest:
       type: object
       properties:

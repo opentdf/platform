@@ -4,12 +4,9 @@
 
 # Tests for encrypt decrypt
 #
-# Tagged so action.yaml runs this file before the parallel batch. Several cases
-# here encrypt with no attributes, which falls back to the platform base key,
-# and key-base.bats sets one pointing at a KAS that does not resolve and cannot
-# unset it afterwards -- a base key can be replaced but not cleared. Scheduled
-# into the parallel batch this file would eventually land after key-base.bats
-# and fail on an undecryptable TDF. See the header of streaming.bats.
+# CI runs this file after key-base.bats and seeds a reachable Base Key first.
+# The tag keeps unattributed encryption and KAS configuration changes out of
+# the parallel batch. See the header of streaming.bats.
 
 setup_file() {
   export CREDSFILE=creds.json
@@ -39,9 +36,9 @@ setup_file() {
   export OUT_TXT=secret.txt
   export OUTFILE_TXT=secret.txt.tdf
 
-  NS_ID=$(./otdfctl --host $HOST $WITH_CREDS $DEBUG_LEVEL policy attributes namespaces create -n "testing-enc-dec.io" --json | jq -r '.id')
-  ATTR_ID=$(./otdfctl --host $HOST $WITH_CREDS $DEBUG_LEVEL policy attributes create --namespace "$NS_ID" -n attr1 -r ALL_OF --json | jq -r '.id')
-  VAL_ID=$(./otdfctl --host $HOST $WITH_CREDS $DEBUG_LEVEL policy attributes values create --attribute-id "$ATTR_ID" -v value1 --json | jq -r '.id')
+  export NS_ID=$(./otdfctl --host $HOST $WITH_CREDS $DEBUG_LEVEL policy attributes namespaces create -n "testing-enc-dec.io" --json | jq -r '.id')
+  export ATTR_ID=$(./otdfctl --host $HOST $WITH_CREDS $DEBUG_LEVEL policy attributes create --namespace "$NS_ID" -n attr1 -r ALL_OF --json | jq -r '.id')
+  export VAL_ID=$(./otdfctl --host $HOST $WITH_CREDS $DEBUG_LEVEL policy attributes values create --attribute-id "$ATTR_ID" -v value1 --json | jq -r '.id')
   ATTR_OBL_VAL_OUTPUT=$(./otdfctl --host $HOST $WITH_CREDS $DEBUG_LEVEL policy attributes values create --attribute-id "$ATTR_ID" -v test_attr_obligation_value --json)
   export ATTR_OBL_VAL_ID=$(echo $ATTR_OBL_VAL_OUTPUT | jq -r '.id')
   export ATTR_OBL_VAL_FQN=$(echo $ATTR_OBL_VAL_OUTPUT | jq -r '.fqn')
@@ -82,21 +79,57 @@ setup_file() {
   SM=$(./otdfctl --host $HOST $WITH_CREDS $DEBUG_LEVEL policy subject-mappings create --action 'read' -a "$VAL_ID" --subject-condition-set-new "$SCS")
   export FQN="https://testing-enc-dec.io/attr/attr1/value/value1"
   export MIXED_CASE_FQN="https://Testing-Enc-Dec.io/attr/Attr1/value/VALUE1"
+
+  # Use the running KAS's real keys for mapped encryption. A unique policy
+  # registration is unnecessary if the actual KAS URI is already registered.
+  export TEST_KAS_URI="$HOST/kas"
+  local kas_list
+  kas_list=$(./otdfctl --host "$HOST" $WITH_CREDS policy kas-registry list --search "$TEST_KAS_URI" --json) || return 1
+  export TEST_KAS_ID=$(jq -r --arg uri "$TEST_KAS_URI" '[.key_access_servers[]? | select(.uri == $uri)][0].id // empty' <<< "$kas_list")
+  export TEST_KAS_CREATED=0
+  if [[ -z "$TEST_KAS_ID" ]]; then
+    TEST_KAS_ID=$(./otdfctl --host "$HOST" $WITH_CREDS policy kas-registry create --uri "$TEST_KAS_URI" --json | jq -er '.id') || return 1
+    export TEST_KAS_ID TEST_KAS_CREATED=1
+  fi
+
+  ensure_test_kas_key rsa:2048 r1 "$PLATFORM_DIR/kas-cert.pem" || return 1
+  export TEST_RSA_KEY_ID="$TEST_KEY_ID" TEST_RSA_KEY_CREATED="$TEST_KEY_CREATED" TEST_RSA_KEY_MAPPED=0
+  ./otdfctl --host "$HOST" $WITH_CREDS policy attributes key assign --attribute "$ATTR_ID" --key-id "$TEST_RSA_KEY_ID" || return 1
+  export TEST_RSA_KEY_MAPPED=1
 }
 
 setup() {
     bats_load_library bats-support
     bats_load_library bats-assert
+    ALGORITHM_KEY_ID=""
+    ALGORITHM_KEY_CREATED=0
+    ALGORITHM_KEY_MAPPED=0
+    ALGORITHM_KID=""
 }
 
 teardown() {
+    if [[ "$ALGORITHM_KEY_MAPPED" == 1 ]]; then
+      ./otdfctl --host "$HOST" $WITH_CREDS policy attributes values key remove --value "$VAL_ID" --key-id "$ALGORITHM_KEY_ID"
+    fi
+    if [[ "$ALGORITHM_KEY_CREATED" == 1 ]]; then
+      ./otdfctl --host "$HOST" $WITH_CREDS policy kas-registry key unsafe delete --id "$ALGORITHM_KEY_ID" --kas-uri "$TEST_KAS_URI" --key-id "$ALGORITHM_KID" --force
+    fi
     rm -f $OUTFILE_GO_MOD $RESULTFILE_GO_MOD $OUTFILE_TXT algorithm-*.txt algorithm-*.txt.tdf legacy-*.txt legacy-*.txt.tdf partial.txt partial.txt.tdf partial.out expected.out
 }
 
 teardown_file(){
     cp "$PLATFORM_CONFIG_BACKUP" "$PLATFORM_CONFIG"
     wait_for_platform_reload r1 ec1
+    if [[ "${TEST_RSA_KEY_MAPPED:-0}" == 1 ]]; then
+      ./otdfctl --host "$HOST" $WITH_CREDS policy attributes key remove --attribute "$ATTR_ID" --key-id "$TEST_RSA_KEY_ID"
+    fi
     ./otdfctl --host "$HOST" $WITH_CREDS $DEBUG_LEVEL policy attributes namespaces unsafe delete --id "$NS_ID" --force
+    if [[ "${TEST_RSA_KEY_CREATED:-0}" == 1 ]]; then
+      ./otdfctl --host "$HOST" $WITH_CREDS policy kas-registry key unsafe delete --id "$TEST_RSA_KEY_ID" --kas-uri "$TEST_KAS_URI" --key-id r1 --force
+    fi
+    if [[ "${TEST_KAS_CREATED:-0}" == 1 ]]; then
+      ./otdfctl --host "$HOST" $WITH_CREDS policy kas-registry delete --id "$TEST_KAS_ID" --force
+    fi
     rm -f $SIGNED_ASSERTIONS_HS256 $SIGNED_ASSERTION_VERIFICATON_HS256 $SIGNED_ASSERTIONS_RS256 $SIGNED_ASSERTION_VERIFICATON_RS256 $RS_PRIVATE_KEY $RS_PUBLIC_KEY "$PLATFORM_CONFIG_BACKUP" "$PLATFORM_DIR/kas-r2-private.pem" "$PLATFORM_DIR/kas-r2-cert.pem" "$PLATFORM_DIR/kas-e2-private.pem" "$PLATFORM_DIR/kas-e2-cert.pem"
 }
 
@@ -185,21 +218,53 @@ make_kid_free_tdf() {
   rm -r "$workdir"
 }
 
+# Reuse a matching registered key, but never delete or replace a pre-existing key.
+ensure_test_kas_key() {
+  local algorithm=$1 kid=$2 public_key_file=$3 keys pem existing_pem
+  [[ -s "$public_key_file" ]] || { echo "Missing KAS public key: $public_key_file" >&2; return 1; }
+  pem=$(base64 < "$public_key_file" | tr -d '\n') || return 1
+  keys=$(./otdfctl --host "$HOST" $WITH_CREDS policy kas-registry key list --kas "$TEST_KAS_ID" --search "$kid" --json) || return 1
+  TEST_KEY_ID=$(jq -r --arg kid "$kid" '[.kas_keys[]? | select(.key.key_id == $kid)][0].key.id // empty' <<< "$keys") || return 1
+  TEST_KEY_CREATED=0
+  if [[ -n "$TEST_KEY_ID" ]]; then
+    existing_pem=$(jq -r --arg kid "$kid" '[.kas_keys[]? | select(.key.key_id == $kid)][0].key.public_key_ctx.pem // empty' <<< "$keys") || return 1
+    if [[ "$existing_pem" != "$pem" ]]; then
+      echo "Registered test KAS key $kid does not match $public_key_file" >&2
+      return 1
+    fi
+  else
+    TEST_KEY_ID=$(./otdfctl --host "$HOST" $WITH_CREDS policy kas-registry key create --kas "$TEST_KAS_ID" --key-id "$kid" --algorithm "$algorithm" --mode public_key --public-key-pem "$pem" --json | jq -er '.key.id') || return 1
+    TEST_KEY_CREATED=1
+  fi
+}
+
 assert_algorithm_roundtrip() {
   local algorithm=$1
   local kao_type=$2
   local kid=$3
   local slug=$4
+  local public_key_file=$5
   local plaintext="algorithm-$slug.txt"
   local ciphertext="$plaintext.tdf"
   local expected="Hello $algorithm wrappers!"
 
+  # Value mappings take precedence over the definition's RSA mapping. The
+  # selected mapped key, not the wrapping preference, controls the KAO type.
+  ensure_test_kas_key "$algorithm" "$kid" "$PLATFORM_DIR/$public_key_file" || return 1
+  ALGORITHM_KEY_ID="$TEST_KEY_ID"
+  ALGORITHM_KEY_CREATED="$TEST_KEY_CREATED"
+  ALGORITHM_KID="$kid"
+  ./otdfctl --host "$HOST" $WITH_CREDS policy attributes values key assign --value "$VAL_ID" --key-id "$ALGORITHM_KEY_ID" || return 1
+  ALGORITHM_KEY_MAPPED=1
+
   printf '%s' "$expected" > "$plaintext"
   ./otdfctl encrypt --host "$HOST" $DEBUG_LEVEL $WITH_CREDS \
-    --wrapping-key-algorithm "$algorithm" --attr "$FQN" --out "$ciphertext" "$plaintext"
+    --wrapping-key-algorithm rsa:2048 --attr "$FQN" --out "$ciphertext" "$plaintext"
 
   local inspect_output
   inspect_output=$(./otdfctl --host "$HOST" $WITH_CREDS inspect "$ciphertext")
+  assert_equal "$(jq -r '.manifest.encryptionInformation.keyAccess | length' <<< "$inspect_output")" "1"
+  assert_equal "$(jq -r '.manifest.encryptionInformation.keyAccess[0].url' <<< "$inspect_output")" "$TEST_KAS_URI"
   assert_equal "$(jq -r '.manifest.encryptionInformation.keyAccess[0].type' <<< "$inspect_output")" "$kao_type"
   assert_equal "$(jq -r '.manifest.encryptionInformation.keyAccess[0].kid' <<< "$inspect_output")" "$kid"
   assert_equal "$(./otdfctl decrypt --host "$HOST" $DEBUG_LEVEL $WITH_CREDS "$ciphertext")" "$expected"
@@ -211,8 +276,12 @@ assert_algorithm_roundtrip() {
   diff $INFILE_GO_MOD $RESULTFILE_GO_MOD
 }
 
-@test "roundtrip TDF3, no attributes, ec-wrapping, file" {
+@test "roundtrip TDF3, no attributes, wrapping preference uses Base Key, file" {
+  base_key=$(./otdfctl --host "$HOST" $WITH_CREDS policy kas-registry key base get --json)
   ./otdfctl encrypt -o $OUTFILE_GO_MOD --host $HOST $DEBUG_LEVEL $WITH_CREDS --tdf-type tdf3 --wrapping-key-algorithm $WRAPPING_KEY_ALGORITHM $INFILE_GO_MOD
+  inspect_output=$(./otdfctl --host "$HOST" $WITH_CREDS inspect "$OUTFILE_GO_MOD")
+  assert_equal "$(jq -r '.manifest.encryptionInformation.keyAccess[0].kid' <<< "$inspect_output")" "$(jq -r '.public_key.kid' <<< "$base_key")"
+  assert_equal "$(jq -r '.manifest.encryptionInformation.keyAccess[0].url' <<< "$inspect_output")" "$(jq -r '.kas_uri' <<< "$base_key")"
   ./otdfctl decrypt -o $RESULTFILE_GO_MOD --host $HOST $DEBUG_LEVEL $WITH_CREDS --tdf-type tdf3 --session-key-algorithm $SESSION_KEY_ALGORITHM $OUTFILE_GO_MOD
   diff $INFILE_GO_MOD $RESULTFILE_GO_MOD
 }
@@ -476,27 +545,27 @@ assert_algorithm_roundtrip() {
 }
 
 @test "roundtrip TDF3 with EC wrapped KAO" {
-  assert_algorithm_roundtrip "ec:secp256r1" "ec-wrapped" "ec1" "ec"
+  assert_algorithm_roundtrip "ec:secp256r1" "ec-wrapped" "ec1" "ec" "kas-ec-cert.pem"
 }
 
 @test "roundtrip TDF3 with X-Wing wrapped KAO" {
-  assert_algorithm_roundtrip "hpqt:xwing" "hybrid-wrapped" "x1" "xwing"
+  assert_algorithm_roundtrip "hpqt:xwing" "hybrid-wrapped" "x1" "xwing" "kas-xwing-public.pem"
 }
 
 @test "roundtrip TDF3 with P256+ML-KEM-768 wrapped KAO" {
-  assert_algorithm_roundtrip "hpqt:secp256r1-mlkem768" "hybrid-wrapped" "h1" "p256-mlkem768"
+  assert_algorithm_roundtrip "hpqt:secp256r1-mlkem768" "hybrid-wrapped" "h1" "p256-mlkem768" "kas-p256mlkem768-public.pem"
 }
 
 @test "roundtrip TDF3 with P384+ML-KEM-1024 wrapped KAO" {
-  assert_algorithm_roundtrip "hpqt:secp384r1-mlkem1024" "hybrid-wrapped" "h2" "p384-mlkem1024"
+  assert_algorithm_roundtrip "hpqt:secp384r1-mlkem1024" "hybrid-wrapped" "h2" "p384-mlkem1024" "kas-p384mlkem1024-public.pem"
 }
 
 @test "roundtrip TDF3 with ML-KEM-768 wrapped KAO" {
-  assert_algorithm_roundtrip "mlkem:768" "mlkem-wrapped" "m1" "mlkem768"
+  assert_algorithm_roundtrip "mlkem:768" "mlkem-wrapped" "m1" "mlkem768" "kas-mlkem768-public.pem"
 }
 
 @test "roundtrip TDF3 with ML-KEM-1024 wrapped KAO" {
-  assert_algorithm_roundtrip "mlkem:1024" "mlkem-wrapped" "m2" "mlkem1024"
+  assert_algorithm_roundtrip "mlkem:1024" "mlkem-wrapped" "m2" "mlkem1024" "kas-mlkem1024-public.pem"
 }
 
 @test "legacy no-KID TDF decrypts after key rotation" {
@@ -504,9 +573,9 @@ assert_algorithm_roundtrip() {
   printf '%s' "Hello Legacy" > legacy-no-kid.txt
   printf '%s' "Hello with Key Identifier" > legacy-with-kid.txt
 
-  ./otdfctl encrypt --host "$HOST" $DEBUG_LEVEL $WITH_CREDS --out legacy-no-kid-source.txt.tdf legacy-no-kid.txt
+  ./otdfctl encrypt --host "$HOST" $DEBUG_LEVEL $WITH_CREDS --attr "$FQN" --out legacy-no-kid-source.txt.tdf legacy-no-kid.txt
   make_kid_free_tdf legacy-no-kid-source.txt.tdf legacy-no-kid.txt.tdf
-  ./otdfctl encrypt --host "$HOST" $DEBUG_LEVEL $WITH_CREDS --out legacy-with-kid.txt.tdf legacy-with-kid.txt
+  ./otdfctl encrypt --host "$HOST" $DEBUG_LEVEL $WITH_CREDS --attr "$FQN" --out legacy-with-kid.txt.tdf legacy-with-kid.txt
 
   no_kid=$(./otdfctl --host "$HOST" $WITH_CREDS inspect legacy-no-kid.txt.tdf | jq -r '.manifest.encryptionInformation.keyAccess[0].kid // ""')
   with_kid=$(./otdfctl --host "$HOST" $WITH_CREDS inspect legacy-with-kid.txt.tdf | jq -r '.manifest.encryptionInformation.keyAccess[0].kid')
@@ -515,8 +584,16 @@ assert_algorithm_roundtrip() {
 
   apply_kas_fixture "$MODERN_ROTATION_FIXTURE" r2 e2
 
+  # A Base Key is independent of the KAS keyring; map the newly active key so
+  # this checks rotation rather than expecting discovery to replace the base.
+  ensure_test_kas_key rsa:2048 r2 "$PLATFORM_DIR/kas-r2-cert.pem"
+  ALGORITHM_KEY_ID="$TEST_KEY_ID"
+  ALGORITHM_KEY_CREATED="$TEST_KEY_CREATED"
+  ALGORITHM_KID=r2
+  ./otdfctl --host "$HOST" $WITH_CREDS policy attributes values key assign --value "$VAL_ID" --key-id "$ALGORITHM_KEY_ID"
+  ALGORITHM_KEY_MAPPED=1
   printf '%s' "rotated" > legacy-rotated.txt
-  ./otdfctl encrypt --host "$HOST" $DEBUG_LEVEL $WITH_CREDS --out legacy-rotated.txt.tdf legacy-rotated.txt
+  ./otdfctl encrypt --host "$HOST" $DEBUG_LEVEL $WITH_CREDS --attr "$FQN" --out legacy-rotated.txt.tdf legacy-rotated.txt
   rotated_kid=$(./otdfctl --host "$HOST" $WITH_CREDS inspect legacy-rotated.txt.tdf | jq -r '.manifest.encryptionInformation.keyAccess[0].kid')
   assert_equal "$rotated_kid" "r2"
   assert_equal "$(./otdfctl decrypt --host "$HOST" $DEBUG_LEVEL $WITH_CREDS legacy-no-kid.txt.tdf)" "Hello Legacy"
@@ -528,9 +605,9 @@ assert_algorithm_roundtrip() {
   printf '%s' "Hello Legacy Config" > legacy-config-no-kid.txt
   printf '%s' "Hello Legacy Config with KID" > legacy-config-with-kid.txt
 
-  ./otdfctl encrypt --host "$HOST" $DEBUG_LEVEL $WITH_CREDS --out legacy-config-no-kid-source.txt.tdf legacy-config-no-kid.txt
+  ./otdfctl encrypt --host "$HOST" $DEBUG_LEVEL $WITH_CREDS --attr "$FQN" --out legacy-config-no-kid-source.txt.tdf legacy-config-no-kid.txt
   make_kid_free_tdf legacy-config-no-kid-source.txt.tdf legacy-config-no-kid.txt.tdf
-  ./otdfctl encrypt --host "$HOST" $DEBUG_LEVEL $WITH_CREDS --out legacy-config-with-kid.txt.tdf legacy-config-with-kid.txt
+  ./otdfctl encrypt --host "$HOST" $DEBUG_LEVEL $WITH_CREDS --attr "$FQN" --out legacy-config-with-kid.txt.tdf legacy-config-with-kid.txt
 
   apply_kas_fixture "$LEGACY_KAS_FIXTURE" r1 e1
 

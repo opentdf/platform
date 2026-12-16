@@ -76,285 +76,23 @@ func TestFormatAlgorithm(t *testing.T) {
 	}
 }
 
-func TestConvertAlgEnum2Simple(t *testing.T) {
-	tests := []struct {
-		name     string
-		algEnum  policy.KasPublicKeyAlgEnum
-		expected policy.Algorithm
+func TestMappedKeyValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		keys    []*policy.SimpleKasKey
+		wantErr bool
 	}{
-		{
-			name:     "unspecified",
-			algEnum:  policy.KasPublicKeyAlgEnum_KAS_PUBLIC_KEY_ALG_ENUM_UNSPECIFIED,
-			expected: policy.Algorithm_ALGORITHM_UNSPECIFIED,
-		},
-		{
-			name:     "EC secp256r1",
-			algEnum:  policy.KasPublicKeyAlgEnum_KAS_PUBLIC_KEY_ALG_ENUM_EC_SECP256R1,
-			expected: policy.Algorithm_ALGORITHM_EC_P256,
-		},
-		{
-			name:     "EC secp384r1",
-			algEnum:  policy.KasPublicKeyAlgEnum_KAS_PUBLIC_KEY_ALG_ENUM_EC_SECP384R1,
-			expected: policy.Algorithm_ALGORITHM_EC_P384,
-		},
-		{
-			name:     "EC secp521r1",
-			algEnum:  policy.KasPublicKeyAlgEnum_KAS_PUBLIC_KEY_ALG_ENUM_EC_SECP521R1,
-			expected: policy.Algorithm_ALGORITHM_EC_P521,
-		},
-		{
-			name:     "RSA 2048",
-			algEnum:  policy.KasPublicKeyAlgEnum_KAS_PUBLIC_KEY_ALG_ENUM_RSA_2048,
-			expected: policy.Algorithm_ALGORITHM_RSA_2048,
-		},
-		{
-			name:     "RSA 4096",
-			algEnum:  policy.KasPublicKeyAlgEnum_KAS_PUBLIC_KEY_ALG_ENUM_RSA_4096,
-			expected: policy.Algorithm_ALGORITHM_RSA_4096,
-		},
-		{
-			name:     "HPQT X-Wing",
-			algEnum:  policy.KasPublicKeyAlgEnum_KAS_PUBLIC_KEY_ALG_ENUM_HPQT_XWING,
-			expected: policy.Algorithm_ALGORITHM_HPQT_XWING,
-		},
-		{
-			name:     "HPQT P256+ML-KEM-768",
-			algEnum:  policy.KasPublicKeyAlgEnum_KAS_PUBLIC_KEY_ALG_ENUM_HPQT_SECP256R1_MLKEM768,
-			expected: policy.Algorithm_ALGORITHM_HPQT_SECP256R1_MLKEM768,
-		},
-		{
-			name:     "HPQT P384+ML-KEM-1024",
-			algEnum:  policy.KasPublicKeyAlgEnum_KAS_PUBLIC_KEY_ALG_ENUM_HPQT_SECP384R1_MLKEM1024,
-			expected: policy.Algorithm_ALGORITHM_HPQT_SECP384R1_MLKEM1024,
-		},
-		{
-			name:     "unknown enum value",
-			algEnum:  policy.KasPublicKeyAlgEnum(999),
-			expected: policy.Algorithm_ALGORITHM_UNSPECIFIED,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := convertAlgEnum2Simple(tt.algEnum)
-			assert.Equal(t, tt.expected, result)
-		})
-	}
-}
-
-func TestHasValidGrants(t *testing.T) {
-	tests := []struct {
-		name     string
-		grants   []*policy.KeyAccessServer
-		kasKeys  []*policy.SimpleKasKey
-		expected bool
-	}{
-		{
-			name:     "empty grants and keys",
-			grants:   []*policy.KeyAccessServer{},
-			kasKeys:  []*policy.SimpleKasKey{},
-			expected: false,
-		},
-		{
-			name:   "valid KAS key",
-			grants: []*policy.KeyAccessServer{},
-			kasKeys: []*policy.SimpleKasKey{
-				{
-					KasUri: "https://kas.example.com",
-					PublicKey: &policy.SimpleKasPublicKey{
-						Kid: "test-key",
-						Pem: "-----BEGIN PUBLIC KEY-----\nMIIBIjANBg...\n-----END PUBLIC KEY-----",
-					},
-				},
-			},
-			expected: true,
-		},
-		{
-			name:   "KAS key with empty URI",
-			grants: []*policy.KeyAccessServer{},
-			kasKeys: []*policy.SimpleKasKey{
-				{
-					KasUri: "",
-					PublicKey: &policy.SimpleKasPublicKey{
-						Kid: "test-key",
-						Pem: "-----BEGIN PUBLIC KEY-----\nMIIBIjANBg...\n-----END PUBLIC KEY-----",
-					},
-				},
-			},
-			expected: false,
-		},
-		{
-			name:   "KAS key with nil public key",
-			grants: []*policy.KeyAccessServer{},
-			kasKeys: []*policy.SimpleKasKey{
-				{
-					KasUri:    "https://kas.example.com",
-					PublicKey: nil,
-				},
-			},
-			expected: false,
-		},
-		{
-			name: "valid legacy grant",
-			grants: []*policy.KeyAccessServer{
-				{
-					Uri: "https://kas.example.com",
-				},
-			},
-			kasKeys:  []*policy.SimpleKasKey{},
-			expected: true,
-		},
-		{
-			name: "legacy grant with empty URI",
-			grants: []*policy.KeyAccessServer{
-				{
-					Uri: "",
-				},
-			},
-			kasKeys:  []*policy.SimpleKasKey{},
-			expected: false,
-		},
-		{
-			name: "nil grant in list",
-			grants: []*policy.KeyAccessServer{
-				nil,
-				{
-					Uri: "https://kas.example.com",
-				},
-			},
-			kasKeys:  []*policy.SimpleKasKey{},
-			expected: true,
-		},
-		{
-			name:   "nil KAS key in list",
-			grants: []*policy.KeyAccessServer{},
-			kasKeys: []*policy.SimpleKasKey{
-				nil,
-				{
-					KasUri: "https://kas.example.com",
-					PublicKey: &policy.SimpleKasPublicKey{
-						Kid: "test-key",
-						Pem: "-----BEGIN PUBLIC KEY-----\nMIIBIjANBg...\n-----END PUBLIC KEY-----",
-					},
-				},
-			},
-			expected: true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := hasValidGrants(tt.grants, tt.kasKeys)
-			assert.Equal(t, tt.expected, result)
-		})
-	}
-}
-
-func TestExtractKASGrants(t *testing.T) {
-	tests := []struct {
-		name     string
-		grants   []*policy.KeyAccessServer
-		kasKeys  []*policy.SimpleKasKey
-		expected []KASGrant
-	}{
-		{
-			name:     "empty inputs",
-			grants:   []*policy.KeyAccessServer{},
-			kasKeys:  []*policy.SimpleKasKey{},
-			expected: []KASGrant{},
-		},
-		{
-			name:   "mapped keys preferred over grants",
-			grants: []*policy.KeyAccessServer{{Uri: "https://legacy.kas.com"}},
-			kasKeys: []*policy.SimpleKasKey{
-				{
-					KasUri: "https://mapped.kas.com",
-					PublicKey: &policy.SimpleKasPublicKey{
-						Kid: "mapped-key",
-						Pem: "-----BEGIN PUBLIC KEY-----\nMAPPED\n-----END PUBLIC KEY-----",
-					},
-				},
-			},
-			expected: []KASGrant{
-				{
-					URL: "https://mapped.kas.com",
-					PublicKey: &policy.SimpleKasPublicKey{
-						Kid: "mapped-key",
-						Pem: "-----BEGIN PUBLIC KEY-----\nMAPPED\n-----END PUBLIC KEY-----",
-					},
-				},
-			},
-		},
-		{
-			name: "legacy grants with nested KAS keys",
-			grants: []*policy.KeyAccessServer{
-				{
-					Uri: "https://nested.kas.com",
-					KasKeys: []*policy.SimpleKasKey{
-						{
-							PublicKey: &policy.SimpleKasPublicKey{
-								Kid: "nested-key",
-								Pem: "-----BEGIN PUBLIC KEY-----\nNESTED\n-----END PUBLIC KEY-----",
-							},
-						},
-					},
-				},
-			},
-			kasKeys: []*policy.SimpleKasKey{},
-			expected: []KASGrant{
-				{
-					URL: "https://nested.kas.com",
-					PublicKey: &policy.SimpleKasPublicKey{
-						Kid: "nested-key",
-						Pem: "-----BEGIN PUBLIC KEY-----\nNESTED\n-----END PUBLIC KEY-----",
-					},
-				},
-			},
-		},
-		{
-			name: "duplicate KAS URLs filtered",
-			kasKeys: []*policy.SimpleKasKey{
-				{
-					KasUri: "https://dup.kas.com",
-					PublicKey: &policy.SimpleKasPublicKey{
-						Kid: "first-key",
-						Pem: "-----BEGIN PUBLIC KEY-----\nFIRST\n-----END PUBLIC KEY-----",
-					},
-				},
-				{
-					KasUri: "https://dup.kas.com",
-					PublicKey: &policy.SimpleKasPublicKey{
-						Kid: "second-key",
-						Pem: "-----BEGIN PUBLIC KEY-----\nSECOND\n-----END PUBLIC KEY-----",
-					},
-				},
-			},
-			expected: []KASGrant{
-				{
-					URL: "https://dup.kas.com",
-					PublicKey: &policy.SimpleKasPublicKey{
-						Kid: "first-key",
-						Pem: "-----BEGIN PUBLIC KEY-----\nFIRST\n-----END PUBLIC KEY-----",
-					},
-				},
-			},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := extractKASGrants(tt.grants, tt.kasKeys)
-			assert.Len(t, result, len(tt.expected))
-
-			for i, expected := range tt.expected {
-				assert.Equal(t, expected.URL, result[i].URL)
-				if expected.PublicKey != nil {
-					require.NotNil(t, result[i].PublicKey)
-					assert.Equal(t, expected.PublicKey.GetKid(), result[i].PublicKey.GetKid())
-					assert.Equal(t, expected.PublicKey.GetPem(), result[i].PublicKey.GetPem())
-				} else {
-					assert.Nil(t, result[i].PublicKey)
-				}
+		{"valid", []*policy.SimpleKasKey{testMappedKey(kasUs, "r1")}, false},
+		{"nil", []*policy.SimpleKasKey{nil}, true},
+		{"missing public key", []*policy.SimpleKasKey{{KasUri: kasUs}}, true},
+		{"mixed valid and invalid", []*policy.SimpleKasKey{testMappedKey(kasUs, "r1"), nil}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateMappedKeys(tc.keys, "fqn")
+			if tc.wantErr {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
 			}
 		})
 	}
@@ -381,7 +119,7 @@ func TestResolveAttributeGrants_EdgeCases(t *testing.T) {
 				Attribute: nil,
 			},
 			wantErr: true,
-			errMsg:  "no grants found",
+			errMsg:  "no mapped keys found",
 		},
 		{
 			name: "attribute with nil namespace",
@@ -395,7 +133,7 @@ func TestResolveAttributeGrants_EdgeCases(t *testing.T) {
 				},
 			},
 			wantErr: true,
-			errMsg:  "no grants found",
+			errMsg:  "no mapped keys found",
 		},
 	}
 

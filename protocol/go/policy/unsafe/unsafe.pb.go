@@ -583,7 +583,6 @@ func (x *UnsafeReactivateAttributeResponse) GetAttribute() *policy.Attribute {
 // WARNING!!
 // Deleting an Attribute will free up the Attribute name for reuse, which can introduce an access path to existing TDFs containing the deleted Attribute name.
 // Values under this Attribute will be cascadingly deleted.
-// Any KAS Grants associated with this Attribute will be cascadingly deleted.
 type UnsafeDeleteAttributeRequest struct {
 	state         protoimpl.MessageState
 	sizeCache     protoimpl.SizeCache
@@ -895,7 +894,6 @@ func (x *UnsafeReactivateAttributeValueResponse) GetValue() *policy.Value {
 
 // WARNING!!
 // Deleting an Attribute Value will free up the Attribute Value for reuse, which can introduce an access path to existing TDFs containing the deleted Attribute Value.
-// Any KAS Grants associated with this Attribute Value will be cascadingly deleted.
 type UnsafeDeleteAttributeValueRequest struct {
 	state         protoimpl.MessageState
 	sizeCache     protoimpl.SizeCache

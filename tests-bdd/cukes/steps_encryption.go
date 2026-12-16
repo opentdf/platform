@@ -73,8 +73,8 @@ func (s *EncryptionStepDefinitions) userTokenForStoredAs(ctx context.Context, us
 
 // encryptPlaintextStoredAs encrypts the given text using the admin SDK, binds
 // it to the comma-separated attribute FQNs, and stashes the resulting TDF bytes
-// under the given reference key. The platform's own KAS is used as the default;
-// its public key is fetched on demand by the SDK.
+// under the given reference key. The platform's own KAS is explicitly selected;
+// its public key and KID are fetched on demand by the SDK.
 func (s *EncryptionStepDefinitions) encryptPlaintextStoredAs(ctx context.Context, plaintext, attributeFQNs, ref string) (context.Context, error) {
 	scenarioContext := GetPlatformScenarioContext(ctx)
 	fqns := splitAndTrim(attributeFQNs, ",")
@@ -85,7 +85,8 @@ func (s *EncryptionStepDefinitions) encryptPlaintextStoredAs(ctx context.Context
 		ctx,
 		&tdfBuf,
 		strings.NewReader(plaintext),
-		otdf.WithKasInformation(otdf.KASInfo{URL: kasURL, Default: true}),
+		otdf.WithAutoconfigure(false),
+		otdf.WithKasInformation(otdf.KASInfo{URL: kasURL}),
 		otdf.WithDataAttributes(fqns...),
 	)
 	if err != nil {

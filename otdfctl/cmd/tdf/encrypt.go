@@ -271,7 +271,7 @@ func InitEncryptCommand() {
 	)
 	if err := encryptDoc.Flags().MarkDeprecated(
 		encryptDoc.GetDocFlag("kas-url-path").Name,
-		"use platform KAS grants and well-known base-key discovery; this flag will be removed in a future release",
+		"ignored by automatic encryption; configure a key mapping or Base Key instead; this flag will be removed in a future release",
 	); err != nil {
 		panic(fmt.Sprintf("failed to mark kas-url-path flag deprecated: %v", err))
 	}

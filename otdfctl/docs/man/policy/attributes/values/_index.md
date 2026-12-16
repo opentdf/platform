@@ -10,7 +10,7 @@ command:
 Attribute values are the individual units tagged on TDFs containing Resource Data.
 
 They are mapped to entitle person and non-person entities through Subject Mappings, to varied terms for tagging providers
-through Resource Mappings, to individual keys and Key Access Servers through KAS Grants, and more.
+through Resource Mappings, to individual keys and Key Access Servers through key mappings, and more.
 
 They are fully-qualified through the FQN structure `https://<namespace>/attr/<definition name>/value/<value>`, and the presence
 of one or more values on a piece of Resource Data (a TDF) determines an entity's access to the data through a combination

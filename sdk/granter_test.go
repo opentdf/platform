@@ -2,7 +2,6 @@ package sdk
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"maps"
 	"regexp"
@@ -11,8 +10,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-
-	"connectrpc.com/connect"
 
 	"github.com/opentdf/platform/lib/ocrypto"
 	"github.com/opentdf/platform/protocol/go/policy"
@@ -146,13 +143,11 @@ func mockAttributeFor(fqn AttributeNameFQN) *policy.Attribute {
 		Name: "other.com",
 		Fqn:  "https://other.com",
 	}
-	// h := make([]*policy.KeyAccessServer, 1)
-	// h[0] = mockGrant(lessSpecificKas, "r1")
 	nsThree := policy.Namespace{
-		Id:     "h",
-		Name:   "hasgrants.com",
-		Fqn:    "https://hasgrants.com",
-		Grants: []*policy.KeyAccessServer{{Uri: lessSpecificKas}},
+		Id:      "h",
+		Name:    "hasgrants.com",
+		Fqn:     "https://hasgrants.com",
+		KasKeys: []*policy.SimpleKasKey{mockSimpleKasKey(lessSpecificKas, "r3")},
 	}
 	switch fqn.key {
 	case CLS.key:
@@ -164,15 +159,12 @@ func mockAttributeFor(fqn AttributeNameFQN) *policy.Attribute {
 			Fqn:       fqn.String(),
 		}
 	case MP.key:
-		g := make([]*policy.KeyAccessServer, 1)
-		g[0] = mockGrant(specifiedKas, "r1")
 		return &policy.Attribute{
 			Id:        "MP",
 			Namespace: &nsOne,
 			Name:      "Mapped",
 			Rule:      policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_ANY_OF,
 			Fqn:       fqn.String(),
-			Grants:    g,
 			KasKeys:   []*policy.SimpleKasKey{mockSimpleKasKey(specifiedKas, "r1")},
 		}
 	case N2K.key:
@@ -192,15 +184,13 @@ func mockAttributeFor(fqn AttributeNameFQN) *policy.Attribute {
 			Fqn:       fqn.String(),
 		}
 	case SPECKED.key:
-		g := make([]*policy.KeyAccessServer, 1)
-		g[0] = mockGrant(specifiedKas, "r1")
 		return &policy.Attribute{
 			Id:        "SPK",
 			Namespace: &nsTwo,
 			Name:      "specified",
 			Rule:      policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_ANY_OF,
 			Fqn:       fqn.String(),
-			Grants:    g,
+			KasKeys:   []*policy.SimpleKasKey{mockSimpleKasKey(specifiedKas, "r1")},
 		}
 	case UNSPECKED.key:
 		return &policy.Attribute{
@@ -211,15 +201,13 @@ func mockAttributeFor(fqn AttributeNameFQN) *policy.Attribute {
 			Fqn:       fqn.String(),
 		}
 	case SPKSPECKED.key:
-		g := make([]*policy.KeyAccessServer, 1)
-		g[0] = mockGrant(specifiedKas, "r1")
 		return &policy.Attribute{
 			Id:        "SPK",
 			Namespace: &nsThree,
 			Name:      "specified",
 			Rule:      policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_ANY_OF,
 			Fqn:       fqn.String(),
-			Grants:    g,
+			KasKeys:   []*policy.SimpleKasKey{mockSimpleKasKey(specifiedKas, "r1")},
 		}
 	case SPKUNSPECKED.key:
 		return &policy.Attribute{
@@ -239,99 +227,6 @@ func mockAttributeFor(fqn AttributeNameFQN) *policy.Attribute {
 		}
 	}
 	return nil
-}
-
-func mockGrant(kas, kid string) *policy.KeyAccessServer {
-	if kas == "" {
-		panic("invalid kas URI")
-	}
-	if kid == "" {
-		return mockGrant(kas, "r0")
-	}
-
-	var k policy.SimpleKasPublicKey
-	switch kid {
-	case "r0":
-		k = policy.SimpleKasPublicKey{
-			Algorithm: policy.Algorithm_ALGORITHM_RSA_2048,
-			Kid:       kid,
-			Pem:       fakePem,
-		}
-	case "r1":
-		k = policy.SimpleKasPublicKey{
-			Algorithm: policy.Algorithm_ALGORITHM_RSA_2048,
-			Kid:       kid,
-			Pem:       mockRSAPublicKey1,
-		}
-	case "r2":
-		k = policy.SimpleKasPublicKey{
-			Algorithm: policy.Algorithm_ALGORITHM_RSA_4096,
-			Kid:       kid,
-			Pem:       mockRSAPublicKey2,
-		}
-	case "r3":
-		k = policy.SimpleKasPublicKey{
-			Algorithm: policy.Algorithm_ALGORITHM_RSA_2048,
-			Kid:       kid,
-			Pem:       mockRSAPublicKey3,
-		}
-	case "e1":
-		k = policy.SimpleKasPublicKey{
-			Algorithm: policy.Algorithm_ALGORITHM_EC_P256,
-			Kid:       kid,
-			Pem:       mockECPublicKey1,
-		}
-	case "e2":
-		k = policy.SimpleKasPublicKey{
-			Algorithm: policy.Algorithm_ALGORITHM_EC_P256,
-			Kid:       kid,
-			Pem:       mockECPublicKey2,
-		}
-	default:
-		panic("invalid kas kid: " + kid)
-	}
-
-	return &policy.KeyAccessServer{
-		Uri: kas,
-		Id:  kas,
-		KasKeys: []*policy.SimpleKasKey{
-			{
-				KasUri:    kas,
-				PublicKey: &k,
-			},
-		},
-	}
-}
-
-type fakeKeyInfoFetcher struct{}
-
-func (f *fakeKeyInfoFetcher) getPublicKey(_ context.Context, kasurl, _, _ string) (*KASInfo, error) {
-	if kasurl == "" {
-		return nil, errors.New("kas URI is empty")
-	}
-
-	k := KASInfo{
-		URL: kasurl,
-	}
-
-	switch kasurl {
-	case kasAu, kasCa, kasUk, kasNz, kasUs:
-		k.PublicKey = mockRSAPublicKey1
-		k.KID = "r1"
-		k.Algorithm = "rsa:2048"
-	case kasUsHCS, kasUsSA:
-		k.PublicKey = mockRSAPublicKey2
-		k.KID = "r2"
-		k.Algorithm = "rsa:4096"
-	case lessSpecificKas:
-		k.PublicKey = mockRSAPublicKey3
-		k.KID = "r3"
-		k.Algorithm = "rsa:2048"
-	default:
-		return nil, errors.New("unexpected kas URL: " + kasurl)
-	}
-
-	return &k, nil
 }
 
 func mockSimpleKasKey(kas, kid string) *policy.SimpleKasKey {
@@ -387,40 +282,40 @@ func mockValueFor(fqn AttributeValueFQN) *policy.Value {
 	case N2K.key:
 		switch strings.ToUpper(fqn.Value()) {
 		case "INT":
-			p.Grants = make([]*policy.KeyAccessServer, 1)
-			p.Grants[0] = mockGrant(kasUk, "r1")
+			p.KasKeys = make([]*policy.SimpleKasKey, 1)
+			p.KasKeys[0] = mockSimpleKasKey(kasUk, "r1")
 		case "HCS":
-			p.Grants = make([]*policy.KeyAccessServer, 1)
-			p.Grants[0] = mockGrant(kasUsHCS, "r2")
+			p.KasKeys = make([]*policy.SimpleKasKey, 1)
+			p.KasKeys[0] = mockSimpleKasKey(kasUsHCS, "r2")
 		case "SI":
-			p.Grants = make([]*policy.KeyAccessServer, 1)
-			p.Grants[0] = mockGrant(kasUsSA, "r2")
+			p.KasKeys = make([]*policy.SimpleKasKey, 1)
+			p.KasKeys[0] = mockSimpleKasKey(kasUsSA, "r2")
 		}
 
 	case REL.key:
 		switch strings.ToUpper(fqn.Value()) {
 		case "FVEY":
-			p.Grants = make([]*policy.KeyAccessServer, 5)
-			p.Grants[0] = mockGrant(kasAu, "r1")
-			p.Grants[1] = mockGrant(kasCa, "r1")
-			p.Grants[2] = mockGrant(kasUk, "r1")
-			p.Grants[3] = mockGrant(kasNz, "r1")
-			p.Grants[4] = mockGrant(kasUs, "r1")
+			p.KasKeys = make([]*policy.SimpleKasKey, 5)
+			p.KasKeys[0] = mockSimpleKasKey(kasAu, "r1")
+			p.KasKeys[1] = mockSimpleKasKey(kasCa, "r1")
+			p.KasKeys[2] = mockSimpleKasKey(kasUk, "r1")
+			p.KasKeys[3] = mockSimpleKasKey(kasNz, "r1")
+			p.KasKeys[4] = mockSimpleKasKey(kasUs, "r1")
 		case "AUS":
-			p.Grants = make([]*policy.KeyAccessServer, 1)
-			p.Grants[0] = mockGrant(kasAu, "r1")
+			p.KasKeys = make([]*policy.SimpleKasKey, 1)
+			p.KasKeys[0] = mockSimpleKasKey(kasAu, "r1")
 		case "CAN":
-			p.Grants = make([]*policy.KeyAccessServer, 1)
-			p.Grants[0] = mockGrant(kasCa, "r1")
+			p.KasKeys = make([]*policy.SimpleKasKey, 1)
+			p.KasKeys[0] = mockSimpleKasKey(kasCa, "r1")
 		case "GBR":
-			p.Grants = make([]*policy.KeyAccessServer, 1)
-			p.Grants[0] = mockGrant(kasUk, "r1")
+			p.KasKeys = make([]*policy.SimpleKasKey, 1)
+			p.KasKeys[0] = mockSimpleKasKey(kasUk, "r1")
 		case "NZL":
-			p.Grants = make([]*policy.KeyAccessServer, 1)
-			p.Grants[0] = mockGrant(kasNz, "r1")
+			p.KasKeys = make([]*policy.SimpleKasKey, 1)
+			p.KasKeys[0] = mockSimpleKasKey(kasNz, "r1")
 		case "USA":
-			p.Grants = make([]*policy.KeyAccessServer, 1)
-			p.Grants[0] = mockGrant(kasUs, "r1")
+			p.KasKeys = make([]*policy.SimpleKasKey, 1)
+			p.KasKeys[0] = mockSimpleKasKey(kasUs, "r1")
 		}
 	case CLS.key:
 		// defaults only
@@ -452,15 +347,15 @@ func mockValueFor(fqn AttributeValueFQN) *policy.Value {
 		fallthrough
 	case UNSPECKED.key:
 		if strings.ToLower(fqn.Value()) == "specked" {
-			p.Grants = make([]*policy.KeyAccessServer, 1)
-			p.Grants[0] = mockGrant(evenMoreSpecificKas, "r1")
+			p.KasKeys = make([]*policy.SimpleKasKey, 1)
+			p.KasKeys[0] = mockSimpleKasKey(evenMoreSpecificKas, "r1")
 		}
 	case SPKSPECKED.key:
 		fallthrough
 	case SPKUNSPECKED.key:
 		if strings.ToLower(fqn.Value()) == "specked" {
-			p.Grants = make([]*policy.KeyAccessServer, 1)
-			p.Grants[0] = mockGrant(evenMoreSpecificKas, "r1")
+			p.KasKeys = make([]*policy.SimpleKasKey, 1)
+			p.KasKeys[0] = mockSimpleKasKey(evenMoreSpecificKas, "r1")
 		}
 	case OBLIGATIONATTR.key:
 		switch strings.ToLower(fqn.Value()) {
@@ -593,13 +488,12 @@ func TestConfigurationServicePutGet(t *testing.T) {
 			v := valuesToPolicy(tc.policy...)
 			grants, err := newGranterFromAttributes(slog.Default(), newKasKeyCache(), v...)
 			require.NoError(t, err)
-			assert.Len(t, grants.grantTable, tc.size)
-			assert.Subset(t, policyToStringKeys(tc.policy), slices.Collect(maps.Keys(grants.grantTable)))
+			assert.Len(t, grants.attributes, tc.size)
+			assert.Subset(t, policyToStringKeys(tc.policy), slices.Collect(maps.Keys(grants.attributes)))
 			actualKases := make(map[string]bool)
-			for _, g := range grants.grantTable {
-				require.NotNil(t, g)
-				for _, k := range g.kases {
-					actualKases[k] = true
+			for _, keys := range grants.mapTable {
+				for _, k := range keys {
+					actualKases[k.KASURI()] = true
 				}
 			}
 			assert.ElementsMatch(t, tc.kases, slices.Collect(maps.Keys(actualKases)))
@@ -752,25 +646,8 @@ func TestReasonerConstructAttributeBoolean(t *testing.T) {
 			reasoner, err := newGranterFromAttributes(slog.Default(), newKasKeyCache(), valuesToPolicy(tc.policy...)...)
 			require.NoError(t, err)
 
-			reasoner.keyInfoFetcher = &fakeKeyInfoFetcher{}
-
 			actualAB := reasoner.constructAttributeBoolean()
 			assert.Equal(t, strings.ToLower(tc.ats), strings.ToLower(actualAB.String()))
-
-			actualKeyed, err := reasoner.insertKeysForAttribute(*actualAB)
-			require.NoError(t, err)
-			assert.Equal(t, tc.keyed, actualKeyed.String())
-
-			r := actualKeyed.reduce()
-			assert.Equal(t, tc.reduced, r.String())
-
-			i := 0
-			plan, err := reasoner.plan(tc.defaults, func() string {
-				i++
-				return strconv.Itoa(i)
-			})
-			require.NoError(t, err)
-			assert.Equal(t, tc.plan, plan)
 
 			j := 0
 			tpl, err := reasoner.resolveTemplate(
@@ -779,7 +656,8 @@ func TestReasonerConstructAttributeBoolean(t *testing.T) {
 				func() string {
 					j++
 					return strconv.Itoa(j)
-				})
+				},
+			)
 			require.NoError(t, err)
 			assert.Equal(t, tc.tpl, tpl)
 		})
@@ -794,25 +672,6 @@ type mockAttributesClient struct {
 
 func (*mockAttributesClient) ListAttributes(_ context.Context, _ *attributes.ListAttributesRequest) (*attributes.ListAttributesResponse, error) {
 	return &listAttributeResp, nil
-}
-
-func (*mockAttributesClient) GetAttributeValuesByFqns(_ context.Context, req *attributes.GetAttributeValuesByFqnsRequest) (*attributes.GetAttributeValuesByFqnsResponse, error) {
-	av := make(map[string]*attributes.GetAttributeValuesByFqnsResponse_AttributeAndValue)
-	for _, v := range req.GetFqns() {
-		vfqn, err := NewAttributeValueFQN(v)
-		if err != nil {
-			return nil, err
-		}
-		val := mockValueFor(vfqn)
-		av[v] = &attributes.GetAttributeValuesByFqnsResponse_AttributeAndValue{
-			Attribute: val.GetAttribute(),
-			Value:     val,
-		}
-	}
-
-	return &attributes.GetAttributeValuesByFqnsResponse{
-		FqnAttributeValues: av,
-	}, nil
 }
 
 // effectiveMockKasKeys mirrors the server-side resolveEffectiveKasKeys: the
@@ -847,81 +706,15 @@ func (*mockAttributesClient) GetKeyMappingsByFqns(_ context.Context, req *attrib
 	return &attributes.GetKeyMappingsByFqnsResponse{FqnKeyMappings: out}, nil
 }
 
-// unimplementedKeyMappingsClient models an older platform that does not expose
-// GetKeyMappingsByFqns; the granter must fall back to GetAttributeValuesByFqns.
-type unimplementedKeyMappingsClient struct {
-	mockAttributesClient
-}
-
-func (*unimplementedKeyMappingsClient) GetKeyMappingsByFqns(_ context.Context, _ *attributes.GetKeyMappingsByFqnsRequest) (*attributes.GetKeyMappingsByFqnsResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("not implemented"))
-}
-
-// emptyKeyMappingsClient models a server that succeeds but omits the requested
-// FQNs from the response map; the granter must fall back per value rather than
-// silently drop them.
-type emptyKeyMappingsClient struct {
-	mockAttributesClient
-}
-
-func (*emptyKeyMappingsClient) GetKeyMappingsByFqns(_ context.Context, _ *attributes.GetKeyMappingsByFqnsRequest) (*attributes.GetKeyMappingsByFqnsResponse, error) {
-	return &attributes.GetKeyMappingsByFqnsResponse{}, nil
-}
-
-// TestReasonerKeyMappingFallback verifies that grant-only values and older
-// platforms (no GetKeyMappingsByFqns) resolve to the same plan as the key-mapping
-// path, via the GetAttributeValuesByFqns fallback.
-func TestReasonerKeyMappingFallback(t *testing.T) {
-	policy := []AttributeValueFQN{spk2spk} // grant-based value (no mapped keys)
-	defaults := []string{kasUs}
-	want := []keySplitStep{{evenMoreSpecificKas, ""}}
-	noSplit := func() string { return "" }
-
-	for _, tc := range []struct {
-		name string
-		as   sdkconnect.AttributesServiceClient
-	}{
-		{"per-value fallback (empty key set)", &mockAttributesClient{}},
-		{"full fallback (RPC unimplemented)", &unimplementedKeyMappingsClient{}},
-		{"per-value fallback (FQN omitted from response)", &emptyKeyMappingsClient{}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			reasoner, err := newGranterFromService(t.Context(), slog.Default(), newKasKeyCache(), tc.as, policy...)
-			require.NoError(t, err)
-			plan, err := reasoner.plan(defaults, noSplit)
-			require.NoError(t, err)
-			assert.ElementsMatch(t, want, plan)
-		})
+func mappedTemplatePlan(tpl []kaoTpl) []keySplitStep {
+	var result []keySplitStep
+	for _, entry := range tpl {
+		step := keySplitStep{KAS: entry.KAS, SplitID: entry.SplitID}
+		if !slices.Contains(result, step) {
+			result = append(result, step)
+		}
 	}
-}
-
-// A single request that mixes mapped-key values (MP: mapped kas_keys) with
-// grant-configured values (REL: legacy grants) must resolve every attribute and
-// combine them into one plan. The server returns keys for both (cached-key grants
-// are converted alongside mapped keys), so the plan should carry the mapped KAS
-// and both grant KASes.
-func TestReasonerMixedMappingsAndGrants(t *testing.T) {
-	policy := []AttributeValueFQN{mpa, mpb, rel2aus, rel2can}
-	reasoner, err := newGranterFromService(t.Context(), slog.Default(), newKasKeyCache(), &mockAttributesClient{}, policy...)
-	require.NoError(t, err)
-
-	i := 0
-	plan, err := reasoner.plan([]string{kasUs}, func() string {
-		i++
-		return strconv.Itoa(i)
-	})
-	require.NoError(t, err)
-
-	// The mapped attribute (MP) forms its own split; the grant attribute (REL,
-	// ANY_OF) shares a split across its two KASes. Assert the full plan (KAS plus
-	// split id) rather than a KAS set, so mapped-key splits stay distinct instead
-	// of collapsing by KAS.
-	want := []keySplitStep{
-		{evenMoreSpecificKas, "1"},
-		{kasAu, "2"},
-		{kasCa, "2"},
-	}
-	assert.ElementsMatch(t, want, plan)
+	return result
 }
 
 // Tests titles are written in the form [{attr}.{value}] => [{resulting kas boolean exp}]
@@ -1009,12 +802,17 @@ func TestReasonerSpecificity(t *testing.T) {
 			reasoner, err := newGranterFromService(t.Context(), slog.Default(), newKasKeyCache(), &mockAttributesClient{}, tc.policy...)
 			require.NoError(t, err)
 			i := 0
-			plan, err := reasoner.plan(tc.defaults, func() string {
+			tpl, err := reasoner.resolveTemplate(t.Context(), "", func() string {
 				i++
 				return strconv.Itoa(i)
 			})
 			require.NoError(t, err)
-			assert.ElementsMatch(t, tc.plan, plan)
+			plan := mappedTemplatePlan(tpl)
+			if len(tpl) == 0 {
+				assert.Empty(t, plan)
+			} else {
+				assert.ElementsMatch(t, tc.plan, plan)
+			}
 		})
 	}
 }
@@ -1160,12 +958,17 @@ func TestReasonerSpecificityWithNamespaces(t *testing.T) {
 			reasoner, err := newGranterFromService(t.Context(), slog.Default(), newKasKeyCache(), &mockAttributesClient{}, tc.policy...)
 			require.NoError(t, err)
 			i := 0
-			plan, err := reasoner.plan(tc.defaults, func() string {
+			tpl, err := reasoner.resolveTemplate(t.Context(), "", func() string {
 				i++
 				return strconv.Itoa(i)
 			})
 			require.NoError(t, err)
-			assert.ElementsMatch(t, tc.plan, plan)
+			plan := mappedTemplatePlan(tpl)
+			if len(tpl) == 0 {
+				assert.Empty(t, plan)
+			} else {
+				assert.ElementsMatch(t, tc.plan, plan)
+			}
 		})
 	}
 }

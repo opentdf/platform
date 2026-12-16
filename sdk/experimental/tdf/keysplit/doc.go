@@ -3,19 +3,19 @@
 //
 // This package extracts the key splitting logic from the main SDK granter functionality,
 // providing a clean API for:
-//   - Analyzing policy attributes and their associated KAS (Key Access Server) grants
+//   - Analyzing policy attributes and their associated KAS (Key Access Server) mapped keys
 //   - Creating cryptographic key splits based on attribute rules (allOf, anyOf, hierarchy)
-//   - Building Key Access Objects (KAOs) that can be embedded in TDF manifests
+//   - Collecting public keys for the assigned KAS servers
 //
 // The package implements XOR-based secret sharing for key splitting, where the original
 // Data Encryption Key (DEK) can be reconstructed by XORing all the split keys together.
 //
 // # Attribute Resolution Hierarchy
 //
-// The package respects the attribute grant hierarchy:
-//  1. Value-level grants (most specific)
-//  2. Definition-level grants
-//  3. Namespace-level grants (least specific)
+// The package respects the attribute key mapping hierarchy:
+//  1. Value-level mapped keys (most specific)
+//  2. Definition-level mapped keys
+//  3. Namespace-level mapped keys (least specific)
 //
 // # Attribute Rules
 //
@@ -24,10 +24,13 @@
 //   - anyOf: All values share the same split (any can satisfy)
 //   - hierarchy: Ordered evaluation with precedence
 //
+// The splitter does not discover a Base Key. Obtain it separately, for example
+// with SDK.GetBaseKey, and pass it using WithDefaultKAS for the fallback.
+//
 // # Basic Usage
 //
 //	splitter := keysplit.NewXORSplitter(
-//		keysplit.WithDefaultKAS("https://kas.example.com"),
+//		keysplit.WithDefaultKAS(baseKey),
 //	)
 //
 //	// Generate splits from policy attributes and DEK
@@ -36,9 +39,6 @@
 //		return err
 //	}
 //
-//	// Build Key Access Objects for TDF manifest
-//	kaos, err := splitter.BuildKeyAccessObjects(result, policyBytes, metadata)
-//	if err != nil {
-//		return err
-//	}
+//	// Use result.Splits and result.KASPublicKeys to process the assignments.
+//	_ = result
 package keysplit

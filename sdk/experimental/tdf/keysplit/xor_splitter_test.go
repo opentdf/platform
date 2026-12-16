@@ -46,6 +46,10 @@ awIDAQAB
 -----END PUBLIC KEY-----`
 )
 
+func testMappedKey(uri, kid string) *policy.SimpleKasKey {
+	return &policy.SimpleKasKey{KasUri: uri, PublicKey: &policy.SimpleKasPublicKey{Algorithm: policy.Algorithm_ALGORITHM_RSA_2048, Kid: kid, Pem: mockRSAPublicKey1}}
+}
+
 func createMockValue(fqn, grantKas, kid string, rule policy.AttributeRuleTypeEnum) *policy.Value {
 	// Extract attribute definition FQN from value FQN
 	// https://example.com/attr/Region/value/Europe -> https://example.com/attr/Region
@@ -86,21 +90,7 @@ func createMockValue(fqn, grantKas, kid string, rule policy.AttributeRuleTypeEnu
 	}
 
 	if grantKas != "" {
-		value.Grants = []*policy.KeyAccessServer{
-			{
-				Uri: grantKas,
-				KasKeys: []*policy.SimpleKasKey{
-					{
-						KasUri: grantKas,
-						PublicKey: &policy.SimpleKasPublicKey{
-							Algorithm: policy.Algorithm_ALGORITHM_RSA_2048,
-							Kid:       kid,
-							Pem:       mockRSAPublicKey1,
-						},
-					},
-				},
-			},
-		}
+		value.KasKeys = []*policy.SimpleKasKey{testMappedKey(grantKas, kid)}
 	}
 
 	return value
@@ -180,9 +170,7 @@ func TestXORSplitter_AttributeHierarchy(t *testing.T) {
 			createValue: func() *policy.Value {
 				v := createMockValue("https://test.com/attr/test/value/test", evenMoreSpecificKas, "r1", policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_ANY_OF)
 				// Add definition-level grants that should be overridden
-				v.Attribute.Grants = []*policy.KeyAccessServer{
-					{Uri: specifiedKas},
-				}
+				v.Attribute.KasKeys = []*policy.SimpleKasKey{testMappedKey(specifiedKas, "r1")}
 				return v
 			},
 			defaultKAS:     kasUs,
@@ -193,9 +181,7 @@ func TestXORSplitter_AttributeHierarchy(t *testing.T) {
 			name: "definition-level grants when no value grants",
 			createValue: func() *policy.Value {
 				v := createMockValue("https://test.com/attr/test/value/test", "", "", policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_ANY_OF)
-				v.Attribute.Grants = []*policy.KeyAccessServer{
-					{Uri: specifiedKas},
-				}
+				v.Attribute.KasKeys = []*policy.SimpleKasKey{testMappedKey(specifiedKas, "r1")}
 				return v
 			},
 			defaultKAS:     kasUs,
@@ -206,9 +192,7 @@ func TestXORSplitter_AttributeHierarchy(t *testing.T) {
 			name: "namespace-level grants when no definition or value grants",
 			createValue: func() *policy.Value {
 				v := createMockValue("https://test.com/attr/test/value/test", "", "", policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_ANY_OF)
-				v.Attribute.Namespace.Grants = []*policy.KeyAccessServer{
-					{Uri: lessSpecificKas},
-				}
+				v.Attribute.Namespace.KasKeys = []*policy.SimpleKasKey{testMappedKey(lessSpecificKas, "r1")}
 				return v
 			},
 			defaultKAS:     kasUs,
@@ -503,11 +487,7 @@ func TestXORSplitter_ComplexScenarios(t *testing.T) {
 
 		// Create attribute with multiple KAS grants
 		attr := createMockValue("https://test.com/attr/multi/value/test", "", "", policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_ANY_OF)
-		attr.Grants = []*policy.KeyAccessServer{
-			{Uri: kasUs},
-			{Uri: kasUk},
-			{Uri: kasCa},
-		}
+		attr.KasKeys = []*policy.SimpleKasKey{testMappedKey(kasUs, "r1"), testMappedKey(kasUk, "r1"), testMappedKey(kasCa, "r1")}
 
 		result, err := splitter.GenerateSplits(t.Context(), []*policy.Value{attr}, dek)
 		require.NoError(t, err)
@@ -525,4 +505,69 @@ func TestXORSplitter_ComplexScenarios(t *testing.T) {
 		}
 		assert.True(t, found, "Should find split with multiple KAS URLs")
 	})
+}
+
+func TestXORSplitter_UnmappedAttributeUsesDefaultKey(t *testing.T) {
+	base := testMappedKey(kasUs, "base")
+	splitter := NewXORSplitter(WithDefaultKAS(base))
+	value := createMockValue("https://test.com/attr/test/value/test", "", "", policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_ANY_OF)
+	result, err := splitter.GenerateSplits(t.Context(), []*policy.Value{value}, make([]byte, 32))
+	require.NoError(t, err)
+	require.Len(t, result.Splits, 1)
+	require.Equal(t, []string{kasUs}, result.Splits[0].KASURLs)
+	require.Equal(t, "base", result.KASPublicKeys[kasUs].KID)
+	require.Equal(t, mockRSAPublicKey1, result.KASPublicKeys[kasUs].PEM)
+}
+
+func TestXORSplitter_RejectsHostlessMappedEndpoints(t *testing.T) {
+	for _, endpoint := range []string{"https://", "http://", "https:///kas", "https://:443/kas", "ftp://kas.example.com", "https://bad host/"} {
+		t.Run(endpoint, func(t *testing.T) {
+			rule := policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_ALL_OF
+			valid := createMockValue("https://test.com/attr/team/value/one", kasUs, "r1", rule)
+			invalid := createMockValue("https://test.com/attr/team/value/two", endpoint, "r1", rule)
+			splitter := NewXORSplitter(WithDefaultKAS(testMappedKey(kasCa, "base")))
+			result, err := splitter.GenerateSplits(t.Context(), []*policy.Value{valid, invalid}, make([]byte, 32))
+			require.ErrorContains(t, err, "invalid mapped key")
+			require.Nil(t, result)
+		})
+	}
+}
+
+func TestXORSplitter_AcceptsValidMappedEndpoints(t *testing.T) {
+	for _, endpoint := range []string{"https://kas.example.com:8443/kas", "http://127.0.0.1:8080/kas", "https://[::1]:443/kas"} {
+		t.Run(endpoint, func(t *testing.T) {
+			value := createMockValue("https://test.com/attr/team/value/one", endpoint, "r1", policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_ALL_OF)
+			result, err := NewXORSplitter().GenerateSplits(t.Context(), []*policy.Value{value}, make([]byte, 32))
+			require.NoError(t, err)
+			require.Len(t, result.Splits, 1)
+			require.Equal(t, []string{endpoint}, result.Splits[0].KASURLs)
+		})
+	}
+}
+
+func TestXORSplitter_MissingDefaultExplainsOfflineFallback(t *testing.T) {
+	value := createMockValue("https://test.com/attr/team/value/one", "", "", policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_ALL_OF)
+	for _, tc := range []struct {
+		name   string
+		values []*policy.Value
+		want   error
+	}{
+		{"no attributes", nil, ErrNoDefaultKAS},
+		{"unmapped attributes", []*policy.Value{value}, ErrNoSplitsGenerated},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := NewXORSplitter().GenerateSplits(t.Context(), tc.values, make([]byte, 32))
+			require.ErrorIs(t, err, tc.want)
+			require.ErrorContains(t, err, "pass it using WithDefaultKAS")
+		})
+	}
+}
+
+func TestXORSplitter_RejectsMixedKeysOnOneValue(t *testing.T) {
+	value := createMockValue("https://test.com/attr/team/value/one", kasUs, "r1", policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_ALL_OF)
+	value.KasKeys = append(value.KasKeys, testMappedKey("https://", "r1"))
+	splitter := NewXORSplitter(WithDefaultKAS(testMappedKey(kasCa, "base")))
+	result, err := splitter.GenerateSplits(t.Context(), []*policy.Value{value}, make([]byte, 32))
+	require.ErrorContains(t, err, "invalid mapped key")
+	require.Nil(t, result)
 }

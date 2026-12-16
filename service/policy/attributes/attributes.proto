@@ -10,28 +10,8 @@ import "policy/selectors.proto";
 import "policy/subjectmapping/subject_mapping.proto";
 
 /*
-   Key Access Server Grants
-*/
-// Deprecated
-message AttributeKeyAccessServer {
-  option deprecated = true;
-  // Required
-  string attribute_id = 1 [(buf.validate.field).string.uuid = true];
-  // Required
-  string key_access_server_id = 2 [(buf.validate.field).string.uuid = true];
-}
-
-/*
    Key Maps
 */
-
-message ValueKeyAccessServer {
-  option deprecated = true;
-  // Required
-  string value_id = 1 [(buf.validate.field).string.uuid = true];
-  // Required
-  string key_access_server_id = 2 [(buf.validate.field).string.uuid = true];
-}
 
 message AttributeKey {
   // Required
@@ -413,9 +393,7 @@ message GetKeyMappingsByFqnsResponse {
     // the attribute rule, which governs how splits combine (any_of / all_of / hierarchy)
     AttributeRuleTypeEnum rule = 1;
     // effective KAS keys resolved for this value (value > definition > namespace
-    // precedence). Legacy grants are not used by this API; values configured only
-    // with grants and no kas_keys return an empty key set, and the client resolves
-    // those grants via GetAttributeValuesByFqns.
+    // precedence).
     repeated policy.SimpleKasKey keys = 2;
   }
   // map of value FQN to its key mapping information, for O(1) lookup
@@ -430,7 +408,7 @@ message GetKeyMappingsByFqnsResponse {
    rule and namespace identity) and, per requested value, the value identity and
    the subject mappings needed to resolve entitlements. Hierarchy definitions
    additionally carry their ordered values with subject mappings, for hierarchy
-   rule propagation. It does not return KAS keys, grants, resource mappings,
+   rule propagation. It does not return KAS keys, resource mappings,
    obligations, or metadata. Missing policy values retain their active parent
    definition with an empty value identity. Persisted inactive values retain
    their identity and inactive state. Unknown or inactive parents are omitted.
@@ -469,7 +447,7 @@ message GetEntitleableAttributesByFqnsResponse {
     repeated EntitleableValue values = 2;
     // the definition's namespace identity (id and fqn), needed for
     // namespaced-policy decisioning and registered-resource matching. Only the
-    // identity is populated; grants, keys, and metadata are not.
+    // identity is populated; keys and metadata are not.
     policy.Namespace namespace = 3;
     // Dynamic mappings for this definition, for evaluation by the PDP.
     repeated policy.DynamicValueMapping dynamic_value_mappings = 4;
@@ -484,59 +462,6 @@ message GetEntitleableAttributesByFqnsResponse {
   map<string, EntitleableDefinition> definitions = 1;
   // map of requested value FQN to its value and parent definition reference, for O(1) lookup
   map<string, EntitleableAttribute> fqn_entitleable_attributes = 2;
-}
-
-/*
-   Assign Key Access Server (KAS Grant) to Attribute and Value
-*/
-
-// Deprecated: utilize AssignPublicKeyToAttributeRequest
-message AssignKeyAccessServerToAttributeRequest {
-  option deprecated = true;
-
-  // Required
-  AttributeKeyAccessServer attribute_key_access_server = 1;
-}
-
-message AssignKeyAccessServerToAttributeResponse {
-  option deprecated = true;
-  AttributeKeyAccessServer attribute_key_access_server = 1;
-}
-
-// Deprecated: utilize RemovePublicKeyFromAttributeRequest
-message RemoveKeyAccessServerFromAttributeRequest {
-  option deprecated = true;
-  // Required
-  AttributeKeyAccessServer attribute_key_access_server = 1;
-}
-
-message RemoveKeyAccessServerFromAttributeResponse {
-  option deprecated = true;
-  AttributeKeyAccessServer attribute_key_access_server = 1;
-}
-
-// Deprecated: utilize AssignPublicKeyToValueRequest
-message AssignKeyAccessServerToValueRequest {
-  option deprecated = true;
-  // Required
-  ValueKeyAccessServer value_key_access_server = 1;
-}
-
-message AssignKeyAccessServerToValueResponse {
-  option deprecated = true;
-  ValueKeyAccessServer value_key_access_server = 1;
-}
-
-// Deprecated: utilize RemovePublicKeyFromValueRequest
-message RemoveKeyAccessServerFromValueRequest {
-  option deprecated = true;
-  // Required
-  ValueKeyAccessServer value_key_access_server = 1;
-}
-
-message RemoveKeyAccessServerFromValueResponse {
-  option deprecated = true;
-  ValueKeyAccessServer value_key_access_server = 1;
 }
 
 /*
@@ -639,29 +564,6 @@ service AttributesService {
   rpc UpdateAttributeValue(UpdateAttributeValueRequest) returns (UpdateAttributeValueResponse) {}
 
   rpc DeactivateAttributeValue(DeactivateAttributeValueRequest) returns (DeactivateAttributeValueResponse) {}
-
-  /*--------------------------------------*
-   * Attribute <> Key Access Server RPCs
-   *---------------------------------------*/
-  // Deprecated: utilize AssignPublicKeyToAttribute
-  rpc AssignKeyAccessServerToAttribute(AssignKeyAccessServerToAttributeRequest) returns (AssignKeyAccessServerToAttributeResponse) {
-    option deprecated = true;
-  }
-
-  // Deprecated: utilize RemovePublicKeyFromAttribute
-  rpc RemoveKeyAccessServerFromAttribute(RemoveKeyAccessServerFromAttributeRequest) returns (RemoveKeyAccessServerFromAttributeResponse) {
-    option deprecated = true;
-  }
-
-  // Deprecated: utilize AssignPublicKeyToValue
-  rpc AssignKeyAccessServerToValue(AssignKeyAccessServerToValueRequest) returns (AssignKeyAccessServerToValueResponse) {
-    option deprecated = true;
-  }
-
-  // Deprecated: utilize RemovePublicKeyFromValue
-  rpc RemoveKeyAccessServerFromValue(RemoveKeyAccessServerFromValueRequest) returns (RemoveKeyAccessServerFromValueResponse) {
-    option deprecated = true;
-  }
 
   /*--------------------------------------*
    * Attribute <> Key RPCs

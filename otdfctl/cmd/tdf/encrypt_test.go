@@ -201,5 +201,6 @@ func TestInitEncryptCommandDeprecatesKASURLPath(t *testing.T) {
 	flag := EncryptCmd.Flags().Lookup("kas-url-path")
 	require.NotNil(t, flag)
 	assert.Equal(t, "/kas", flag.DefValue)
-	assert.Contains(t, flag.Deprecated, "well-known base-key discovery")
+	assert.Contains(t, flag.Deprecated, "ignored by automatic encryption")
+	assert.Contains(t, flag.Deprecated, "configure a key mapping or Base Key")
 }

@@ -43,8 +43,8 @@ message Namespace {
 
   common.Metadata metadata = 5;
 
-  // Deprecated KAS grants for the namespace. Use kas_keys instead.
-  repeated KeyAccessServer grants = 6;
+  reserved 6;
+  reserved "grants";
 
   // Keys for the namespace
   repeated SimpleKasKey kas_keys = 7;
@@ -67,8 +67,8 @@ message Attribute {
 
   repeated Value values = 5;
 
-  // Deprecated KAS grants for the attribute. Use kas_keys instead.
-  repeated KeyAccessServer grants = 6;
+  reserved 6;
+  reserved "grants";
 
   string fqn = 7;
 
@@ -105,8 +105,8 @@ message Value {
   reserved "members";
   reserved 4;
 
-  // Deprecated KAS grants for the value. Use kas_keys instead.
-  repeated KeyAccessServer grants = 5;
+  reserved 5;
+  reserved "grants";
 
   string fqn = 6;
 

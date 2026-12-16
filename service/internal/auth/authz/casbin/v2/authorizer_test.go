@@ -1389,7 +1389,6 @@ func (s *CasbinAuthorizerSuite) TestAuthorizeV2_DefaultPolicyCoverage() {
 		"/policy.kasregistry.KeyAccessServerRegistryService/GetBaseKey",
 		"/policy.kasregistry.KeyAccessServerRegistryService/GetKeyAccessServer",
 		"/policy.kasregistry.KeyAccessServerRegistryService/GetKey",
-		"/policy.kasregistry.KeyAccessServerRegistryService/ListKeyAccessServerGrants",
 		"/policy.kasregistry.KeyAccessServerRegistryService/ListKeyAccessServers",
 		"/policy.kasregistry.KeyAccessServerRegistryService/ListKeyMappings",
 		"/policy.kasregistry.KeyAccessServerRegistryService/ListKeys",

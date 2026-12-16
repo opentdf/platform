@@ -155,9 +155,7 @@ func TestKeySplittingSpecificity(t *testing.T) {
 			setupValue: func() *policy.Value {
 				v := createMockValue("https://other.com/attr/specified/value/specked", evenMoreSpecificKas, "r1", policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_ANY_OF)
 				// Add attribute-level grant that should be overridden
-				v.Attribute.Grants = []*policy.KeyAccessServer{
-					{Uri: specifiedKas},
-				}
+				v.Attribute.KasKeys = []*policy.SimpleKasKey{testMappedKey(specifiedKas, "r1")}
 				return v
 			},
 			defaultKAS:  &policy.SimpleKasKey{KasUri: kasUs},
@@ -168,9 +166,7 @@ func TestKeySplittingSpecificity(t *testing.T) {
 			name: "attribute grant used when no value grant",
 			setupValue: func() *policy.Value {
 				v := createMockValue("https://other.com/attr/specified/value/unspecked", "", "", policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_ANY_OF)
-				v.Attribute.Grants = []*policy.KeyAccessServer{
-					{Uri: specifiedKas},
-				}
+				v.Attribute.KasKeys = []*policy.SimpleKasKey{testMappedKey(specifiedKas, "r1")}
 				return v
 			},
 			defaultKAS:  &policy.SimpleKasKey{KasUri: kasUs},
@@ -181,9 +177,7 @@ func TestKeySplittingSpecificity(t *testing.T) {
 			name: "namespace grant used when no attribute or value grants",
 			setupValue: func() *policy.Value {
 				v := createMockValue("https://hasgrants.com/attr/unspecified/value/unspecked", "", "", policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_ANY_OF)
-				v.Attribute.Namespace.Grants = []*policy.KeyAccessServer{
-					{Uri: lessSpecificKas},
-				}
+				v.Attribute.Namespace.KasKeys = []*policy.SimpleKasKey{testMappedKey(lessSpecificKas, "r1")}
 				return v
 			},
 			defaultKAS:  &policy.SimpleKasKey{KasUri: kasUs},
@@ -300,9 +294,7 @@ func TestKeySplittingComplexPolicies(t *testing.T) {
 			// Value using attribute-level mapping
 			func() *policy.Value {
 				v := createMockValue("https://example.com/attr/Team/value/Support", "", "", policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_ANY_OF)
-				v.Attribute.Grants = []*policy.KeyAccessServer{
-					{Uri: specifiedKas},
-				}
+				v.Attribute.KasKeys = []*policy.SimpleKasKey{testMappedKey(specifiedKas, "r1")}
 				return v
 			}(),
 		}
@@ -356,39 +348,11 @@ func TestKeySplittingErrorConditions(t *testing.T) {
 		}
 	})
 
-	t.Run("missing public key for KAS", func(t *testing.T) {
-		splitter := NewXORSplitter(WithDefaultKAS(&policy.SimpleKasKey{KasUri: kasUs}))
-
-		dek := make([]byte, 32)
-		_, err := rand.Read(dek)
-		require.NoError(t, err)
-
-		// Create an attribute with grants but no public key embedded
+	t.Run("invalid mapped key fails", func(t *testing.T) {
+		splitter := NewXORSplitter(WithDefaultKAS(testMappedKey(kasUs, "r1")))
 		attr := createMockValue("https://test.com/attr/test/value/test", "", "", policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_ANY_OF)
-		attr.Grants = []*policy.KeyAccessServer{
-			{Uri: kasUs}, // No KasKeys or PublicKey fields
-		}
-
-		result, err := splitter.GenerateSplits(t.Context(), []*policy.Value{attr}, dek)
-		require.NoError(t, err)
-		require.NotNil(t, result)
-
-		// Verify that splits were generated despite missing public keys
-		assert.NotEmpty(t, result.Splits, "Should generate splits even without public keys")
-
-		// Verify that no public keys were collected (since none were embedded in grants)
-		assert.Empty(t, result.KASPublicKeys, "Should not collect public keys when none are embedded")
-
-		// Verify the split references the KAS URL correctly
-		found := false
-		for _, split := range result.Splits {
-			for _, kasURL := range split.KASURLs {
-				if kasURL == kasUs {
-					found = true
-					break
-				}
-			}
-		}
-		assert.True(t, found, "Should reference KAS URL even without embedded public key")
+		attr.KasKeys = []*policy.SimpleKasKey{{KasUri: kasUk}}
+		_, err := splitter.GenerateSplits(t.Context(), []*policy.Value{attr}, make([]byte, 32))
+		require.ErrorContains(t, err, "invalid mapped key")
 	})
 }

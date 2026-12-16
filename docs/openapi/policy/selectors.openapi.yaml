@@ -19,10 +19,6 @@ components:
     policy.AttributeDefinitionSelector:
       type: object
       properties:
-        withKeyAccessGrants:
-          type: boolean
-          title: with_key_access_grants
-          description: Deprecated
         withNamespace:
           title: with_namespace
           $ref: '#/components/schemas/policy.AttributeDefinitionSelector.NamespaceSelector'
@@ -39,10 +35,6 @@ components:
     policy.AttributeDefinitionSelector.ValueSelector:
       type: object
       properties:
-        withKeyAccessGrants:
-          type: boolean
-          title: with_key_access_grants
-          description: Deprecated
         withSubjectMaps:
           type: boolean
           title: with_subject_maps
@@ -63,9 +55,6 @@ components:
     policy.AttributeNamespaceSelector.AttributeSelector:
       type: object
       properties:
-        withKeyAccessGrants:
-          type: boolean
-          title: with_key_access_grants
         withValues:
           title: with_values
           $ref: '#/components/schemas/policy.AttributeNamespaceSelector.AttributeSelector.ValueSelector'
@@ -75,10 +64,6 @@ components:
     policy.AttributeNamespaceSelector.AttributeSelector.ValueSelector:
       type: object
       properties:
-        withKeyAccessGrants:
-          type: boolean
-          title: with_key_access_grants
-          description: Deprecated
         withSubjectMaps:
           type: boolean
           title: with_subject_maps
@@ -90,10 +75,6 @@ components:
     policy.AttributeValueSelector:
       type: object
       properties:
-        withKeyAccessGrants:
-          type: boolean
-          title: with_key_access_grants
-          description: Deprecated
         withSubjectMaps:
           type: boolean
           title: with_subject_maps
@@ -109,10 +90,6 @@ components:
     policy.AttributeValueSelector.AttributeSelector:
       type: object
       properties:
-        withKeyAccessGrants:
-          type: boolean
-          title: with_key_access_grants
-          description: Deprecated
         withNamespace:
           title: with_namespace
           $ref: '#/components/schemas/policy.AttributeValueSelector.AttributeSelector.NamespaceSelector'

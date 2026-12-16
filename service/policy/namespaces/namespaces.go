@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 
-	"connectrpc.com/connect/v2"
 	"github.com/opentdf/platform/protocol/go/policy"
 	"github.com/opentdf/platform/protocol/go/policy/namespaces"
 	"github.com/opentdf/platform/protocol/go/policy/namespaces/namespacesconnectv2"
@@ -217,32 +216,6 @@ func (ns NamespacesService) DeactivateNamespace(ctx context.Context, req *namesp
 	auditParams.Updated = updated
 	ns.logger.LogPolicyCRUDSuccess(ctx, auditParams)
 	ns.logger.DebugContext(ctx, "soft-deleted namespace", slog.String("id", namespaceID))
-
-	return rsp, nil
-}
-
-func (ns NamespacesService) AssignKeyAccessServerToNamespace(_ context.Context, _ *namespaces.AssignKeyAccessServerToNamespaceRequest) (*namespaces.AssignKeyAccessServerToNamespaceResponse, error) { //nolint:staticcheck // Compatibility stub for deprecated RPC.
-	return nil, connect.NewError(connect.CodeUnimplemented, "this compatibility stub will be removed entirely in the following release")
-}
-
-func (ns NamespacesService) RemoveKeyAccessServerFromNamespace(ctx context.Context, req *namespaces.RemoveKeyAccessServerFromNamespaceRequest) (*namespaces.RemoveKeyAccessServerFromNamespaceResponse, error) { //nolint:staticcheck // Compatibility path for deprecated RPC.
-	rsp := &namespaces.RemoveKeyAccessServerFromNamespaceResponse{}
-
-	grant := req.GetNamespaceKeyAccessServer()
-	auditParams := audit.PolicyEventParams{
-		ActionType: audit.ActionTypeDelete,
-		ObjectType: audit.ObjectTypeKasAttributeNamespaceAssignment,
-		ObjectID:   fmt.Sprintf("%s-%s", grant.GetNamespaceId(), grant.GetKeyAccessServerId()),
-	}
-
-	namespaceKas, err := ns.dbClient.RemoveKeyAccessServerFromNamespace(ctx, grant)
-	if err != nil {
-		ns.logger.LogPolicyCRUDFailure(ctx, auditParams)
-		return nil, db.StatusifyError(ctx, ns.logger, err, db.ErrTextDeletionFailed, slog.String("namespace_kas", grant.String()))
-	}
-	ns.logger.LogPolicyCRUDSuccess(ctx, auditParams)
-
-	rsp.NamespaceKeyAccessServer = namespaceKas
 
 	return rsp, nil
 }

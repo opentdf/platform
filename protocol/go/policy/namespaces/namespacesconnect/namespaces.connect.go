@@ -48,12 +48,6 @@ const (
 	// NamespaceServiceDeactivateNamespaceProcedure is the fully-qualified name of the
 	// NamespaceService's DeactivateNamespace RPC.
 	NamespaceServiceDeactivateNamespaceProcedure = "/policy.namespaces.NamespaceService/DeactivateNamespace"
-	// NamespaceServiceAssignKeyAccessServerToNamespaceProcedure is the fully-qualified name of the
-	// NamespaceService's AssignKeyAccessServerToNamespace RPC.
-	NamespaceServiceAssignKeyAccessServerToNamespaceProcedure = "/policy.namespaces.NamespaceService/AssignKeyAccessServerToNamespace"
-	// NamespaceServiceRemoveKeyAccessServerFromNamespaceProcedure is the fully-qualified name of the
-	// NamespaceService's RemoveKeyAccessServerFromNamespace RPC.
-	NamespaceServiceRemoveKeyAccessServerFromNamespaceProcedure = "/policy.namespaces.NamespaceService/RemoveKeyAccessServerFromNamespace"
 	// NamespaceServiceAssignPublicKeyToNamespaceProcedure is the fully-qualified name of the
 	// NamespaceService's AssignPublicKeyToNamespace RPC.
 	NamespaceServiceAssignPublicKeyToNamespaceProcedure = "/policy.namespaces.NamespaceService/AssignPublicKeyToNamespace"
@@ -69,14 +63,6 @@ type NamespaceServiceClient interface {
 	CreateNamespace(context.Context, *connect.Request[namespaces.CreateNamespaceRequest]) (*connect.Response[namespaces.CreateNamespaceResponse], error)
 	UpdateNamespace(context.Context, *connect.Request[namespaces.UpdateNamespaceRequest]) (*connect.Response[namespaces.UpdateNamespaceResponse], error)
 	DeactivateNamespace(context.Context, *connect.Request[namespaces.DeactivateNamespaceRequest]) (*connect.Response[namespaces.DeactivateNamespaceResponse], error)
-	// Deprecated: utilize AssignPublicKeyToNamespace
-	//
-	// Deprecated: do not use.
-	AssignKeyAccessServerToNamespace(context.Context, *connect.Request[namespaces.AssignKeyAccessServerToNamespaceRequest]) (*connect.Response[namespaces.AssignKeyAccessServerToNamespaceResponse], error)
-	// Deprecated: utilize RemovePublicKeyFromNamespace
-	//
-	// Deprecated: do not use.
-	RemoveKeyAccessServerFromNamespace(context.Context, *connect.Request[namespaces.RemoveKeyAccessServerFromNamespaceRequest]) (*connect.Response[namespaces.RemoveKeyAccessServerFromNamespaceResponse], error)
 	// --------------------------------------*
 	// Namespace <> Key RPCs
 	// ---------------------------------------
@@ -127,18 +113,6 @@ func NewNamespaceServiceClient(httpClient connect.HTTPClient, baseURL string, op
 			connect.WithSchema(namespaceServiceMethods.ByName("DeactivateNamespace")),
 			connect.WithClientOptions(opts...),
 		),
-		assignKeyAccessServerToNamespace: connect.NewClient[namespaces.AssignKeyAccessServerToNamespaceRequest, namespaces.AssignKeyAccessServerToNamespaceResponse](
-			httpClient,
-			baseURL+NamespaceServiceAssignKeyAccessServerToNamespaceProcedure,
-			connect.WithSchema(namespaceServiceMethods.ByName("AssignKeyAccessServerToNamespace")),
-			connect.WithClientOptions(opts...),
-		),
-		removeKeyAccessServerFromNamespace: connect.NewClient[namespaces.RemoveKeyAccessServerFromNamespaceRequest, namespaces.RemoveKeyAccessServerFromNamespaceResponse](
-			httpClient,
-			baseURL+NamespaceServiceRemoveKeyAccessServerFromNamespaceProcedure,
-			connect.WithSchema(namespaceServiceMethods.ByName("RemoveKeyAccessServerFromNamespace")),
-			connect.WithClientOptions(opts...),
-		),
 		assignPublicKeyToNamespace: connect.NewClient[namespaces.AssignPublicKeyToNamespaceRequest, namespaces.AssignPublicKeyToNamespaceResponse](
 			httpClient,
 			baseURL+NamespaceServiceAssignPublicKeyToNamespaceProcedure,
@@ -156,15 +130,13 @@ func NewNamespaceServiceClient(httpClient connect.HTTPClient, baseURL string, op
 
 // namespaceServiceClient implements NamespaceServiceClient.
 type namespaceServiceClient struct {
-	getNamespace                       *connect.Client[namespaces.GetNamespaceRequest, namespaces.GetNamespaceResponse]
-	listNamespaces                     *connect.Client[namespaces.ListNamespacesRequest, namespaces.ListNamespacesResponse]
-	createNamespace                    *connect.Client[namespaces.CreateNamespaceRequest, namespaces.CreateNamespaceResponse]
-	updateNamespace                    *connect.Client[namespaces.UpdateNamespaceRequest, namespaces.UpdateNamespaceResponse]
-	deactivateNamespace                *connect.Client[namespaces.DeactivateNamespaceRequest, namespaces.DeactivateNamespaceResponse]
-	assignKeyAccessServerToNamespace   *connect.Client[namespaces.AssignKeyAccessServerToNamespaceRequest, namespaces.AssignKeyAccessServerToNamespaceResponse]
-	removeKeyAccessServerFromNamespace *connect.Client[namespaces.RemoveKeyAccessServerFromNamespaceRequest, namespaces.RemoveKeyAccessServerFromNamespaceResponse]
-	assignPublicKeyToNamespace         *connect.Client[namespaces.AssignPublicKeyToNamespaceRequest, namespaces.AssignPublicKeyToNamespaceResponse]
-	removePublicKeyFromNamespace       *connect.Client[namespaces.RemovePublicKeyFromNamespaceRequest, namespaces.RemovePublicKeyFromNamespaceResponse]
+	getNamespace                 *connect.Client[namespaces.GetNamespaceRequest, namespaces.GetNamespaceResponse]
+	listNamespaces               *connect.Client[namespaces.ListNamespacesRequest, namespaces.ListNamespacesResponse]
+	createNamespace              *connect.Client[namespaces.CreateNamespaceRequest, namespaces.CreateNamespaceResponse]
+	updateNamespace              *connect.Client[namespaces.UpdateNamespaceRequest, namespaces.UpdateNamespaceResponse]
+	deactivateNamespace          *connect.Client[namespaces.DeactivateNamespaceRequest, namespaces.DeactivateNamespaceResponse]
+	assignPublicKeyToNamespace   *connect.Client[namespaces.AssignPublicKeyToNamespaceRequest, namespaces.AssignPublicKeyToNamespaceResponse]
+	removePublicKeyFromNamespace *connect.Client[namespaces.RemovePublicKeyFromNamespaceRequest, namespaces.RemovePublicKeyFromNamespaceResponse]
 }
 
 // GetNamespace calls policy.namespaces.NamespaceService.GetNamespace.
@@ -192,22 +164,6 @@ func (c *namespaceServiceClient) DeactivateNamespace(ctx context.Context, req *c
 	return c.deactivateNamespace.CallUnary(ctx, req)
 }
 
-// AssignKeyAccessServerToNamespace calls
-// policy.namespaces.NamespaceService.AssignKeyAccessServerToNamespace.
-//
-// Deprecated: do not use.
-func (c *namespaceServiceClient) AssignKeyAccessServerToNamespace(ctx context.Context, req *connect.Request[namespaces.AssignKeyAccessServerToNamespaceRequest]) (*connect.Response[namespaces.AssignKeyAccessServerToNamespaceResponse], error) {
-	return c.assignKeyAccessServerToNamespace.CallUnary(ctx, req)
-}
-
-// RemoveKeyAccessServerFromNamespace calls
-// policy.namespaces.NamespaceService.RemoveKeyAccessServerFromNamespace.
-//
-// Deprecated: do not use.
-func (c *namespaceServiceClient) RemoveKeyAccessServerFromNamespace(ctx context.Context, req *connect.Request[namespaces.RemoveKeyAccessServerFromNamespaceRequest]) (*connect.Response[namespaces.RemoveKeyAccessServerFromNamespaceResponse], error) {
-	return c.removeKeyAccessServerFromNamespace.CallUnary(ctx, req)
-}
-
 // AssignPublicKeyToNamespace calls policy.namespaces.NamespaceService.AssignPublicKeyToNamespace.
 func (c *namespaceServiceClient) AssignPublicKeyToNamespace(ctx context.Context, req *connect.Request[namespaces.AssignPublicKeyToNamespaceRequest]) (*connect.Response[namespaces.AssignPublicKeyToNamespaceResponse], error) {
 	return c.assignPublicKeyToNamespace.CallUnary(ctx, req)
@@ -226,14 +182,6 @@ type NamespaceServiceHandler interface {
 	CreateNamespace(context.Context, *connect.Request[namespaces.CreateNamespaceRequest]) (*connect.Response[namespaces.CreateNamespaceResponse], error)
 	UpdateNamespace(context.Context, *connect.Request[namespaces.UpdateNamespaceRequest]) (*connect.Response[namespaces.UpdateNamespaceResponse], error)
 	DeactivateNamespace(context.Context, *connect.Request[namespaces.DeactivateNamespaceRequest]) (*connect.Response[namespaces.DeactivateNamespaceResponse], error)
-	// Deprecated: utilize AssignPublicKeyToNamespace
-	//
-	// Deprecated: do not use.
-	AssignKeyAccessServerToNamespace(context.Context, *connect.Request[namespaces.AssignKeyAccessServerToNamespaceRequest]) (*connect.Response[namespaces.AssignKeyAccessServerToNamespaceResponse], error)
-	// Deprecated: utilize RemovePublicKeyFromNamespace
-	//
-	// Deprecated: do not use.
-	RemoveKeyAccessServerFromNamespace(context.Context, *connect.Request[namespaces.RemoveKeyAccessServerFromNamespaceRequest]) (*connect.Response[namespaces.RemoveKeyAccessServerFromNamespaceResponse], error)
 	// --------------------------------------*
 	// Namespace <> Key RPCs
 	// ---------------------------------------
@@ -280,18 +228,6 @@ func NewNamespaceServiceHandler(svc NamespaceServiceHandler, opts ...connect.Han
 		connect.WithSchema(namespaceServiceMethods.ByName("DeactivateNamespace")),
 		connect.WithHandlerOptions(opts...),
 	)
-	namespaceServiceAssignKeyAccessServerToNamespaceHandler := connect.NewUnaryHandler(
-		NamespaceServiceAssignKeyAccessServerToNamespaceProcedure,
-		svc.AssignKeyAccessServerToNamespace,
-		connect.WithSchema(namespaceServiceMethods.ByName("AssignKeyAccessServerToNamespace")),
-		connect.WithHandlerOptions(opts...),
-	)
-	namespaceServiceRemoveKeyAccessServerFromNamespaceHandler := connect.NewUnaryHandler(
-		NamespaceServiceRemoveKeyAccessServerFromNamespaceProcedure,
-		svc.RemoveKeyAccessServerFromNamespace,
-		connect.WithSchema(namespaceServiceMethods.ByName("RemoveKeyAccessServerFromNamespace")),
-		connect.WithHandlerOptions(opts...),
-	)
 	namespaceServiceAssignPublicKeyToNamespaceHandler := connect.NewUnaryHandler(
 		NamespaceServiceAssignPublicKeyToNamespaceProcedure,
 		svc.AssignPublicKeyToNamespace,
@@ -316,10 +252,6 @@ func NewNamespaceServiceHandler(svc NamespaceServiceHandler, opts ...connect.Han
 			namespaceServiceUpdateNamespaceHandler.ServeHTTP(w, r)
 		case NamespaceServiceDeactivateNamespaceProcedure:
 			namespaceServiceDeactivateNamespaceHandler.ServeHTTP(w, r)
-		case NamespaceServiceAssignKeyAccessServerToNamespaceProcedure:
-			namespaceServiceAssignKeyAccessServerToNamespaceHandler.ServeHTTP(w, r)
-		case NamespaceServiceRemoveKeyAccessServerFromNamespaceProcedure:
-			namespaceServiceRemoveKeyAccessServerFromNamespaceHandler.ServeHTTP(w, r)
 		case NamespaceServiceAssignPublicKeyToNamespaceProcedure:
 			namespaceServiceAssignPublicKeyToNamespaceHandler.ServeHTTP(w, r)
 		case NamespaceServiceRemovePublicKeyFromNamespaceProcedure:
@@ -351,14 +283,6 @@ func (UnimplementedNamespaceServiceHandler) UpdateNamespace(context.Context, *co
 
 func (UnimplementedNamespaceServiceHandler) DeactivateNamespace(context.Context, *connect.Request[namespaces.DeactivateNamespaceRequest]) (*connect.Response[namespaces.DeactivateNamespaceResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("policy.namespaces.NamespaceService.DeactivateNamespace is not implemented"))
-}
-
-func (UnimplementedNamespaceServiceHandler) AssignKeyAccessServerToNamespace(context.Context, *connect.Request[namespaces.AssignKeyAccessServerToNamespaceRequest]) (*connect.Response[namespaces.AssignKeyAccessServerToNamespaceResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("policy.namespaces.NamespaceService.AssignKeyAccessServerToNamespace is not implemented"))
-}
-
-func (UnimplementedNamespaceServiceHandler) RemoveKeyAccessServerFromNamespace(context.Context, *connect.Request[namespaces.RemoveKeyAccessServerFromNamespaceRequest]) (*connect.Response[namespaces.RemoveKeyAccessServerFromNamespaceResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("policy.namespaces.NamespaceService.RemoveKeyAccessServerFromNamespace is not implemented"))
 }
 
 func (UnimplementedNamespaceServiceHandler) AssignPublicKeyToNamespace(context.Context, *connect.Request[namespaces.AssignPublicKeyToNamespaceRequest]) (*connect.Response[namespaces.AssignPublicKeyToNamespaceResponse], error) {

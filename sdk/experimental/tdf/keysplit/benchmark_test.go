@@ -254,10 +254,10 @@ func BenchmarkAttributeResolution(b *testing.B) {
 					attr = createMockValue(fqn, kasUs, "r1", policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_ANY_OF)
 				case "attribute":
 					attr = createMockValue(fqn, "", "", policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_ANY_OF)
-					attr.Attribute.Grants = []*policy.KeyAccessServer{{Uri: kasUk}}
+					attr.Attribute.KasKeys = []*policy.SimpleKasKey{testMappedKey(kasUk, "r1")}
 				case "namespace":
 					attr = createMockValue(fqn, "", "", policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_ANY_OF)
-					attr.Attribute.Namespace.Grants = []*policy.KeyAccessServer{{Uri: kasCa}}
+					attr.Attribute.Namespace.KasKeys = []*policy.SimpleKasKey{testMappedKey(kasCa, "r1")}
 				case "none":
 					attr = createMockValue(fqn, "", "", policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_ANY_OF)
 				}

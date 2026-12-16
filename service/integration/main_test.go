@@ -75,7 +75,7 @@ func TestMain(m *testing.M) {
 	req := tc.GenericContainerRequest{
 		ProviderType: providerType,
 		ContainerRequest: tc.ContainerRequest{
-			Image:        "postgres:15-alpine",
+			Image:        "ghcr.io/opentdf/postgres:15.20-alpine",
 			Name:         containerName,
 			ExposedPorts: []string{"5432/tcp"},
 			Env: map[string]string{

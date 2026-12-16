@@ -9,9 +9,6 @@ on:
 
 permissions: {}
 
-env:
-  OTDF_POSTGRES_IMAGE: ${{ vars.CI_POSTGRES_IMAGE }}
-
 jobs:
   db-flakiness-recovery:
     runs-on: ubuntu-22.04

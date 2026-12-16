@@ -14,9 +14,6 @@ on:
 
 permissions: {}
 
-env:
-  OTDF_POSTGRES_IMAGE: ${{ vars.CI_POSTGRES_IMAGE }}
-
 jobs:
   tests:
     runs-on: ubuntu-22.04

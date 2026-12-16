@@ -5,7 +5,6 @@ import (
 	"io"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/atotto/clipboard"
 	tea "github.com/charmbracelet/bubbletea"
@@ -70,35 +69,23 @@ func (m *model) copySelection(alternate bool) tea.Cmd {
 	}
 	n := m.selectedNode()
 	if n == nil || m.selectionLost {
-		return m.toast("Select an item to copy.")
+		return m.operationNotice("Select an item to copy.")
 	}
 	return m.writeClipboard(primaryOrAlternate(n, alternate))
 }
 
 func (m *model) writeClipboard(field copyField) tea.Cmd {
 	if field.text == "" {
-		return m.toast("No " + field.label + " available for this item.")
+		return m.operationNotice("No " + field.label + " available for this item.")
 	}
 	if m.deps.clipboard == nil || m.deps.clipboard.WriteText(field.text) != nil {
-		return m.toast("Could not copy " + field.label + " to the clipboard.")
+		return m.operationNotice("Could not copy " + field.label + " to the clipboard.")
 	}
 	preview := field.text
 	if field.label == "URI" {
 		preview = safeEndpoint(preview)
 	}
-	return m.toast("Copied " + field.label + ": " + ansi.Truncate(shortIDs(preview), 48, "…"))
-}
-
-type toastExpiry struct {
-	id     uint64
-	notice string
-}
-
-func (m *model) toast(text string) tea.Cmd {
-	m.operationNotice(text)
-	m.toastID++
-	expiry := toastExpiry{m.toastID, text}
-	return tea.Tick(2*time.Second, func(time.Time) tea.Msg { return expiry })
+	return m.toast("Copied "+field.label+": "+ansi.Truncate(shortIDs(preview), 48, "…"), true)
 }
 
 func (m *model) toggleMouse() tea.Cmd {
@@ -107,11 +94,9 @@ func (m *model) toggleMouse() tea.Cmd {
 	}
 	m.mouseDisabled = !m.mouseDisabled
 	if m.mouseDisabled {
-		m.operationNotice("Mouse off · select terminal text · m to enable clicks")
-		return tea.DisableMouse
+		return tea.Batch(tea.DisableMouse, m.toast("Mouse off · select terminal text · m to enable clicks", true))
 	}
-	m.operationNotice("Mouse on · click a field to copy")
-	return tea.EnableMouseCellMotion
+	return tea.Batch(tea.EnableMouseCellMotion, m.toast("Mouse on · click a field to copy", true))
 }
 
 type copyPress struct {
@@ -144,6 +129,9 @@ func (m *model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 }
 
 func (m *model) copyAt(x, y int) *copyPress {
+	if m.toastCovers(x, y) {
+		return nil
+	}
 	left := listWidth(m.width)
 	if left == 0 && m.focus != focusDetails {
 		return nil

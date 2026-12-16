@@ -216,8 +216,12 @@ func (m *model) View() string {
 		body = m.modalView(width, bodyHeight)
 	}
 	lines = append(lines, body...)
+	toast := m.layoutToast()
 	if height >= 3 {
 		status := safeText(m.status)
+		if toast.text != "" {
+			status = safeText(m.priorNotice)
+		}
 		if m.mode == modeSearch {
 			status = "/ " + safeText(m.searchDraft) + "_"
 		}
@@ -285,6 +289,7 @@ func (m *model) View() string {
 	if len(lines) > height {
 		lines = lines[:height]
 	}
+	toast.draw(lines, width)
 	return strings.Join(lines, "\n")
 }
 

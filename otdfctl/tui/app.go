@@ -105,6 +105,7 @@ type model struct {
 	status                       string
 	transientNotice, priorNotice string
 	toastID                      uint64
+	toastSuccess                 bool
 	mouseDisabled                bool
 	pressed                      *copyPress
 	loading                      bool
@@ -123,6 +124,7 @@ type model struct {
 	editorID                     uint64
 	applying                     bool
 	decisionFields               [3]string
+	testerReturnStatus           string
 	decisionField                int
 	picker                       *valuePicker
 	results                      []string
@@ -191,9 +193,10 @@ func (m *model) reset(stop bool) {
 	m.createIndex = 0
 	m.editorID++
 	m.results = nil
-	m.transientNotice, m.priorNotice = "", ""
+	m.clearOperationNotice()
 	m.clientID = ""
 	m.decisionFields = [3]string{}
+	m.testerReturnStatus = ""
 	m.picker = nil
 	m.query, m.searchDraft = "", ""
 	m.history = nil
@@ -330,28 +333,26 @@ func (m *model) closeEditor(next mode) {
 
 func (m *model) startEditor(op string) tea.Cmd {
 	if reason := m.writeBlock(); reason != "" {
-		m.operationNotice(reason)
-		return nil
+		return m.operationNotice(reason)
 	}
 	n := m.selectedNode()
 	if op != "create:" && !strings.HasPrefix(op, "create:") && n == nil {
-		m.operationNotice("Select an item first.")
-		return nil
+		return m.operationNotice("Select an item first.")
 	}
 	e, err := m.deps.newEditor(op, n, m.snapshot)
 	if err != nil || e == nil {
 		switch op {
 		case "create:key":
-			m.operationNotice("Select a key access server before creating a key.")
+			return m.operationNotice("Select a key access server before creating a key.")
 		case "delete":
-			m.operationNotice("Select a subject mapping or an unused condition set to delete.")
+			return m.operationNotice("Select a subject mapping or an unused condition set to delete.")
 		case "rotate":
-			m.operationNotice("Select an active key with complete inventory to rotate.")
+			return m.operationNotice("Select an active key with complete inventory to rotate.")
 		default:
-			m.operationNotice("This operation is not available for the selected item.")
+			return m.operationNotice("This operation is not available for the selected item.")
 		}
-		return nil
 	}
+	m.clearOperationNotice()
 	m.editorOp, m.editorReturn = op, m.mode
 	m.editor, m.mode, m.modalOffset = e, modeEditor, 0
 	m.review = previewReview{}
@@ -450,9 +451,20 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.loading = false
+		if m.transientNotice == inventoryNotReady {
+			m.clearOperationNotice()
+		}
+		// A fast reload updates the underlying status, not the timed result.
+		status := &m.status
+		if m.transientNotice != "" && m.status == m.transientNotice {
+			status = &m.priorNotice
+		}
 		if v.err != nil || v.snapshot == nil {
 			m.snapshot = nil
-			m.status = "Could not load inventory. Press R to retry."
+			*status = "Could not load inventory. Press R to retry."
+			if m.toastSuccess {
+				m.clearOperationNotice()
+			}
 			return m, nil
 		}
 		ref := m.reloadRef
@@ -469,11 +481,11 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.clampSelection()
 		}
 		if len(v.snapshot.Warnings) > 0 {
-			m.status = "Inventory is incomplete; writes are disabled."
+			*status = "Inventory is incomplete; writes are disabled."
 		} else if m.selectionLost {
-			m.status = lostSelectionNotice
-		} else if m.status != "Operation failed. Refresh to check the current inventory." {
-			m.status = ""
+			*status = lostSelectionNotice
+		} else if *status != operationFailed {
+			*status = ""
 		}
 		return m, nil
 	case appliedMsg:
@@ -483,11 +495,11 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.applying = false
 		m.closeEditor(modeBrowse)
 		if v.err != nil {
-			m.status = "Operation failed. Refresh to check the current inventory."
-			return m, m.reload()
+			m.status = operationFailed
+			return m, tea.Batch(m.reload(), m.operationNotice("Operation failed."))
 		}
-		m.status = "Operation completed. Refreshing inventory…"
-		return m, m.reload()
+		m.status = "Refreshing inventory…"
+		return m, tea.Batch(m.reload(), m.toast("Operation completed.", true))
 	case evaluatedMsg:
 		if v.gen != m.gen {
 			return m, nil

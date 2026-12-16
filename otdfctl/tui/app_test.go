@@ -73,6 +73,12 @@ func run(t *testing.T, m *model, cmd tea.Cmd) {
 	t.Helper()
 	require.NotNil(t, cmd)
 	msg := cmd()
+	if batch, ok := msg.(tea.BatchMsg); ok {
+		for _, child := range batch {
+			run(t, m, child)
+		}
+		return
+	}
 	_, next := m.Update(msg)
 	if next != nil {
 		run(t, m, next)
@@ -209,7 +215,7 @@ func TestEditorConfirmationRoutingAndIncompleteInventory(t *testing.T) {
 		return e, nil
 	}
 	m.snapshot.Warnings = []string{"private error"}
-	require.Nil(t, chars(m, "u"))
+	require.NotNil(t, chars(m, "u"), "blocked edits schedule notice expiry")
 	require.Contains(t, m.status, "disabled")
 	require.Empty(t, op)
 	m.snapshot.Warnings = nil
@@ -229,6 +235,7 @@ func TestEditorConfirmationRoutingAndIncompleteInventory(t *testing.T) {
 	require.Zero(t, e.applied)
 	run(t, m, cmd)
 	require.Equal(t, 1, e.applied)
+	require.False(t, m.loading, "inventory reload completed")
 	require.Equal(t, modeBrowse, m.mode)
 	chars(m, "c")
 	require.Equal(t, modeCreate, m.mode)
@@ -737,9 +744,9 @@ func TestReloadPreservesReferenceAndBlocksMissingTarget(t *testing.T) {
 		called = true
 		return &fakeEditor{}, nil
 	}
-	require.Nil(t, chars(m, "u"))
+	require.NotNil(t, chars(m, "u"), "blocked edits schedule notice expiry")
 	require.False(t, called)
-	require.Nil(t, chars(m, "c"))
+	require.NotNil(t, chars(m, "c"), "blocked creation schedules notice expiry")
 	require.False(t, called)
 	key(m, tea.KeyDown)
 	require.Equal(t, "n", m.selectedNode().Ref)

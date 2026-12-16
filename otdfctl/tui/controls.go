@@ -2,20 +2,48 @@ package tui
 
 import (
 	"slices"
+	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/opentdf/platform/otdfctl/tui/console"
 	"github.com/opentdf/platform/otdfctl/tui/manage"
 )
 
-const lostSelectionNotice = "The selected item is no longer available. Select an item first."
+const (
+	lostSelectionNotice = "The selected item is no longer available. Select an item first."
+	operationFailed     = "Operation failed. Refresh to check the current inventory."
+	inventoryNotReady   = "Inventory is not ready."
+)
 
-// Unavailable shortcuts are temporary; do not erase an existing inventory
-// warning or failed-operation notice when the user navigates away.
-func (m *model) operationNotice(text string) {
+type toastExpiry struct {
+	id     uint64
+	notice string
+}
+
+func (m *model) activeToast() (text string, success bool) {
+	if m.mode != modeBrowse || m.transientNotice == "" || m.status != m.transientNotice {
+		return "", false
+	}
+	return m.transientNotice, m.toastSuccess
+}
+
+func (m *model) operationNotice(text string) tea.Cmd {
+	return m.toast(text, false)
+}
+
+// Keep the underlying status across consecutive notices. In a modal, leave
+// validation inline until the next interaction, as before.
+func (m *model) toast(text string, success bool) tea.Cmd {
 	if m.status != m.transientNotice {
 		m.priorNotice = m.status
 	}
-	m.status, m.transientNotice = text, text
+	m.status, m.transientNotice, m.toastSuccess = text, text, success
+	m.toastID++
+	if m.mode != modeBrowse {
+		return nil
+	}
+	expiry := toastExpiry{m.toastID, text}
+	return tea.Tick(2*time.Second, func(time.Time) tea.Msg { return expiry })
 }
 
 func (m *model) clearOperationNotice() {
@@ -23,6 +51,7 @@ func (m *model) clearOperationNotice() {
 		m.status = m.priorNotice
 	}
 	m.transientNotice, m.priorNotice = "", ""
+	m.toastSuccess = false
 }
 
 func (m *model) clearLostSelection() {
@@ -34,6 +63,8 @@ func (m *model) clearLostSelection() {
 
 func (m *model) openTester() {
 	if m.snapshot != nil && !m.loading {
+		m.clearOperationNotice()
+		m.testerReturnStatus = m.status
 		m.mode, m.status, m.decisionField = modeDecision, "", 0
 	}
 }
@@ -41,11 +72,11 @@ func (m *model) openTester() {
 func (m *model) writeBlock() string {
 	switch {
 	case m.lease == nil || m.snapshot == nil || m.loading:
-		return "Inventory is not ready."
+		return inventoryNotReady
 	case len(m.snapshot.Warnings) != 0:
 		return "Writes are disabled while inventory is incomplete."
 	case m.selectionLost:
-		return lostSelectionNotice
+		return "This item is no longer available."
 	case domains[m.domain] == "audit":
 		return "Audit is read-only. Open the resource to make changes."
 	}

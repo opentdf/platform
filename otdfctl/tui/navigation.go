@@ -451,7 +451,7 @@ func (m *model) handleKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.picker = newValuePicker(m.snapshot)
 			}
 		case "esc":
-			m.mode, m.status = modeBrowse, ""
+			m.mode, m.status, m.testerReturnStatus = modeBrowse, m.testerReturnStatus, ""
 		case "tab", "down":
 			m.decisionField = (m.decisionField + 1) % len(m.decisionFields)
 		case "shift+tab", "up":
@@ -496,20 +496,24 @@ func (m *model) handleKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.mode, m.status = modeProfiles, ""
 			return m, m.fetchProfiles()
 		case "?":
+			m.clearOperationNotice()
 			m.mode, m.modalOffset = modeHelp, 0
 		case "/":
+			m.clearOperationNotice()
 			m.searchDraft, m.mode = m.query, modeSearch
 		case "R":
+			if m.loading {
+				return m, nil
+			}
+			m.clearOperationNotice()
 			m.status = "Refreshing inventory…"
 			return m, m.reload()
 		case "c", "n":
 			if reason := m.writeBlock(); reason != "" {
-				m.operationNotice(reason)
-				break
+				return m, m.operationNotice(reason)
 			}
 			if len(m.createOptions()) == 0 {
-				m.operationNotice("No creation options are available here.")
-				break
+				return m, m.operationNotice("No creation options are available here.")
 			}
 			m.clearOperationNotice()
 			m.createIndex, m.mode = 0, modeCreate

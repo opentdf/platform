@@ -119,6 +119,7 @@ func runTests() int {
 			cukes.RegisterEncryptionStepDefinitions(ctx)
 			cukes.RegisterLDAPStepDefinitions(ctx, platformCukesContext)
 			cukes.RegisterERSStepDefinitions(ctx, platformCukesContext)
+			cukes.RegisterMultiIssuerStepDefinitions(ctx, platformCukesContext)
 			platformCukesContext.InitializeScenario(ctx)
 		},
 		Options: &opts,

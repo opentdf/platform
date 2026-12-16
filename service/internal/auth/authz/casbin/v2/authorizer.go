@@ -82,6 +82,7 @@ func NewAuthorizer(cfg authz.CasbinV2Config, log *logger.Logger) (*Authorizer, e
 		cfg.ClientIDClaim,
 		roleProvider,
 		log,
+		authz.WithSubjectIssuerScope(cfg.IssuerScope),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create subject extractor: %w", err)
@@ -190,8 +191,12 @@ func (a *Authorizer) SupportsResourceAuthorization() bool {
 
 // authorize performs RPC+dimensions authorization.
 func (a *Authorizer) authorize(ctx context.Context, req *authz.Request) (*authz.Decision, error) {
+	issuer := req.Issuer
+	if issuer == "" {
+		issuer = a.issuer
+	}
 	roleReq := platformauthz.RoleRequest{
-		Issuer:   a.issuer,
+		Issuer:   issuer,
 		Resource: req.RPC,
 		Action:   req.Action,
 	}

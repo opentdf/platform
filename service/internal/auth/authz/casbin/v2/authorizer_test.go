@@ -10,6 +10,7 @@ import (
 	"github.com/lestrrat-go/jwx/v2/jwt"
 	"github.com/opentdf/platform/service/internal/auth/authz"
 	"github.com/opentdf/platform/service/logger"
+	pkgauth "github.com/opentdf/platform/service/pkg/auth"
 	platformauthz "github.com/opentdf/platform/service/pkg/authz"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -703,6 +704,74 @@ func (s *CasbinAuthorizerSuite) TestAuthorizeV2_PassesRoleRequestToRoleProvider(
 		Resource: "/policy.attributes.AttributesService/GetAttribute",
 		Action:   "read",
 	}, roleProvider.req)
+}
+
+func (s *CasbinAuthorizerSuite) TestAuthorizeV2_PassesVerifiedIssuerToRoleProvider() {
+	roleProvider := &recordingRoleProvider{roles: []string{"external-admin"}}
+	cfg := authz.Config{
+		PolicyConfig: authz.PolicyConfig{
+			Version: "v2",
+			Issuer:  "https://primary.example",
+			Csv:     "p, role:external-admin, /policy.attributes.AttributesService/Get*, *, allow",
+		},
+		Logger:  s.logger,
+		Options: []authz.Option{authz.WithRoleProvider(roleProvider)},
+	}
+
+	authorizer, err := s.newAuthorizer(cfg)
+	s.Require().NoError(err)
+
+	_, err = authorizer.Authorize(s.T().Context(), &authz.Request{
+		Token:  jwt.New(),
+		Issuer: "https://secondary.example",
+		RPC:    "/policy.attributes.AttributesService/GetAttribute",
+		Action: "read",
+	})
+	s.Require().NoError(err)
+	s.Equal("https://secondary.example", roleProvider.req.Issuer)
+}
+
+func (s *CasbinAuthorizerSuite) TestAuthorizeV2_IssuerScopeFiltersRolesAndSubjects() {
+	const secondary = "https://secondary.example"
+	cfg := authz.Config{
+		PolicyConfig: authz.PolicyConfig{
+			Version:       "v2",
+			UserNameClaim: "preferred_username",
+			ClientIDClaim: "azp",
+			Csv: strings.Join([]string{
+				"p, role:admin, *, *, allow",
+				"p, alice, /policy.attributes.AttributesService/Update*, *, allow",
+				"p, client:svc, /policy.attributes.AttributesService/Delete*, *, allow",
+			}, "\n"),
+		},
+		Logger: s.logger,
+		Options: []authz.Option{
+			authz.WithRoleProvider(staticRoleProvider{roles: []string{"admin"}}),
+			authz.WithIssuerScope(func(string) pkgauth.IssuerAuthorization { return pkgauth.IssuerAuthorization{} }),
+		},
+	}
+	authorizer, err := s.newAuthorizer(cfg)
+	s.Require().NoError(err)
+
+	tok := jwt.New()
+	s.Require().NoError(tok.Set(jwt.IssuerKey, secondary))
+	s.Require().NoError(tok.Set("preferred_username", "alice"))
+	s.Require().NoError(tok.Set("azp", "svc"))
+
+	for _, rpc := range []string{
+		"/policy.attributes.AttributesService/CreateAttribute",
+		"/policy.attributes.AttributesService/UpdateAttribute",
+		"/policy.attributes.AttributesService/DeleteAttribute",
+	} {
+		decision, err := authorizer.Authorize(s.T().Context(), &authz.Request{
+			Token:  tok,
+			Issuer: secondary,
+			RPC:    rpc,
+			Action: "write",
+		})
+		s.Require().NoError(err)
+		s.False(decision.Allowed, "untrusted issuer must not gain role, username or client subjects for %s", rpc)
+	}
 }
 
 func (s *CasbinAuthorizerSuite) TestAuthorizeV2_ReturnsSubjectExtractionError() {

@@ -11,6 +11,7 @@ import (
 	"github.com/lestrrat-go/jwx/v2/jwt"
 	"github.com/opentdf/platform/service/logger"
 	"github.com/opentdf/platform/service/logger/audit"
+	pkgauth "github.com/opentdf/platform/service/pkg/auth"
 	"github.com/opentdf/platform/service/pkg/authz"
 	"github.com/opentdf/platform/service/pkg/config"
 	"github.com/stretchr/testify/assert"
@@ -304,6 +305,68 @@ func TestWithAuthZRoleProviderFactory(t *testing.T) {
 
 	require.NotNil(t, cfg.authzRoleProviderFactories)
 	require.Contains(t, cfg.authzRoleProviderFactories, "mock")
+}
+
+type noopAccessTokenVerifier struct {
+	issuer string
+}
+
+func (v noopAccessTokenVerifier) Accepts(iss string) bool {
+	return iss == v.issuer
+}
+
+func (v noopAccessTokenVerifier) VerifyAccessToken(_ context.Context, _ string) (pkgauth.VerifiedToken, error) {
+	return pkgauth.VerifiedToken{Issuer: v.issuer}, nil
+}
+
+func TestWithAccessTokenVerifiers(t *testing.T) {
+	v1 := noopAccessTokenVerifier{issuer: "https://idp.example/one"}
+	v2 := noopAccessTokenVerifier{issuer: "https://idp.example/two"}
+
+	tests := []struct {
+		name      string
+		apply     func(*StartConfig)
+		wantCount int
+	}{
+		{
+			name: "single verifier is appended",
+			apply: func(c *StartConfig) {
+				*c = WithAccessTokenVerifiers(v1)(*c)
+			},
+			wantCount: 1,
+		},
+		{
+			name: "multiple calls accumulate in order",
+			apply: func(c *StartConfig) {
+				*c = WithAccessTokenVerifiers(v1)(*c)
+				*c = WithAccessTokenVerifiers(v2)(*c)
+			},
+			wantCount: 2,
+		},
+		{
+			name: "empty call leaves slice nil",
+			apply: func(c *StartConfig) {
+				*c = WithAccessTokenVerifiers()(*c)
+			},
+			wantCount: 0,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var cfg StartConfig
+			tc.apply(&cfg)
+			if tc.wantCount == 0 {
+				assert.Nil(t, cfg.accessTokenVerifiers)
+				return
+			}
+			require.Len(t, cfg.accessTokenVerifiers, tc.wantCount)
+			assert.True(t, cfg.accessTokenVerifiers[0].Accepts("https://idp.example/one"))
+			if tc.wantCount > 1 {
+				assert.True(t, cfg.accessTokenVerifiers[1].Accepts("https://idp.example/two"))
+			}
+		})
+	}
 }
 
 const testAuditTypeBase = 1000

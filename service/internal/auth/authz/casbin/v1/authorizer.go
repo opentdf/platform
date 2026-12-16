@@ -26,6 +26,7 @@ func NewAuthorizer(cfg authz.CasbinV1Config, log *logger.Logger) (*Authorizer, e
 		PolicyConfig: cfg.PolicyConfig,
 		Adapter:      cfg.Adapter,
 		RoleProvider: cfg.RoleProvider,
+		IssuerScope:  cfg.IssuerScope,
 	}, log)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create v1 casbin enforcer: %w", err)
@@ -90,8 +91,12 @@ func (a *Authorizer) authorize(ctx context.Context, req *authz.Request) (*authz.
 	// HTTP paths (no '.') keep their leading slash
 	// Example: /kas/v2/rewrap -> /kas/v2/rewrap
 
+	issuer := req.Issuer
+	if issuer == "" {
+		issuer = a.issuer
+	}
 	result, err := a.enforcer.enforce(ctx, req.Token, platformauthz.RoleRequest{
-		Issuer:   a.issuer,
+		Issuer:   issuer,
 		Resource: resource,
 		Action:   req.Action,
 	})

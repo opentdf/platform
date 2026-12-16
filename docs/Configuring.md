@@ -139,6 +139,7 @@ Root level key `server`
 | `auth.dpop.htu.origins` | Public origins (`scheme://host[:port]`) that clients use to reach this server; in the environment variable, separate origins with commas. When set, a full-URL DPoP `htu` must use one of these origins, including its scheme, whatever `Host` the request arrives with. Each entry must be `http` or `https` with a host and optional port, and no path, query, fragment, user info, or wildcard; with authentication enabled, the server will not start if any entry is invalid. Entries are normalized (lowercased, default ports dropped). Required when `auth.dpop.htu.strict` is enabled; recommended behind a reverse proxy or load balancer. Does not apply to in-process reauthorization (e.g. KAS Rewrap called from within the platform). When empty, the expected origin is built from the request's `Host` (`:authority` on HTTP/2): HTTP routes expect `https` only when this server terminates TLS itself (`server.tls.enabled`), and Connect and gRPC routes accept either `http` or `https`. `X-Forwarded-*` headers are not used to determine the expected origin. Load balancers should be configured to reject (403) requests with unrecognized `Host` values. The normalized origins are published as `dpop.htu_origins` in `/.well-known/opentdf-configuration` (an empty list when unset). | `[]` | OPENTDF_SERVER_AUTH_DPOP_HTU_ORIGINS |
 | `auth.dpop.strict_htu`  | [DEPRECATED] Use `auth.dpop.htu.strict`. Still honored: strict matching applies when either field is true, and unlike `auth.dpop.htu.strict` it does not require `auth.dpop.htu.origins`. | `false` |                                      |
 | `auth.enforceDPoP`      | [DEPRECATED] Use `auth.dpop.enforce`. Still honored: DPoP is enforced when either field is true.              | `false` | OPENTDF_SERVER_AUTH_ENFORCEDPOP      |
+| `auth.issuers`          | Additional trusted token issuers, for example an offline STS with pinned keys. Described [below](#multiple-token-issuers). | `[]` |                                      |
 | `cryptoProvider`        | A list of public/private keypairs and their use. Described [below](#crypto-provider)                          | empty   |                                      |
 | `enable_pprof`          | Enable Go performance profiling under `/debug/pprof/`; uses HTTP authentication and authorization when server authentication is enabled, with collection durations capped at 30 seconds | `false` | OPENTDF_SERVER_ENABLE_PPROF          |
 | `grpc.reflection`       | The configuration for the grpc server.                                                                        | `true`  | OPENTDF_SERVER_GRPC_REFLECTION       |
@@ -181,6 +182,44 @@ server:
           alg: ec:secp256r1
           private: kas-ec-private.pem
           cert: kas-ec-cert.pem
+```
+
+### Multiple Token Issuers
+
+By default the platform trusts one issuer, `auth.issuer`. `auth.issuers` adds more. It is off by default; when it is empty, token validation is unchanged.
+
+Each token is routed by its `iss` claim to the one verifier configured for that issuer, and fails closed if there is no match or more than one. Tokens from an `auth.issuers` entry must carry `iss`, `aud` and `exp`, and only asymmetric algorithms are accepted.
+
+| Field | Description | Default |
+| ----- | ----------- | ------- |
+| `issuer` | Exact `iss` value. Must be unique. | (required) |
+| `audiences` | Accepted `aud` values. | `[auth.audience]` |
+| `allowed_algs` | JWS algorithms to accept, such as `ES256` or `RS256`. `none`, `HS*` and `ES256K` are rejected. | all supported asymmetric |
+| `jwks.pinned_keys_file` / `jwks.pinned_keys_json` | Static public JWKS. The server makes no network calls for this issuer. Takes precedence over the other key sources. | |
+| `jwks.jwks_uri` | Fetches keys directly from this URL, with no OIDC discovery, unless `jwks.discovery` is `true`. | |
+| `jwks.discovery` | When `true`, or when no keys or `jwks_uri` are set, the issuer's `/.well-known/openid-configuration` is fetched at startup. A `jwks_uri` set alongside it overrides the discovered one. | unset |
+| `jwks.pinned_thumbprints` | RFC 7638 SHA-256 JWK thumbprints, as unpadded base64url. Only keys matching a pin are used. Startup fails if an entry is malformed or no key matches. | `[]` |
+| `require_cnf` | Require an RFC 7800 `cnf` claim. | `false` |
+| `confirmation_methods` | Accepted `cnf` methods. Only `jkt` (DPoP) is supported. A token with any `cnf` claim must be presented with a matching DPoP proof; such tokens are never accepted as plain bearer tokens. | `[]` |
+| `authorization.allowed_roles` | Roles, from `auth.policy.groups_claim` or the configured role provider, that this issuer's tokens may carry into authorization. Other roles are dropped. `["*"]` trusts every role. | `[]` (no roles) |
+| `authorization.trust_subject` | Use this issuer's username and client ID claims as Casbin subjects. | `false` |
+
+An added issuer gets no roles or subjects unless you grant them: its tokens only receive the default `role:unknown`. Without this scoping, any trusted issuer could mint `opentdf-admin`, or a username that matches a policy written for `auth.issuer` users. The primary `auth.issuer` keeps full trust unless you also list it in `auth.issuers`, in which case that entry's `authorization` controls its scope (set `allowed_roles: ["*"]` and `trust_subject: true` to preserve full trust). Servers embedding the platform can register additional verifiers with `server.WithAccessTokenVerifiers`; they get the same default unless the verifier implements `auth.AuthorizationScoper`.
+
+```yaml
+server:
+  auth:
+    issuer: https://keycloak.example/realms/opentdf
+    audience: https://platform.example
+    issuers:
+      - issuer: https://sts.example/offline-01
+        audiences: [https://platform.example]
+        allowed_algs: [ES256]
+        jwks:
+          pinned_keys_file: /etc/opentdf/jwks.json
+          pinned_thumbprints: [NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs]
+        authorization:
+          allowed_roles: [opentdf-standard]
 ```
 
 Set `OPENTDF_SERVER_HTTP_TRUSTEDPROXIES` to a comma-separated CIDR list.

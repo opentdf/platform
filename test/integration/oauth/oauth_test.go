@@ -33,7 +33,7 @@ import (
 )
 
 const (
-	standardKeycloakImage = "ghcr.io/opentdf/keycloak-standard:26.4.0"
+	standardKeycloakImage = "keycloak/keycloak:26.4.0"
 )
 
 type OAuthSuite struct {

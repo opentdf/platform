@@ -119,7 +119,7 @@ jobs:
       - name: Pre-pull integration test container images
         if: matrix.directory == 'service' && github.event_name != 'merge_group'
         run: |
-          "$GITHUB_WORKSPACE"/.github/scripts/retry.sh docker pull ghcr.io/opentdf/postgres:15.20-alpine
+          "$GITHUB_WORKSPACE"/.github/scripts/retry.sh docker pull postgres:15-alpine
           # Matches testcontainers-go v0.42.0 default reaper image.
           "$GITHUB_WORKSPACE"/.github/scripts/retry.sh docker pull testcontainers/ryuk:0.13.0
       - if: matrix.directory == 'service' && github.event_name != 'merge_group'

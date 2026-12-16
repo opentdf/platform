@@ -34,9 +34,6 @@ The platform leverages [viper](https://github.com/spf13/viper) to help load conf
       - [Example: Entity Resolution v2](#example-entity-resolution-v2)
     - [Policy](#policy)
     - [Casbin Endpoint Authorization](#casbin-endpoint-authorization)
-      - [Key Aspects of Authorization Configuration](#key-aspects-of-authorization-configuration)
-      - [Configuration in opentdf-example.yaml](#configuration-in-opentdf-exampleyaml)
-      - [Role Permissions](#role-permissions)
       - [Managing Authorization Policy](#managing-authorization-policy)
   - [Cache Configuration](#cache-configuration)
 
@@ -670,7 +667,7 @@ See [Platform API authorization for PEPs](./Authorization.md) for the built-in p
 | `version` | `v1` (default, deprecated) matches a resource and action; `v2` (recommended) matches a full RPC path and resource dimensions. |
 | `username_claim` | Username claim; defaults to `preferred_username`. |
 | `groups_claim` | Role or group claim path; defaults to `realm_access.roles`. |
-| `roles_provider` | Optional named role provider (`name`, `config`) that supplies roles instead of reading `groups_claim` from the token. |
+| `roles_provider` | Optional named provider (`name`, `config`) that supplies roles instead of reading `groups_claim` from the token. A custom server must register the matching factory with `WithAuthZRoleProviderFactory`. The stock CLI registers no factories and fails to start if you configure a named provider. |
 | `client_id_claim` | OAuth client ID claim path; defaults to `azp`. Casbin v2 can use it for endpoint authorization. |
 | `extension` | Appends rules to the base policy. In v1, a nonempty extension suppresses the automatic default role mappings. |
 | `csv` | Replaces the built-in policy. Configured extensions still apply. |

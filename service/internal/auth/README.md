@@ -65,31 +65,46 @@ Services register resolvers through their scoped `ScopedResolverRegistry` during
 
 ### Moving From Authz v1 to v2 Policy
 
-When moving policy from v1 to v2:
+Prepare the changes in a copy of `server.auth.policy` before switching versions.
 
-- Change policy rows from `p, subject, resource, action, effect` to `p, subject, rpc, dimensions, effect`.
-- Use the full Connect/gRPC RPC path in the `rpc` column, including the leading slash, for example `/policy.kasregistry.KeyAccessServerRegistryService/GetKey`.
-- Remove the separate action column. In v2, the RPC method represents the operation.
-- Use `*` for dimensions when the policy is only subject/RPC scoped.
-- Use concrete dimensions only for RPCs with registered resolvers. Today, `GetKey` and `ListKeys` can use `kas_uri=<value>`.
+1. Review the base policy. In v1, a nonempty `extension` suppresses the automatic
+   default role mappings. In v2, `extension` keeps the built-in `opentdf-admin`
+   and `opentdf-standard` mappings unless you replace the base policy with `csv`.
+   If you use `csv`, include every base grant you need, including `Rewrap` for
+   `role:unknown` if all authenticated callers need it.
+2. Update grouping rules (`g`) in `csv` and `extension`. For a token role or group,
+   prefix the first operand with `role:`. Keep the target policy role unchanged.
+   Convert deprecated `map` entries to `g` rows. Leave username subjects unprefixed.
+3. Convert `p, subject, resource, action, effect` to `p, subject, rpc, dimensions, effect`.
+   List the full RPC paths that callers need, including the leading slash.
+   The RPC method replaces the action. Use `*` for unrestricted dimensions.
 
-For example, a v1 read rule:
+For example, these v1 rules map the `corp-readers` group to a custom role:
 
 ```csv
-p, role:standard, kasregistry.*, read, allow
+g, corp-readers, role:kas-reader
+p, role:kas-reader, kasregistry.*, read, allow
 ```
 
-becomes a v2 RPC-scoped rule:
+If the group needs only `GetKey` and `ListKeys`, use these v2 rules:
 
 ```csv
-p, role:standard, /policy.kasregistry.KeyAccessServerRegistryService/Get*, *, allow
+g, role:corp-readers, role:kas-reader
+p, role:kas-reader, /policy.kasregistry.KeyAccessServerRegistryService/GetKey, *, allow
+p, role:kas-reader, /policy.kasregistry.KeyAccessServerRegistryService/ListKeys, *, allow
 ```
 
-and a v2 dimension-scoped `GetKey` rule:
+For RPCs with a registered resolver, you can restrict access by dimension.
+For example, to limit `GetKey` to one KAS, replace the `GetKey` row above:
 
 ```csv
 p, role:kas-reader, /policy.kasregistry.KeyAccessServerRegistryService/GetKey, kas_uri=https://kas.example.com, allow
 ```
+
+Deploy the converted rules and `server.auth.policy.version: v2` together in a test
+environment. Verify that a `corp-readers` token can call the intended RPCs and
+that a token without the group or any other matching grant cannot. Check that
+operators retain admin access before rolling out the same configuration.
 
 ### Current v2 Dimension Coverage
 

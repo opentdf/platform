@@ -16,9 +16,9 @@ the returned decision.
 
 > **Note:** This guide uses Casbin v2 (`server.auth.policy.version: v2`). Casbin
 > v1 is deprecated, although it remains the fallback when `version` is unset.
-> Set `server.auth.policy.version: v2` for new and updated deployments. If you
-> still maintain v1 rules, see the
-> [Casbin migration guidance](../service/internal/auth/README.md#moving-from-authz-v1-to-v2-policy).
+> For new deployments, set `server.auth.policy.version: v2`. For existing v1
+> deployments, [migrate grouping (`g`) and permission (`p`) rules](../service/internal/auth/README.md#moving-from-authz-v1-to-v2-policy)
+> before switching versions.
 
 ## Map token claims to endpoint permissions
 
@@ -138,10 +138,12 @@ server:
         p, role:pep-decision, /authorization.v2.AuthorizationService/GetDecision, *, allow
 ```
 
-In Casbin v2, `extension` appends rules to the built-in policy rather than
-suppressing the default `opentdf-admin`, `opentdf-standard`, and `role:unknown`
-mappings. The example adds only `GetDecision` for `role:pep-decision`; it still
-retains base permissions such as `Rewrap` through `role:unknown`.
+In Casbin v2, `extension` appends rules to the active base policy. With
+`server.auth.policy.csv` unset, this example keeps the built-in `opentdf-admin`
+and `opentdf-standard` mappings and the `Rewrap` grant for `role:unknown`.
+The new `role:pep-decision` grants only `GetDecision`. If you supply a custom
+`csv`, the extension applies to that policy instead. The built-in grants no
+longer apply unless you include them in your rules.
 
 #### Authorization code with PKCE: distinguish the user from the PEP
 
@@ -171,9 +173,9 @@ server:
 ```
 
 Casbin v2 uses `role:` on IAM role subjects and `client:` on client subjects. Its
-`p` rows use the full RPC path and a resource-dimensions column (`*` here). Its
-`extension` keeps the built-in mappings. Check for role claim values such as
-`admin` or `standard`, which also match the built-in policy roles directly.
+`p` rows use the full RPC path and a resource-dimensions column (`*` here).
+When using the built-in policy, check for role claim values such as `admin`
+or `standard`, which match the policy roles directly.
 
 To restrict the PEP to `GetDecision` at protected endpoints, account for
 permissions from all of its token claims and from the base policy. For example,

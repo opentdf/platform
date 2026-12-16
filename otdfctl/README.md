@@ -94,10 +94,10 @@ footer and help guide (`?`) surface contextual shortcuts for the selected row.
 - **Keyboard copy:** **Overview** shortens UUIDs for display. Press `y` to copy
   the selected item's full ID, or `Y` to copy its full FQN or KAS URI (falling
   back to full ID when neither exists).
-- **Click-to-copy and mouse toggle:** Left-click any `[copy]` field in
-  **Overview** (`ID`, `FQN`, `URI`, `KAS URI`) to copy its full value. Press
-  `m` to disable mouse capture when you want native terminal text selection,
-  and `m` again to re-enable clicks.
+- **Click-to-copy and mouse toggle:** Left-click an `ID`, `FQN`, `URI`, or
+  `KAS URI` row in **Overview** to copy its full value and show a toast
+  confirmation. Press `m` to disable mouse capture when you want native
+  terminal text selection, and `m` again to re-enable clicks.
 - **Local vs. SSH clipboard:** Local sessions write to the native OS clipboard.
   SSH sessions (`SSH_TTY`, `SSH_CONNECTION`, or `SSH_CLIENT` set) send an
   OSC 52 escape sequence to stdout instead, which requires a TTY and a terminal
@@ -160,14 +160,17 @@ Use your terminal’s Paste command for form input. The console disables
 - **Access Test (`[4]` or `t`):** Evaluates a **username** (no `@`) or
   **email** (`@`) as a single-subject chain, an action name, and validated
   comma-separated value FQNs, with no fulfillable obligations. It does not
-  accept tokens or arbitrary claims. Results display a `✓ ALLOW` or `✗ DENY`
-  banner only on explicit verdicts (`DECISION_PERMIT`/`DECISION_DENY`),
-  followed by a request summary, **Required obligations** (sorted or
-  `(none returned)`), **Entitlements** (per entity, value FQNs and scoped
-  actions, `(none returned)`, or `(unavailable)` if `GetEntitlements` fails
-  without hiding the decision or context), and **Related mappings** (inventory
-  links only, not a decision explanation; notes `(inventory incomplete)` when
-  snapshot warnings exist).
+  accept tokens or arbitrary claims. In the form, press `Ctrl+F` to open a
+  searchable picker of loaded full value FQNs: type to filter, use `↑`/`↓` and
+  `Enter` to add a value (repeat to add multiple), or press `Esc` to cancel;
+  manual comma-separated entry remains supported. Results display a `✓ ALLOW`
+  or `✗ DENY` banner only on explicit verdicts
+  (`DECISION_PERMIT`/`DECISION_DENY`), followed by a request summary,
+  **Required obligations** (sorted or `(none returned)`), **Entitlements**
+  (per entity, value FQNs and scoped actions, `(none returned)`, or
+  `(unavailable)` if `GetEntitlements` fails without hiding the decision or
+  context), and **Related mappings** (inventory links only, not a decision
+  explanation; notes `(inventory incomplete)` when snapshot warnings exist).
 - **Audit (`[5]`):** Groups values without direct subject mappings, condition
   sets unused by subject or dynamic value mappings, and active non-base keys
   without direct policy mappings (unmapped keys may still be needed for

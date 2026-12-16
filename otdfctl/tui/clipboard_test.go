@@ -108,7 +108,7 @@ func copyCell(t *testing.T, m *model, needle string) tea.MouseMsg {
 	t.Helper()
 	frame := ansi.Strip(m.View())
 	for y, line := range strings.Split(frame, "\n") {
-		if i := strings.LastIndex(line, needle); i >= 0 {
+		if i := strings.LastIndex(line, needle); i >= 0 && ansi.StringWidth(line[:i]) >= listWidth(m.width) {
 			return tea.MouseMsg{X: ansi.StringWidth(line[:i]), Y: y, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress}
 		}
 	}
@@ -131,8 +131,12 @@ func TestCopyRenderedFields(t *testing.T) {
 	const id = "12345678-abcd-4321-9876-123456789abc"
 	n := m.selectedNode()
 	n.ID = id
-	require.NotNil(t, clickCopy(m, copyCell(t, m, "12345678…")))
-	require.NotNil(t, clickCopy(m, copyCell(t, m, "[copy]")))
+	require.NotContains(t, m.View(), "[copy]")
+	press := copyCell(t, m, "12345678…")
+	require.NotNil(t, clickCopy(m, press))
+	press.X = m.width - 2
+	require.NotNil(t, clickCopy(m, press))
+	require.Equal(t, "Copied ID: 12345678…", m.status)
 	require.NotNil(t, clickCopy(m, copyCell(t, m, "FQN:")))
 	n.FQN = "https://example/attr/" + strings.Repeat("long/", 14) + "tail"
 	m.Update(tea.WindowSizeMsg{Width: 27, Height: 12})
@@ -171,7 +175,10 @@ func TestCopyParentURI(t *testing.T) {
 	var copied []string
 	m.deps.clipboard = clipboardFunc(func(s string) error { copied = append(copied, s); return nil })
 	m.goTo("k", false)
-	require.NotNil(t, clickCopy(m, copyCell(t, m, "kas.example [copy]")))
+	require.NotContains(t, m.View(), "[copy]")
+	parent := copyCell(t, m, "kas.example")
+	parent.X = m.width - 2
+	require.NotNil(t, clickCopy(m, parent))
 	chars(m, "Y")
 	m.goTo("server", false)
 	require.NotNil(t, clickCopy(m, copyCell(t, m, "URI:")))
@@ -197,9 +204,13 @@ func TestCopyRejectsUnintendedClicks(t *testing.T) {
 	m.Update(press)
 	m.selectedNode().ID = "changed"
 	m.Update(release)
-	blank := press
-	blank.X = m.width - 2
-	clickCopy(m, blank)
+	border := press
+	border.X = m.width - 1
+	clickCopy(m, border)
+	border.X = listWidth(m.width)
+	clickCopy(m, border)
+	border.X--
+	clickCopy(m, border)
 	clickCopy(m, copyCell(t, m, "Type:"))
 	m.mode = modeHelp
 	clickCopy(m, press)
@@ -232,15 +243,19 @@ func TestCopyHintsAndSearchUseSafeFields(t *testing.T) {
 	require.Contains(t, m.status, "Operation failed")
 }
 
-func TestMouseToggleHidesBadgesButKeepsKeyboardCopy(t *testing.T) {
+func TestMouseToggleKeepsKeyboardCopy(t *testing.T) {
 	m, _ := setupModel(t)
 	var copied string
 	m.deps.clipboard = clipboardFunc(func(s string) error { copied = s; return nil })
-	require.Contains(t, m.View(), "[copy]")
+	press := copyCell(t, m, "ID: n-id")
+	press.X = listWidth(m.width) + 1
 	require.NotNil(t, chars(m, "m"))
-	require.NotContains(t, m.View(), "[copy]")
+	require.Nil(t, clickCopy(m, press))
+	require.Empty(t, copied)
 	chars(m, "y")
 	require.Equal(t, "n-id", copied)
+	copied = ""
 	require.NotNil(t, chars(m, "m"))
-	require.Contains(t, m.View(), "[copy]")
+	require.NotNil(t, clickCopy(m, press))
+	require.Equal(t, "n-id", copied)
 }

@@ -124,6 +124,7 @@ type model struct {
 	applying                     bool
 	decisionFields               [3]string
 	decisionField                int
+	picker                       *valuePicker
 	results                      []string
 	resultOffset                 int
 	modalOffset                  int
@@ -193,6 +194,7 @@ func (m *model) reset(stop bool) {
 	m.transientNotice, m.priorNotice = "", ""
 	m.clientID = ""
 	m.decisionFields = [3]string{}
+	m.picker = nil
 	m.query, m.searchDraft = "", ""
 	m.history = nil
 	m.domain, m.focus = 0, focusTree

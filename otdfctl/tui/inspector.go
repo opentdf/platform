@@ -80,11 +80,7 @@ func (d *inspector) copyable(label, value string) {
 		kind = "URI"
 		display = safeEndpoint(text)
 	}
-	if d.mouseDisabled {
-		d.field(label, display)
-		return
-	}
-	d.rows = append(d.rows, inspectorRow{label: label + ": " + display + " [copy]", field: copyField{kind, text}})
+	d.rows = append(d.rows, inspectorRow{label: label + ": " + display, field: copyField{kind, text}})
 }
 
 // Never forward raw provider configuration, duplicated rule text or findings.

@@ -262,6 +262,7 @@ func TestListResourceIDsAndManagerLabels(t *testing.T) {
 	}
 	m.domain = domainForKind("provider")
 	cols, _ := columnsFor("provider", 140)
+	const managerURL = "https://user:SECRET@vault.test/path?token=SECRET"
 	for manager, want := range map[string]string{
 		"opentdf.io/basic":             "opentdf.io/basic",
 		"Bearer\tSECRET":               "[redacted]",
@@ -273,9 +274,9 @@ func TestListResourceIDsAndManagerLabels(t *testing.T) {
 		"https://SECRET..test":         "[redacted]",
 		"vault-east_2":                 "vault-east_2",
 		"KEY_PROVIDER_MANAGER_AWS_KMS": "AWS KMS",
-		"https://user:SECRET@vault.test/path?token=SECRET": "https://vault.test",
-		`{"token":"SECRET"}`:                               "[redacted]",
-		"vault\x1b]52;c;SECRET\a":                          "vault",
+		managerURL:                     "https://vault.test",
+		`{"token":"SECRET"}`:           "[redacted]",
+		"vault\x1b]52;c;SECRET\a":      "vault",
 	} {
 		nodes["p"] = &console.Node{Kind: "provider", Label: "East", Details: []string{"Manager: " + manager}}
 		line := ansi.Strip(m.treeLine(cols, treeRow{ref: "p"}, true))

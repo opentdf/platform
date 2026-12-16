@@ -165,7 +165,7 @@ func (m *model) copyAt(x, y int) *copyPress {
 	d := m.inspect(width)
 	d.render(width, -1)
 	for _, hit := range d.copyHits {
-		if hit.line == row+m.detailOffset && col >= hit.first && col < hit.limit {
+		if hit.line == row+m.detailOffset {
 			return &copyPress{x, y, d.selected, hit.field}
 		}
 	}
@@ -173,12 +173,6 @@ func (m *model) copyAt(x, y int) *copyPress {
 }
 
 type copyHit struct {
-	line, first, limit int
-	field              copyField
-}
-
-func (d *inspector) markCopy(line int, text string, field copyField) {
-	first := len(text) - len(strings.TrimLeft(text, " "))
-	limit := ansi.StringWidth(strings.TrimRight(text, " "))
-	d.copyHits = append(d.copyHits, copyHit{line, first, limit, field})
+	line  int
+	field copyField
 }

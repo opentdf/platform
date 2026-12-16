@@ -441,7 +441,15 @@ func (m *model) handleKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.loading {
 			return m, nil
 		}
+		if m.picker != nil {
+			m.pickValue(key)
+			return m, nil
+		}
 		switch k {
+		case "ctrl+f":
+			if m.snapshot != nil {
+				m.picker = newValuePicker(m.snapshot)
+			}
 		case "esc":
 			m.mode, m.status = modeBrowse, ""
 		case "tab", "down":

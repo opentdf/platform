@@ -85,7 +85,11 @@ func (m *model) decisionView(width, height int) []string {
 	}
 	examples := [...]string{"alex or alex@example.com", "read", "https://example.com/attr/color/value/red"}
 	selected := 0
-	for i, label := range []string{"Username or email", "Action name", "Value FQNs (comma-separated)"} {
+	valuesLabel := "Value FQNs (comma-separated)  ·  ctrl+f pick a value"
+	if d.width < len(valuesLabel)+2 {
+		valuesLabel = "Value FQNs  ·  ctrl+f pick"
+	}
+	for i, label := range []string{"Username or email", "Action name", valuesLabel} {
 		if i > 0 && !d.compact {
 			lines = append(lines, "")
 		}

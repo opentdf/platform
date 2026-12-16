@@ -221,7 +221,7 @@ func (m *model) View() string {
 		if m.mode == modeSearch {
 			status = "/ " + safeText(m.searchDraft) + "_"
 		}
-		if status == "" && m.query != "" {
+		if status == "" && m.query != "" && m.picker == nil {
 			status = "Filter: " + safeText(m.query)
 		}
 		lines = append(lines, fit(warningStyle.Render(status), width))
@@ -254,12 +254,12 @@ func (m *model) View() string {
 				footer = m.reviewFooter(layout, back)
 			}
 		case modeDecision:
-			footer = "tab next field  ctrl+s evaluate  esc back"
-			if width < 41 {
-				footer = "enter next  esc back  ctrl+s evaluate"
-			}
+			footer = "ctrl+f pick  ctrl+s evaluate  esc back  tab next field"
 			if m.decisionField == len(m.decisionFields)-1 {
-				footer = "enter evaluate  esc back  shift+tab previous field"
+				footer = "ctrl+f pick  enter evaluate  esc back  shift+tab previous field"
+			}
+			if m.picker != nil {
+				footer = "enter add  esc cancel  ↑↓ choose  type to search"
 			}
 			if m.loading {
 				footer = ""
@@ -507,6 +507,9 @@ func (m *model) modalView(width, height int) []string {
 	case modeCreate, modeEditor:
 		return m.dialogView(width, height)
 	case modeDecision:
+		if m.picker != nil {
+			return m.pickerView(width, height)
+		}
 		return m.decisionView(width, height)
 	case modeResults:
 		return m.resultView(width, height)

@@ -1,6 +1,7 @@
 name: "Checks"
 
 env:
+  OTDF_POSTGRES_IMAGE: ${{ vars.CI_POSTGRES_IMAGE || 'postgres:15-alpine' }}
   IS_RELEASE_BRANCH: ${{ startsWith(github.head_ref, 'release-please-') }}
 
 on:
@@ -119,7 +120,10 @@ jobs:
       - name: Pre-pull integration test container images
         if: matrix.directory == 'service' && github.event_name != 'merge_group'
         run: |
-          "$GITHUB_WORKSPACE"/.github/scripts/retry.sh docker pull postgres:15-alpine
+          "$GITHUB_WORKSPACE"/.github/scripts/retry.sh docker pull "$OTDF_POSTGRES_IMAGE"
+          if [ "$OTDF_POSTGRES_IMAGE" != postgres:15-alpine ]; then
+            docker tag "$OTDF_POSTGRES_IMAGE" postgres:15-alpine
+          fi
           # Matches testcontainers-go v0.42.0 default reaper image.
           "$GITHUB_WORKSPACE"/.github/scripts/retry.sh docker pull testcontainers/ryuk:0.13.0
       - if: matrix.directory == 'service' && github.event_name != 'merge_group'

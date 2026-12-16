@@ -63,7 +63,7 @@ services:
       retries: 3
       start_period: 2m
   opentdfdb:
-    image: postgres:15-alpine
+    image: ${OTDF_POSTGRES_IMAGE:-postgres:15-alpine}
     restart: always
     user: postgres
     environment:

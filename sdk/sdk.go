@@ -23,6 +23,7 @@ import (
 	"github.com/opentdf/platform/protocol/go/wellknownconfiguration/wellknownconfigurationconnect"
 	"github.com/opentdf/platform/sdk/audit"
 	"github.com/opentdf/platform/sdk/auth"
+	"github.com/opentdf/platform/sdk/auth/oauth"
 	"github.com/opentdf/platform/sdk/httputil"
 	"github.com/opentdf/platform/sdk/internal/zipstream"
 	"github.com/opentdf/platform/sdk/sdkconnect"
@@ -196,7 +197,11 @@ func New(platformEndpoint string, opts ...Option) (*SDK, error) {
 			}
 			cfg.tokenEndpoint = oidcCfg.TokenEndpoint
 			if cfg.clientAuthMethod == "" {
-				cfg.clientAuthMethod = selectClientAuthMethod(oidcCfg.TokenEndpointAuthMethodsSupported)
+				method := selectClientAuthMethod(oidcCfg.TokenEndpointAuthMethodsSupported)
+				if method == "" {
+					method = oauth.ClientAuthMethodBasic
+				}
+				cfg.clientAuthMethod = method
 			}
 		}
 	}

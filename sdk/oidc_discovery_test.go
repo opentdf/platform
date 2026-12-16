@@ -156,6 +156,7 @@ func TestSDK_ClientAuthMethodDiscovery(t *testing.T) {
 	tests := []struct {
 		name             string
 		supportedMethods []string // nil omits the field from /.well-known/openid-configuration
+		platformMethods  []any    // optional idp.token_endpoint_auth_methods_supported in platform well-known
 		explicitMethod   oauth.ClientAuthMethod
 		authMethodFirst  bool
 		wantPost         bool
@@ -206,6 +207,12 @@ func TestSDK_ClientAuthMethodDiscovery(t *testing.T) {
 			authMethodFirst:  true,
 			wantPost:         false,
 		},
+		{
+			name:             "live discovery omitting field keeps Basic default over platform post metadata",
+			supportedMethods: nil,
+			platformMethods:  []any{"client_secret_post"},
+			wantPost:         false,
+		},
 	}
 
 	for _, tc := range tests {
@@ -245,9 +252,15 @@ func TestSDK_ClientAuthMethodDiscovery(t *testing.T) {
 			}))
 			t.Cleanup(idpServer.Close)
 
+			wkCfg := map[string]any{"platform_issuer": idpServer.URL}
+			if tc.platformMethods != nil {
+				wkCfg["idp"] = map[string]any{
+					"token_endpoint_auth_methods_supported": tc.platformMethods,
+				}
+			}
 			mux := http.NewServeMux()
 			path, handler := wellknownconnect.NewWellKnownServiceHandler(&mockDiscoveryWellKnownHandler{
-				cfg: map[string]any{"platform_issuer": idpServer.URL},
+				cfg: wkCfg,
 			})
 			mux.Handle(path, handler)
 			platformServer := httptest.NewServer(mux)

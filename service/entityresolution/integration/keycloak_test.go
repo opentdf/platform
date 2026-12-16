@@ -175,7 +175,7 @@ func (a *KeycloakTestAdapter) TeardownTestData(ctx context.Context) error {
 // createKeycloakContainerConfig returns a Keycloak container configuration
 func (a *KeycloakTestAdapter) createKeycloakContainerConfig() internal.ContainerConfig {
 	return internal.ContainerConfig{
-		Image:        "ghcr.io/opentdf/keycloak-standard:26.4.0",
+		Image:        "keycloak/keycloak:26.4.0",
 		ExposedPorts: []string{"8080/tcp"},
 		Env: map[string]string{
 			"KC_BOOTSTRAP_ADMIN_USERNAME": a.config.AdminUser,

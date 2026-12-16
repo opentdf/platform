@@ -13,6 +13,7 @@ import (
 	"github.com/opentdf/platform/service/logger/audit"
 	"github.com/opentdf/platform/service/pkg/authz"
 	"github.com/opentdf/platform/service/pkg/config"
+	"github.com/opentdf/platform/service/pkg/kas/release"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -472,5 +473,39 @@ func TestWithLoggerContextAttrs(t *testing.T) {
 
 		require.Len(t, cfg.ContextAttrs, 2)
 		require.Len(t, fileConfig.ContextAttrs, 1, "startup overrides must not mutate the input")
+	})
+}
+
+type noopReleaseHook struct{ name string }
+
+func (h noopReleaseHook) Name() string { return h.name }
+func (noopReleaseHook) BeforeRelease(context.Context, release.Request) (release.Verdict, error) {
+	return release.Verdict{Allow: true}, nil
+}
+func (noopReleaseHook) AfterRelease(context.Context, release.Request, bool) {}
+
+func TestWithKeyReleaseHooks(t *testing.T) {
+	h1 := noopReleaseHook{name: "h1"}
+	h2 := noopReleaseHook{name: "h2"}
+	h3 := noopReleaseHook{name: "h3"}
+
+	t.Run("empty call leaves slice nil", func(t *testing.T) {
+		cfg := WithKeyReleaseHooks()(StartConfig{})
+		assert.Nil(t, cfg.kasKeyReleaseHooks)
+	})
+
+	t.Run("nil hooks are ignored", func(t *testing.T) {
+		cfg := WithKeyReleaseHooks(nil, h1, nil)(StartConfig{})
+		require.Len(t, cfg.kasKeyReleaseHooks, 1)
+		assert.Equal(t, "h1", cfg.kasKeyReleaseHooks[0].Name())
+	})
+
+	t.Run("multiple calls accumulate in order", func(t *testing.T) {
+		cfg := WithKeyReleaseHooks(h1)(StartConfig{})
+		cfg = WithKeyReleaseHooks(h2, h3)(cfg)
+		require.Len(t, cfg.kasKeyReleaseHooks, 3)
+		assert.Equal(t, "h1", cfg.kasKeyReleaseHooks[0].Name())
+		assert.Equal(t, "h2", cfg.kasKeyReleaseHooks[1].Name())
+		assert.Equal(t, "h3", cfg.kasKeyReleaseHooks[2].Name())
 	})
 }

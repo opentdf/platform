@@ -28,6 +28,10 @@ func OnConfigUpdate(p *access.Provider) serviceregistry.OnConfigUpdateHook {
 			return fmt.Errorf("invalid kas cfg [%v] %w", cfg, err)
 		}
 
+		if err := p.ApplyReleaseHooksConfig(kasCfg.ReleaseHooks); err != nil {
+			return fmt.Errorf("invalid kas release_hooks config: %w", err)
+		}
+
 		p.ApplyConfig(kasCfg, p.SecurityConfig())
 		p.Logger.TraceContext(ctx, "kas config reloaded", slog.Any("config", p.KASConfig))
 		logSupportedMechanisms(ctx, p.Logger, p.KeyDelegator, &p.KASConfig)
@@ -112,6 +116,10 @@ func NewRegistration() *serviceregistry.Service[kasconnectv2.AccessServiceHandle
 
 				p.SDK = srp.SDK
 				p.Logger = srp.Logger
+				p.SetKeyReleaseHooks(srp.KASKeyReleaseHooks...)
+				if err := p.ApplyReleaseHooksConfig(kasCfg.ReleaseHooks); err != nil {
+					panic(fmt.Errorf("invalid kas release_hooks config: %w", err))
+				}
 				p.ApplyConfig(kasCfg, srp.Security)
 				p.Tracer = srp.Tracer
 

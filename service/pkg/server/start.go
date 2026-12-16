@@ -327,6 +327,7 @@ func Start(f ...StartOptions) error {
 		otdf:                   otdf,
 		client:                 client,
 		keyManagerCtxFactories: startConfig.trustKeyManagerCtxs,
+		kasKeyReleaseHooks:     startConfig.kasKeyReleaseHooks,
 		logger:                 logger,
 		reg:                    svcRegistry,
 		cacheManager:           cacheManager,

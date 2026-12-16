@@ -486,6 +486,7 @@ OPENTDF_SERVICES_KAS_KEYRING='[{"kid":"k1","alg":"rsa:2048"},{"kid":"k2","alg":"
 | `preview.ec_tdf_enabled` | Whether tdf based ecc support is enabled.                                       | `false`  |
 | `preview.key_management` | Deprecated alias for `key_management`.                                          |          |
 | `root_key`               | Key needed when key management uses the built-in basic key manager.             |          |
+| `release_hooks`          | Ordered key release hook names to run before each key is released. See below.   | `[]`     |
 
 The deprecated `preview.key_management` setting remains supported and logs a warning whenever it is configured. A value of `true` enables key management even if the top-level `key_management` field is `false`; a value of `false` does not override the top-level setting.
 
@@ -511,6 +512,36 @@ services:
       - kid: r1
         alg: rsa:2048
         legacy: true
+```
+
+#### Key release hooks
+
+Key release hooks are an opt-in, fail-closed extension point for Rewrap. With
+no hooks configured, Rewrap behaves exactly as without this feature.
+
+A hook implements `release.Hook` from `service/pkg/kas/release`. For each key
+access object, hooks run in order after KAS has unwrapped the key, verified the
+policy binding, and received a PDP permit, and before KAS encrypts the key to
+the client's public key. A hook that denies, returns an error, or panics stops
+the release of that key. The client gets a generic `forbidden` or `internal`
+error; the hook name and reason are recorded only in the audit event
+(`release_hook`, `release_hook_reason`) and logs. Hooks that already allowed are
+called with `AfterRelease(released=false)` so they can roll back.
+
+Hooks are Go code and are not loaded from configuration. Register them in a
+custom platform build in one of two ways:
+
+- Pass them to `server.Start(server.WithKeyReleaseHooks(...))`. These run first.
+- Register them by name with `release.RegisterHook(name, hook)` before startup,
+  then select them with `release_hooks`. An unknown name fails startup, and a
+  config reload with an unknown name is rejected and keeps the current hooks.
+
+```yaml
+services:
+  kas:
+    release_hooks:
+      - destination-allowlist
+      - release-audit
 ```
 
 ### Authorization

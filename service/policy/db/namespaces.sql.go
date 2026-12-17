@@ -79,16 +79,8 @@ SELECT
     ns.active,
     fqns.fqn,
     JSON_STRIP_NULLS(JSON_BUILD_OBJECT('labels', ns.metadata -> 'labels', 'created_at', ns.created_at, 'updated_at', ns.updated_at)) as metadata,
-    JSONB_AGG(DISTINCT JSONB_BUILD_OBJECT(
-        'id', kas.id,
-        'uri', kas.uri,
-        'name', kas.name,
-        'public_key', kas.public_key
-    )) FILTER (WHERE kas_ns_grants.namespace_id IS NOT NULL) as grants,
     nmp_keys.keys as keys
 FROM attribute_namespaces ns
-LEFT JOIN attribute_namespace_key_access_grants kas_ns_grants ON kas_ns_grants.namespace_id = ns.id
-LEFT JOIN key_access_servers kas ON kas.id = kas_ns_grants.key_access_server_id
 LEFT JOIN attribute_fqns fqns ON fqns.namespace_id = ns.id
 LEFT JOIN (
     SELECT
@@ -126,7 +118,6 @@ type getNamespaceRow struct {
 	Active   bool        `json:"active"`
 	Fqn      pgtype.Text `json:"fqn"`
 	Metadata []byte      `json:"metadata"`
-	Grants   []byte      `json:"grants"`
 	Keys     []byte      `json:"keys"`
 }
 
@@ -138,16 +129,8 @@ type getNamespaceRow struct {
 //	    ns.active,
 //	    fqns.fqn,
 //	    JSON_STRIP_NULLS(JSON_BUILD_OBJECT('labels', ns.metadata -> 'labels', 'created_at', ns.created_at, 'updated_at', ns.updated_at)) as metadata,
-//	    JSONB_AGG(DISTINCT JSONB_BUILD_OBJECT(
-//	        'id', kas.id,
-//	        'uri', kas.uri,
-//	        'name', kas.name,
-//	        'public_key', kas.public_key
-//	    )) FILTER (WHERE kas_ns_grants.namespace_id IS NOT NULL) as grants,
 //	    nmp_keys.keys as keys
 //	FROM attribute_namespaces ns
-//	LEFT JOIN attribute_namespace_key_access_grants kas_ns_grants ON kas_ns_grants.namespace_id = ns.id
-//	LEFT JOIN key_access_servers kas ON kas.id = kas_ns_grants.key_access_server_id
 //	LEFT JOIN attribute_fqns fqns ON fqns.namespace_id = ns.id
 //	LEFT JOIN (
 //	    SELECT
@@ -181,7 +164,6 @@ func (q *Queries) getNamespace(ctx context.Context, arg getNamespaceParams) (get
 		&i.Active,
 		&i.Fqn,
 		&i.Metadata,
-		&i.Grants,
 		&i.Keys,
 	)
 	return i, err
@@ -315,28 +297,6 @@ func (q *Queries) listNamespaces(ctx context.Context, arg listNamespacesParams) 
 		return nil, err
 	}
 	return items, nil
-}
-
-const removeKeyAccessServerFromNamespace = `-- name: removeKeyAccessServerFromNamespace :execrows
-DELETE FROM attribute_namespace_key_access_grants
-WHERE namespace_id = $1 AND key_access_server_id = $2
-`
-
-type removeKeyAccessServerFromNamespaceParams struct {
-	NamespaceID       string `json:"namespace_id"`
-	KeyAccessServerID string `json:"key_access_server_id"`
-}
-
-// removeKeyAccessServerFromNamespace
-//
-//	DELETE FROM attribute_namespace_key_access_grants
-//	WHERE namespace_id = $1 AND key_access_server_id = $2
-func (q *Queries) removeKeyAccessServerFromNamespace(ctx context.Context, arg removeKeyAccessServerFromNamespaceParams) (int64, error) {
-	result, err := q.db.Exec(ctx, removeKeyAccessServerFromNamespace, arg.NamespaceID, arg.KeyAccessServerID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
 }
 
 const removePublicKeyFromNamespace = `-- name: removePublicKeyFromNamespace :execrows

@@ -19,27 +19,23 @@ import (
 const _ = grpc.SupportPackageIsVersion7
 
 const (
-	AttributesService_ListAttributes_FullMethodName                     = "/policy.attributes.AttributesService/ListAttributes"
-	AttributesService_ListAttributeValues_FullMethodName                = "/policy.attributes.AttributesService/ListAttributeValues"
-	AttributesService_GetAttribute_FullMethodName                       = "/policy.attributes.AttributesService/GetAttribute"
-	AttributesService_GetAttributeValuesByFqns_FullMethodName           = "/policy.attributes.AttributesService/GetAttributeValuesByFqns"
-	AttributesService_GetKeyMappingsByFqns_FullMethodName               = "/policy.attributes.AttributesService/GetKeyMappingsByFqns"
-	AttributesService_GetEntitleableAttributesByFqns_FullMethodName     = "/policy.attributes.AttributesService/GetEntitleableAttributesByFqns"
-	AttributesService_CreateAttribute_FullMethodName                    = "/policy.attributes.AttributesService/CreateAttribute"
-	AttributesService_UpdateAttribute_FullMethodName                    = "/policy.attributes.AttributesService/UpdateAttribute"
-	AttributesService_DeactivateAttribute_FullMethodName                = "/policy.attributes.AttributesService/DeactivateAttribute"
-	AttributesService_GetAttributeValue_FullMethodName                  = "/policy.attributes.AttributesService/GetAttributeValue"
-	AttributesService_CreateAttributeValue_FullMethodName               = "/policy.attributes.AttributesService/CreateAttributeValue"
-	AttributesService_UpdateAttributeValue_FullMethodName               = "/policy.attributes.AttributesService/UpdateAttributeValue"
-	AttributesService_DeactivateAttributeValue_FullMethodName           = "/policy.attributes.AttributesService/DeactivateAttributeValue"
-	AttributesService_AssignKeyAccessServerToAttribute_FullMethodName   = "/policy.attributes.AttributesService/AssignKeyAccessServerToAttribute"
-	AttributesService_RemoveKeyAccessServerFromAttribute_FullMethodName = "/policy.attributes.AttributesService/RemoveKeyAccessServerFromAttribute"
-	AttributesService_AssignKeyAccessServerToValue_FullMethodName       = "/policy.attributes.AttributesService/AssignKeyAccessServerToValue"
-	AttributesService_RemoveKeyAccessServerFromValue_FullMethodName     = "/policy.attributes.AttributesService/RemoveKeyAccessServerFromValue"
-	AttributesService_AssignPublicKeyToAttribute_FullMethodName         = "/policy.attributes.AttributesService/AssignPublicKeyToAttribute"
-	AttributesService_RemovePublicKeyFromAttribute_FullMethodName       = "/policy.attributes.AttributesService/RemovePublicKeyFromAttribute"
-	AttributesService_AssignPublicKeyToValue_FullMethodName             = "/policy.attributes.AttributesService/AssignPublicKeyToValue"
-	AttributesService_RemovePublicKeyFromValue_FullMethodName           = "/policy.attributes.AttributesService/RemovePublicKeyFromValue"
+	AttributesService_ListAttributes_FullMethodName                 = "/policy.attributes.AttributesService/ListAttributes"
+	AttributesService_ListAttributeValues_FullMethodName            = "/policy.attributes.AttributesService/ListAttributeValues"
+	AttributesService_GetAttribute_FullMethodName                   = "/policy.attributes.AttributesService/GetAttribute"
+	AttributesService_GetAttributeValuesByFqns_FullMethodName       = "/policy.attributes.AttributesService/GetAttributeValuesByFqns"
+	AttributesService_GetKeyMappingsByFqns_FullMethodName           = "/policy.attributes.AttributesService/GetKeyMappingsByFqns"
+	AttributesService_GetEntitleableAttributesByFqns_FullMethodName = "/policy.attributes.AttributesService/GetEntitleableAttributesByFqns"
+	AttributesService_CreateAttribute_FullMethodName                = "/policy.attributes.AttributesService/CreateAttribute"
+	AttributesService_UpdateAttribute_FullMethodName                = "/policy.attributes.AttributesService/UpdateAttribute"
+	AttributesService_DeactivateAttribute_FullMethodName            = "/policy.attributes.AttributesService/DeactivateAttribute"
+	AttributesService_GetAttributeValue_FullMethodName              = "/policy.attributes.AttributesService/GetAttributeValue"
+	AttributesService_CreateAttributeValue_FullMethodName           = "/policy.attributes.AttributesService/CreateAttributeValue"
+	AttributesService_UpdateAttributeValue_FullMethodName           = "/policy.attributes.AttributesService/UpdateAttributeValue"
+	AttributesService_DeactivateAttributeValue_FullMethodName       = "/policy.attributes.AttributesService/DeactivateAttributeValue"
+	AttributesService_AssignPublicKeyToAttribute_FullMethodName     = "/policy.attributes.AttributesService/AssignPublicKeyToAttribute"
+	AttributesService_RemovePublicKeyFromAttribute_FullMethodName   = "/policy.attributes.AttributesService/RemovePublicKeyFromAttribute"
+	AttributesService_AssignPublicKeyToValue_FullMethodName         = "/policy.attributes.AttributesService/AssignPublicKeyToValue"
+	AttributesService_RemovePublicKeyFromValue_FullMethodName       = "/policy.attributes.AttributesService/RemovePublicKeyFromValue"
 )
 
 // AttributesServiceClient is the client API for AttributesService service.
@@ -76,18 +72,6 @@ type AttributesServiceClient interface {
 	CreateAttributeValue(ctx context.Context, in *CreateAttributeValueRequest, opts ...grpc.CallOption) (*CreateAttributeValueResponse, error)
 	UpdateAttributeValue(ctx context.Context, in *UpdateAttributeValueRequest, opts ...grpc.CallOption) (*UpdateAttributeValueResponse, error)
 	DeactivateAttributeValue(ctx context.Context, in *DeactivateAttributeValueRequest, opts ...grpc.CallOption) (*DeactivateAttributeValueResponse, error)
-	// Deprecated: Do not use.
-	// Deprecated: utilize AssignPublicKeyToAttribute
-	AssignKeyAccessServerToAttribute(ctx context.Context, in *AssignKeyAccessServerToAttributeRequest, opts ...grpc.CallOption) (*AssignKeyAccessServerToAttributeResponse, error)
-	// Deprecated: Do not use.
-	// Deprecated: utilize RemovePublicKeyFromAttribute
-	RemoveKeyAccessServerFromAttribute(ctx context.Context, in *RemoveKeyAccessServerFromAttributeRequest, opts ...grpc.CallOption) (*RemoveKeyAccessServerFromAttributeResponse, error)
-	// Deprecated: Do not use.
-	// Deprecated: utilize AssignPublicKeyToValue
-	AssignKeyAccessServerToValue(ctx context.Context, in *AssignKeyAccessServerToValueRequest, opts ...grpc.CallOption) (*AssignKeyAccessServerToValueResponse, error)
-	// Deprecated: Do not use.
-	// Deprecated: utilize RemovePublicKeyFromValue
-	RemoveKeyAccessServerFromValue(ctx context.Context, in *RemoveKeyAccessServerFromValueRequest, opts ...grpc.CallOption) (*RemoveKeyAccessServerFromValueResponse, error)
 	AssignPublicKeyToAttribute(ctx context.Context, in *AssignPublicKeyToAttributeRequest, opts ...grpc.CallOption) (*AssignPublicKeyToAttributeResponse, error)
 	RemovePublicKeyFromAttribute(ctx context.Context, in *RemovePublicKeyFromAttributeRequest, opts ...grpc.CallOption) (*RemovePublicKeyFromAttributeResponse, error)
 	AssignPublicKeyToValue(ctx context.Context, in *AssignPublicKeyToValueRequest, opts ...grpc.CallOption) (*AssignPublicKeyToValueResponse, error)
@@ -221,46 +205,6 @@ func (c *attributesServiceClient) DeactivateAttributeValue(ctx context.Context, 
 	return out, nil
 }
 
-// Deprecated: Do not use.
-func (c *attributesServiceClient) AssignKeyAccessServerToAttribute(ctx context.Context, in *AssignKeyAccessServerToAttributeRequest, opts ...grpc.CallOption) (*AssignKeyAccessServerToAttributeResponse, error) {
-	out := new(AssignKeyAccessServerToAttributeResponse)
-	err := c.cc.Invoke(ctx, AttributesService_AssignKeyAccessServerToAttribute_FullMethodName, in, out, opts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-// Deprecated: Do not use.
-func (c *attributesServiceClient) RemoveKeyAccessServerFromAttribute(ctx context.Context, in *RemoveKeyAccessServerFromAttributeRequest, opts ...grpc.CallOption) (*RemoveKeyAccessServerFromAttributeResponse, error) {
-	out := new(RemoveKeyAccessServerFromAttributeResponse)
-	err := c.cc.Invoke(ctx, AttributesService_RemoveKeyAccessServerFromAttribute_FullMethodName, in, out, opts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-// Deprecated: Do not use.
-func (c *attributesServiceClient) AssignKeyAccessServerToValue(ctx context.Context, in *AssignKeyAccessServerToValueRequest, opts ...grpc.CallOption) (*AssignKeyAccessServerToValueResponse, error) {
-	out := new(AssignKeyAccessServerToValueResponse)
-	err := c.cc.Invoke(ctx, AttributesService_AssignKeyAccessServerToValue_FullMethodName, in, out, opts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-// Deprecated: Do not use.
-func (c *attributesServiceClient) RemoveKeyAccessServerFromValue(ctx context.Context, in *RemoveKeyAccessServerFromValueRequest, opts ...grpc.CallOption) (*RemoveKeyAccessServerFromValueResponse, error) {
-	out := new(RemoveKeyAccessServerFromValueResponse)
-	err := c.cc.Invoke(ctx, AttributesService_RemoveKeyAccessServerFromValue_FullMethodName, in, out, opts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 func (c *attributesServiceClient) AssignPublicKeyToAttribute(ctx context.Context, in *AssignPublicKeyToAttributeRequest, opts ...grpc.CallOption) (*AssignPublicKeyToAttributeResponse, error) {
 	out := new(AssignPublicKeyToAttributeResponse)
 	err := c.cc.Invoke(ctx, AttributesService_AssignPublicKeyToAttribute_FullMethodName, in, out, opts...)
@@ -331,18 +275,6 @@ type AttributesServiceServer interface {
 	CreateAttributeValue(context.Context, *CreateAttributeValueRequest) (*CreateAttributeValueResponse, error)
 	UpdateAttributeValue(context.Context, *UpdateAttributeValueRequest) (*UpdateAttributeValueResponse, error)
 	DeactivateAttributeValue(context.Context, *DeactivateAttributeValueRequest) (*DeactivateAttributeValueResponse, error)
-	// Deprecated: Do not use.
-	// Deprecated: utilize AssignPublicKeyToAttribute
-	AssignKeyAccessServerToAttribute(context.Context, *AssignKeyAccessServerToAttributeRequest) (*AssignKeyAccessServerToAttributeResponse, error)
-	// Deprecated: Do not use.
-	// Deprecated: utilize RemovePublicKeyFromAttribute
-	RemoveKeyAccessServerFromAttribute(context.Context, *RemoveKeyAccessServerFromAttributeRequest) (*RemoveKeyAccessServerFromAttributeResponse, error)
-	// Deprecated: Do not use.
-	// Deprecated: utilize AssignPublicKeyToValue
-	AssignKeyAccessServerToValue(context.Context, *AssignKeyAccessServerToValueRequest) (*AssignKeyAccessServerToValueResponse, error)
-	// Deprecated: Do not use.
-	// Deprecated: utilize RemovePublicKeyFromValue
-	RemoveKeyAccessServerFromValue(context.Context, *RemoveKeyAccessServerFromValueRequest) (*RemoveKeyAccessServerFromValueResponse, error)
 	AssignPublicKeyToAttribute(context.Context, *AssignPublicKeyToAttributeRequest) (*AssignPublicKeyToAttributeResponse, error)
 	RemovePublicKeyFromAttribute(context.Context, *RemovePublicKeyFromAttributeRequest) (*RemovePublicKeyFromAttributeResponse, error)
 	AssignPublicKeyToValue(context.Context, *AssignPublicKeyToValueRequest) (*AssignPublicKeyToValueResponse, error)
@@ -392,18 +324,6 @@ func (UnimplementedAttributesServiceServer) UpdateAttributeValue(context.Context
 }
 func (UnimplementedAttributesServiceServer) DeactivateAttributeValue(context.Context, *DeactivateAttributeValueRequest) (*DeactivateAttributeValueResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method DeactivateAttributeValue not implemented")
-}
-func (UnimplementedAttributesServiceServer) AssignKeyAccessServerToAttribute(context.Context, *AssignKeyAccessServerToAttributeRequest) (*AssignKeyAccessServerToAttributeResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method AssignKeyAccessServerToAttribute not implemented")
-}
-func (UnimplementedAttributesServiceServer) RemoveKeyAccessServerFromAttribute(context.Context, *RemoveKeyAccessServerFromAttributeRequest) (*RemoveKeyAccessServerFromAttributeResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method RemoveKeyAccessServerFromAttribute not implemented")
-}
-func (UnimplementedAttributesServiceServer) AssignKeyAccessServerToValue(context.Context, *AssignKeyAccessServerToValueRequest) (*AssignKeyAccessServerToValueResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method AssignKeyAccessServerToValue not implemented")
-}
-func (UnimplementedAttributesServiceServer) RemoveKeyAccessServerFromValue(context.Context, *RemoveKeyAccessServerFromValueRequest) (*RemoveKeyAccessServerFromValueResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method RemoveKeyAccessServerFromValue not implemented")
 }
 func (UnimplementedAttributesServiceServer) AssignPublicKeyToAttribute(context.Context, *AssignPublicKeyToAttributeRequest) (*AssignPublicKeyToAttributeResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method AssignPublicKeyToAttribute not implemented")
@@ -664,78 +584,6 @@ func _AttributesService_DeactivateAttributeValue_Handler(srv interface{}, ctx co
 	return interceptor(ctx, in, info, handler)
 }
 
-func _AttributesService_AssignKeyAccessServerToAttribute_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(AssignKeyAccessServerToAttributeRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(AttributesServiceServer).AssignKeyAccessServerToAttribute(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: AttributesService_AssignKeyAccessServerToAttribute_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(AttributesServiceServer).AssignKeyAccessServerToAttribute(ctx, req.(*AssignKeyAccessServerToAttributeRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _AttributesService_RemoveKeyAccessServerFromAttribute_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(RemoveKeyAccessServerFromAttributeRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(AttributesServiceServer).RemoveKeyAccessServerFromAttribute(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: AttributesService_RemoveKeyAccessServerFromAttribute_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(AttributesServiceServer).RemoveKeyAccessServerFromAttribute(ctx, req.(*RemoveKeyAccessServerFromAttributeRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _AttributesService_AssignKeyAccessServerToValue_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(AssignKeyAccessServerToValueRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(AttributesServiceServer).AssignKeyAccessServerToValue(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: AttributesService_AssignKeyAccessServerToValue_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(AttributesServiceServer).AssignKeyAccessServerToValue(ctx, req.(*AssignKeyAccessServerToValueRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _AttributesService_RemoveKeyAccessServerFromValue_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(RemoveKeyAccessServerFromValueRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(AttributesServiceServer).RemoveKeyAccessServerFromValue(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: AttributesService_RemoveKeyAccessServerFromValue_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(AttributesServiceServer).RemoveKeyAccessServerFromValue(ctx, req.(*RemoveKeyAccessServerFromValueRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
 func _AttributesService_AssignPublicKeyToAttribute_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(AssignPublicKeyToAttributeRequest)
 	if err := dec(in); err != nil {
@@ -866,22 +714,6 @@ var AttributesService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "DeactivateAttributeValue",
 			Handler:    _AttributesService_DeactivateAttributeValue_Handler,
-		},
-		{
-			MethodName: "AssignKeyAccessServerToAttribute",
-			Handler:    _AttributesService_AssignKeyAccessServerToAttribute_Handler,
-		},
-		{
-			MethodName: "RemoveKeyAccessServerFromAttribute",
-			Handler:    _AttributesService_RemoveKeyAccessServerFromAttribute_Handler,
-		},
-		{
-			MethodName: "AssignKeyAccessServerToValue",
-			Handler:    _AttributesService_AssignKeyAccessServerToValue_Handler,
-		},
-		{
-			MethodName: "RemoveKeyAccessServerFromValue",
-			Handler:    _AttributesService_RemoveKeyAccessServerFromValue_Handler,
 		},
 		{
 			MethodName: "AssignPublicKeyToAttribute",

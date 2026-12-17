@@ -29,7 +29,9 @@ type splitterConfig struct {
 	defaultKAS *policy.SimpleKasKey // Default KAS with full key information
 }
 
-// WithDefaultKAS sets the default KAS with complete key information
+// WithDefaultKAS sets the default KAS with complete key information.
+// This splitter is offline: obtain the Base Key separately, for example with
+// SDK.GetBaseKey, and pass it here when it should be used as the fallback.
 func WithDefaultKAS(kas *policy.SimpleKasKey) SplitterOption {
 	return func(c *splitterConfig) {
 		c.defaultKAS = kas
@@ -65,7 +67,7 @@ func (x *XORSplitter) GenerateSplits(_ context.Context, attrs []*policy.Value, d
 	// If no attributes provided, check if we have a default KAS
 	if len(attrs) == 0 {
 		if x.config.defaultKAS == nil {
-			return nil, ErrNoDefaultKAS
+			return nil, fmt.Errorf("%w: obtain a Base Key or other KAS key and pass it using WithDefaultKAS", ErrNoDefaultKAS)
 		}
 		// Use default KAS for single split
 		kasURL := x.config.defaultKAS.GetKasUri()
@@ -112,7 +114,7 @@ func (x *XORSplitter) GenerateSplits(_ context.Context, attrs []*policy.Value, d
 	}
 
 	if len(assignments) == 0 {
-		return nil, fmt.Errorf("%w: no split assignments generated", ErrNoSplitsGenerated)
+		return nil, fmt.Errorf("%w: no mapped keys; obtain a Base Key or other KAS key and pass it using WithDefaultKAS", ErrNoSplitsGenerated)
 	}
 
 	// 3. Perform XOR-based key splitting
@@ -123,6 +125,17 @@ func (x *XORSplitter) GenerateSplits(_ context.Context, attrs []*policy.Value, d
 
 	// 4. Collect all public keys from assignments
 	allKeys := collectAllPublicKeys(assignments)
+	// The default assignment contains only the URL; carry its key into the
+	// result when no attribute mapping supplied one for that URL.
+	if x.config.defaultKAS != nil && x.config.defaultKAS.GetPublicKey() != nil {
+		key := x.config.defaultKAS
+		for _, assignment := range assignments {
+			if len(assignment.KASURLs) == 1 && assignment.KASURLs[0] == key.GetKasUri() && len(assignment.Keys) == 0 {
+				pub := key.GetPublicKey()
+				allKeys[key.GetKasUri()] = KASPublicKey{URL: key.GetKasUri(), KID: pub.GetKid(), PEM: pub.GetPem(), Algorithm: formatAlgorithm(pub.GetAlgorithm())}
+			}
+		}
+	}
 
 	slog.Debug("completed key split generation",
 		slog.Int("num_splits", len(splits)),

@@ -8,19 +8,6 @@ import "policy/objects.proto";
 import "policy/selectors.proto";
 
 /*
-   Key Access Server Grants
-*/
-
-// Deprecated
-message NamespaceKeyAccessServer {
-  option deprecated = true;
-  // Required
-  string namespace_id = 1 [(buf.validate.field).string.uuid = true];
-  // Required
-  string key_access_server_id = 2 [(buf.validate.field).string.uuid = true];
-}
-
-/*
    Key Maps
 */
 
@@ -153,30 +140,6 @@ message DeactivateNamespaceRequest {
 message DeactivateNamespaceResponse {}
 
 /*
-   Assign Key Access Server to Namespace
-*/
-
-// Deprecated: utilize AssignPublicKeyToNamespaceRequest
-message AssignKeyAccessServerToNamespaceRequest {
-  option deprecated = true;
-  NamespaceKeyAccessServer namespace_key_access_server = 1;
-}
-
-message AssignKeyAccessServerToNamespaceResponse {
-  NamespaceKeyAccessServer namespace_key_access_server = 1;
-}
-
-// Deprecated: utilize RemovePublicKeyFromNamespaceRequest
-message RemoveKeyAccessServerFromNamespaceRequest {
-  option deprecated = true;
-  NamespaceKeyAccessServer namespace_key_access_server = 1;
-}
-
-message RemoveKeyAccessServerFromNamespaceResponse {
-  NamespaceKeyAccessServer namespace_key_access_server = 1;
-}
-
-/*
    Assign Key to Namespace
 */
 message AssignPublicKeyToNamespaceRequest {
@@ -207,19 +170,6 @@ service NamespaceService {
   rpc CreateNamespace(CreateNamespaceRequest) returns (CreateNamespaceResponse) {}
   rpc UpdateNamespace(UpdateNamespaceRequest) returns (UpdateNamespaceResponse) {}
   rpc DeactivateNamespace(DeactivateNamespaceRequest) returns (DeactivateNamespaceResponse) {}
-
-  /*--------------------------------------*
-   * Namespace <> Key Access Server RPCs
-   *---------------------------------------*/
-  // Deprecated: utilize AssignPublicKeyToNamespace
-  rpc AssignKeyAccessServerToNamespace(AssignKeyAccessServerToNamespaceRequest) returns (AssignKeyAccessServerToNamespaceResponse) {
-    option deprecated = true;
-  }
-
-  // Deprecated: utilize RemovePublicKeyFromNamespace
-  rpc RemoveKeyAccessServerFromNamespace(RemoveKeyAccessServerFromNamespaceRequest) returns (RemoveKeyAccessServerFromNamespaceResponse) {
-    option deprecated = true;
-  }
 
   /*--------------------------------------*
    * Namespace <> Key RPCs

@@ -176,7 +176,8 @@ func (s *RoundtripSuite) CreateTestData() error {
 	}
 	slog.Info("found namespaces", slog.Int("count", len(listResp.GetNamespaces())))
 	for _, ns := range listResp.GetNamespaces() {
-		slog.Info("existing namespace",
+		slog.Info(
+			"existing namespace",
 			slog.String("name", ns.GetName()),
 			slog.String("id", ns.GetId()),
 		)
@@ -367,13 +368,13 @@ func encrypt(client *sdk.SDK, testConfig TestConfig, plaintext string, attribute
 	}
 	defer tdfFile.Close()
 
-	_, err = client.CreateTDF(tdfFile, strReader,
+	_, err = client.CreateTDF(
+		tdfFile, strReader,
 		sdk.WithDataAttributes(attributes...),
-		sdk.WithKasInformation(
-			sdk.KASInfo{
-				URL:       testConfig.PlatformEndpointWithScheme,
-				PublicKey: "",
-			}))
+		sdk.WithAutoconfigure(false),
+		// The SDK fetches this KAS's public key and KID before wrapping.
+		sdk.WithKasInformation(sdk.KASInfo{URL: testConfig.PlatformEndpointWithScheme}),
+	)
 	if err != nil {
 		return err
 	}

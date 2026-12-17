@@ -125,15 +125,6 @@ func (c PolicyDBClient) GetAttributeValue(ctx context.Context, identifier any) (
 		return nil, err
 	}
 
-	var grants []*policy.KeyAccessServer
-	if av.Grants != nil {
-		grants, err = db.KeyAccessServerProtoJSON(av.Grants)
-		if err != nil {
-			c.logger.ErrorContext(ctx, "could not unmarshal key access grants", slog.String("error", err.Error()))
-			return nil, err
-		}
-	}
-
 	var keys []*policy.SimpleKasKey
 	if av.Keys != nil {
 		keys, err = db.SimpleKasKeysProtoJSON(av.Keys)
@@ -164,7 +155,6 @@ func (c PolicyDBClient) GetAttributeValue(ctx context.Context, identifier any) (
 			Id: av.AttributeDefinitionID,
 		},
 		Fqn:             av.Fqn.String,
-		Grants:          grants,
 		KasKeys:         keys,
 		Obligations:     obligations,
 		SubjectMappings: subjectMappings,
@@ -310,21 +300,6 @@ func (c PolicyDBClient) UnsafeDeleteAttributeValue(ctx context.Context, toDelete
 	return &policy.Value{
 		Id: id,
 	}, nil
-}
-
-func (c PolicyDBClient) RemoveKeyAccessServerFromValue(ctx context.Context, k *attributes.ValueKeyAccessServer) (*attributes.ValueKeyAccessServer, error) { //nolint:staticcheck // Compatibility path for deprecated protobuf type.
-	count, err := c.queries.removeKeyAccessServerFromAttributeValue(ctx, removeKeyAccessServerFromAttributeValueParams{
-		AttributeValueID:  k.GetValueId(),
-		KeyAccessServerID: k.GetKeyAccessServerId(),
-	})
-	if err != nil {
-		return nil, db.WrapIfKnownInvalidQueryErr(err)
-	}
-	if count == 0 {
-		return nil, db.ErrNotFound
-	}
-
-	return k, nil
 }
 
 func (c PolicyDBClient) AssignPublicKeyToValue(ctx context.Context, k *attributes.ValueKey) (*attributes.ValueKey, error) {

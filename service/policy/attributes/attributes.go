@@ -421,62 +421,6 @@ func (s *AttributesService) DeactivateAttributeValue(ctx context.Context, req *a
 	return rsp, nil
 }
 
-func (s *AttributesService) AssignKeyAccessServerToAttribute(_ context.Context, _ *attributes.AssignKeyAccessServerToAttributeRequest) (*attributes.AssignKeyAccessServerToAttributeResponse, error) { //nolint:staticcheck // Compatibility stub for deprecated RPC.
-	return nil, connect.NewError(connect.CodeUnimplemented, "this compatibility stub will be removed entirely in the following release")
-}
-
-func (s *AttributesService) RemoveKeyAccessServerFromAttribute(ctx context.Context, req *attributes.RemoveKeyAccessServerFromAttributeRequest) (*attributes.RemoveKeyAccessServerFromAttributeResponse, error) { //nolint:staticcheck // Compatibility stub for deprecated RPC.
-	rsp := &attributes.RemoveKeyAccessServerFromAttributeResponse{} //nolint:staticcheck // Deprecated response retained for compatibility endpoint.
-
-	auditParams := audit.PolicyEventParams{
-		ActionType: audit.ActionTypeDelete,
-		ObjectType: audit.ObjectTypeKasAttributeDefinitionAssignment,
-	}
-
-	attributeKas, err := s.dbClient.RemoveKeyAccessServerFromAttribute(ctx, req.GetAttributeKeyAccessServer())
-	if err != nil {
-		s.logger.LogPolicyCRUDFailure(ctx, auditParams)
-		return nil, db.StatusifyError(ctx, s.logger, err, db.ErrTextUpdateFailed, slog.String("attribute_kas", req.GetAttributeKeyAccessServer().String()))
-	}
-
-	auditParams.ObjectID = attributeKas.GetAttributeId()
-	auditParams.Original = req.GetAttributeKeyAccessServer()
-	auditParams.Updated = attributeKas
-	s.logger.LogPolicyCRUDSuccess(ctx, auditParams)
-
-	rsp.AttributeKeyAccessServer = attributeKas
-
-	return rsp, nil
-}
-
-func (s *AttributesService) AssignKeyAccessServerToValue(_ context.Context, _ *attributes.AssignKeyAccessServerToValueRequest) (*attributes.AssignKeyAccessServerToValueResponse, error) { //nolint:staticcheck // Compatibility stub for deprecated RPC.
-	return nil, connect.NewError(connect.CodeUnimplemented, "this compatibility stub will be removed entirely in the following release")
-}
-
-func (s *AttributesService) RemoveKeyAccessServerFromValue(ctx context.Context, req *attributes.RemoveKeyAccessServerFromValueRequest) (*attributes.RemoveKeyAccessServerFromValueResponse, error) { //nolint:staticcheck // Compatibility stub for deprecated RPC.
-	rsp := &attributes.RemoveKeyAccessServerFromValueResponse{} //nolint:staticcheck // Deprecated response retained for compatibility endpoint.
-
-	auditParams := audit.PolicyEventParams{
-		ActionType: audit.ActionTypeDelete,
-		ObjectType: audit.ObjectTypeKasAttributeValueAssignment,
-	}
-
-	valueKas, err := s.dbClient.RemoveKeyAccessServerFromValue(ctx, req.GetValueKeyAccessServer())
-	if err != nil {
-		s.logger.LogPolicyCRUDFailure(ctx, auditParams)
-		return nil, db.StatusifyError(ctx, s.logger, err, db.ErrTextUpdateFailed, slog.String("attribute_value_kas", req.GetValueKeyAccessServer().String()))
-	}
-
-	auditParams.ObjectID = valueKas.GetValueId()
-	auditParams.Original = req.GetValueKeyAccessServer()
-	auditParams.Updated = valueKas
-	s.logger.LogPolicyCRUDSuccess(ctx, auditParams)
-
-	rsp.ValueKeyAccessServer = valueKas
-
-	return rsp, nil
-}
-
 func (s *AttributesService) AssignPublicKeyToAttribute(ctx context.Context, r *attributes.AssignPublicKeyToAttributeRequest) (*attributes.AssignPublicKeyToAttributeResponse, error) {
 	rsp := &attributes.AssignPublicKeyToAttributeResponse{}
 	auditParams := audit.PolicyEventParams{

@@ -36,21 +36,11 @@ type FixtureDataAttribute struct {
 	Active      bool   `yaml:"active"`
 }
 
-type FixtureDataAttributeKeyAccessServer struct {
-	AttributeID       string `yaml:"attribute_id"`
-	KeyAccessServerID string `yaml:"key_access_server_id"`
-}
-
 type FixtureDataAttributeValue struct {
 	ID                    string `yaml:"id"`
 	AttributeDefinitionID string `yaml:"attribute_definition_id"`
 	Value                 string `yaml:"value"`
 	Active                bool   `yaml:"active"`
-}
-
-type FixtureDataAttributeValueKeyAccessServer struct {
-	ValueID           string `yaml:"value_id"`
-	KeyAccessServerID string `yaml:"key_access_server_id"`
 }
 
 type FixtureDataSubjectMapping struct {
@@ -171,13 +161,11 @@ type FixtureData struct {
 		Metadata FixtureMetadata                 `yaml:"metadata"`
 		Data     map[string]FixtureDataAttribute `yaml:"data"`
 	} `yaml:"attributes"`
-	AttributeKeyAccessServer []FixtureDataAttributeKeyAccessServer `yaml:"attribute_key_access_servers"`
-	AttributeValues          struct {
+	AttributeValues struct {
 		Metadata FixtureMetadata                      `yaml:"metadata"`
 		Data     map[string]FixtureDataAttributeValue `yaml:"data"`
 	} `yaml:"attribute_values"`
-	AttributeValueKeyAccessServer []FixtureDataAttributeValueKeyAccessServer `yaml:"attribute_value_key_access_servers"`
-	SubjectMappings               struct {
+	SubjectMappings struct {
 		Metadata FixtureMetadata                      `yaml:"metadata"`
 		Data     map[string]FixtureDataSubjectMapping `yaml:"data"`
 	} `yaml:"subject_mappings"`
@@ -242,7 +230,8 @@ type FixtureData struct {
 func LoadFixtureData(file string) {
 	c, err := os.ReadFile(file)
 	if err != nil {
-		slog.Error("could not read",
+		slog.Error(
+			"could not read",
 			slog.String("fixture_file_name", fixtureFilename),
 			slog.Any("error", err),
 		)
@@ -250,7 +239,8 @@ func LoadFixtureData(file string) {
 	}
 
 	if err := yaml.Unmarshal(c, &fixtureData); err != nil {
-		slog.Error("could not unmarshal",
+		slog.Error(
+			"could not unmarshal",
 			slog.String("fixture_file_name", fixtureFilename),
 			slog.Any("error", err),
 		)
@@ -452,10 +442,6 @@ func (f *Fixtures) Provision(ctx context.Context) {
 	rm := f.provisionResourceMappings(ctx)
 	slog.Info("📦 provisioning kas registry data")
 	kas := f.provisionKasRegistry(ctx)
-	slog.Info("📦 provisioning attribute key access server data")
-	akas := f.provisionAttributeKeyAccessServer(ctx)
-	slog.Info("📦 provisioning attribute value key access server data")
-	avkas := f.provisionAttributeValueKeyAccessServer(ctx)
 	slog.Info("📦 provisioning registered resources")
 	rr := f.provisionRegisteredResources(ctx)
 	slog.Info("📦 provisioning registered resource values")
@@ -467,7 +453,8 @@ func (f *Fixtures) Provision(ctx context.Context) {
 	slog.Info("📦 provisioning keys for kas registry")
 	kasKeys := f.provisionKasRegistryKeys(ctx)
 
-	slog.Info("📦 provisioned fixtures data",
+	slog.Info(
+		"📦 provisioned fixtures data",
 		slog.Int64("namespaces", n),
 		slog.Int64("attributes", a),
 		slog.Int64("attribute_values", aV),
@@ -478,8 +465,6 @@ func (f *Fixtures) Provision(ctx context.Context) {
 		slog.Int64("resource_mapping_groups", rmg),
 		slog.Int64("resource_mappings", rm),
 		slog.Int64("kas_registry", kas),
-		slog.Int64("attribute_key_access_server", akas),
-		slog.Int64("attribute_value_key_access_server", avkas),
 		slog.Int64("registered_resources", rr),
 		slog.Int64("registered_resource_values", rrv),
 		slog.Int64("registered_resource_action_attribute_values", rraav),
@@ -502,7 +487,8 @@ func (f *Fixtures) TearDown(ctx context.Context) {
 func (f *Fixtures) provisionNamespace(ctx context.Context) int64 {
 	values := make([][]any, 0, len(fixtureData.Namespaces.Data))
 	for _, d := range fixtureData.Namespaces.Data {
-		values = append(values,
+		values = append(
+			values,
 			[]any{
 				d.ID,
 				d.Name,
@@ -590,7 +576,8 @@ func (f *Fixtures) provisionSubjectMappingActionsRelations(ctx context.Context) 
 		} else {
 			actionID = f.GetCustomActionKey(d.ActionName).ID
 		}
-		values = append(values,
+		values = append(
+			values,
 			[]any{
 				d.SubjectMappingID,
 				actionID,
@@ -642,28 +629,6 @@ func (f *Fixtures) provisionKasRegistry(ctx context.Context) int64 {
 		})
 	}
 	return f.provision(ctx, fixtureData.KasRegistries.Metadata.TableName, fixtureData.KasRegistries.Metadata.Columns, values)
-}
-
-func (f *Fixtures) provisionAttributeKeyAccessServer(ctx context.Context) int64 {
-	values := make([][]any, 0, len(fixtureData.AttributeKeyAccessServer))
-	for _, d := range fixtureData.AttributeKeyAccessServer {
-		values = append(values, []any{
-			d.AttributeID,
-			d.KeyAccessServerID,
-		})
-	}
-	return f.provision(ctx, "attribute_definition_key_access_grants", []string{"attribute_definition_id", "key_access_server_id"}, values)
-}
-
-func (f *Fixtures) provisionAttributeValueKeyAccessServer(ctx context.Context) int64 {
-	values := make([][]any, 0, len(fixtureData.AttributeValueKeyAccessServer))
-	for _, d := range fixtureData.AttributeValueKeyAccessServer {
-		values = append(values, []any{
-			d.ValueID,
-			d.KeyAccessServerID,
-		})
-	}
-	return f.provision(ctx, "attribute_value_key_access_grants", []string{"attribute_value_id", "key_access_server_id"}, values)
 }
 
 func (f *Fixtures) provisionProviderConfigs(ctx context.Context) int64 {

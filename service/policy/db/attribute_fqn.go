@@ -167,34 +167,6 @@ func (c *PolicyDBClient) GetAttributesByValueFqns(ctx context.Context, r *attrib
 		}
 	}
 
-	// Map and Merge Grants & Keys
-	for vfqn, pair := range list {
-		if pair == nil {
-			c.logger.DebugContext(ctx, "unknown fqn - no definition for value", slog.String("fqn", vfqn))
-			continue
-		}
-
-		attrGrants, err := mapKasKeysToGrants(pair.GetAttribute().GetKasKeys(), pair.GetAttribute().GetGrants(), c.logger)
-		if err != nil {
-			return nil, fmt.Errorf("could not map & merge attribute grants and keys: %w", err)
-		}
-		pair.GetAttribute().Grants = attrGrants
-
-		if pair.GetValue() != nil {
-			valGrants, err := mapKasKeysToGrants(pair.GetValue().GetKasKeys(), pair.GetValue().GetGrants(), c.logger)
-			if err != nil {
-				return nil, fmt.Errorf("could not map & merge value grants and keys: %w", err)
-			}
-			pair.GetValue().Grants = valGrants
-		}
-
-		nsGrants, err := mapKasKeysToGrants(pair.GetAttribute().GetNamespace().GetKasKeys(), pair.GetAttribute().GetNamespace().GetGrants(), c.logger)
-		if err != nil {
-			return nil, fmt.Errorf("could not map & merge namespace grants and keys: %w", err)
-		}
-		pair.GetAttribute().GetNamespace().Grants = nsGrants
-	}
-
 	// check if all requested FQNs were found
 	for fqn, pair := range list {
 		if pair == nil {
@@ -228,9 +200,7 @@ func (c *PolicyDBClient) resolveValueFqns(ctx context.Context, fqns []string) ([
 // GetKeyMappingsByFqns returns, for each requested attribute value FQN, the
 // governing attribute rule and the effective mapped KAS keys needed to build key
 // splits, resolved with value > definition > namespace precedence. Only mapped
-// keys (kas_keys) are returned; a value configured only with legacy KAS grants
-// yields an empty key set, and the client granter resolves those grants via
-// GetAttributeValuesByFqns. A value that does not exist under a definition with
+// keys (kas_keys) are returned. A value that does not exist under a definition with
 // allow_traversal resolves at the definition (then namespace) level, so
 // front-loaded TDF creation still gets a mapped key set.
 func (c *PolicyDBClient) GetKeyMappingsByFqns(ctx context.Context, r *attributes.GetKeyMappingsByFqnsRequest) (map[string]*attributes.GetKeyMappingsByFqnsResponse_AttributeKeyMapping, error) {
@@ -419,10 +389,7 @@ func hydrateSubjectMappingForEntitlement(row getSubjectMappingsByValueFqnsRow) (
 
 // resolveEffectiveKasKeys returns the most-specific mapped KAS keys for a value
 // with value > definition > namespace precedence, stopping at the first level
-// that has mapped keys (kas_keys). Legacy KAS grants are intentionally not
-// resolved here: a value configured only with grants yields no key, and the
-// client granter falls back to GetAttributeValuesByFqns to resolve grants
-// (including remote grants that cannot be represented as a SimpleKasKey).
+// that has mapped keys (kas_keys).
 func resolveEffectiveKasKeys(value *policy.Value, attr *policy.Attribute) []*policy.SimpleKasKey {
 	if keys := value.GetKasKeys(); len(keys) > 0 {
 		return keys

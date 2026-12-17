@@ -111,7 +111,6 @@ message UnsafeReactivateAttributeResponse {
 // WARNING!!
 // Deleting an Attribute will free up the Attribute name for reuse, which can introduce an access path to existing TDFs containing the deleted Attribute name.
 // Values under this Attribute will be cascadingly deleted.
-// Any KAS Grants associated with this Attribute will be cascadingly deleted.
 message UnsafeDeleteAttributeRequest {
   // Required
   // UUID of the Attribute
@@ -160,7 +159,6 @@ message UnsafeReactivateAttributeValueResponse {
 
 // WARNING!!
 // Deleting an Attribute Value will free up the Attribute Value for reuse, which can introduce an access path to existing TDFs containing the deleted Attribute Value.
-// Any KAS Grants associated with this Attribute Value will be cascadingly deleted.
 message UnsafeDeleteAttributeValueRequest {
   // Required
   // UUID of the Attribute Value

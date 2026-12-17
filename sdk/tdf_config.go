@@ -315,8 +315,8 @@ func WithAssertions(assertionList ...AssertionConfig) TDFOption {
 }
 
 // WithAutoconfigure toggles inferring KAS info for encrypt from data attributes.
-// This will use the Attributes service to look up key access grants.
-// These are KAS URLs associated with attributes.
+// It resolves mapped attribute keys, then the platform Base Key if no mappings exist.
+// If neither is available, encryption fails; configure a mapping or Base Key.
 // Defaults to enabled.
 func WithAutoconfigure(enable bool) TDFOption {
 	return func(c *TDFConfig) error {

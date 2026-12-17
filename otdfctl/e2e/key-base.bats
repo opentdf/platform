@@ -1,6 +1,8 @@
 #!/usr/bin/env bats
 
-# NEEDS TO RUN AFTER encrypt-decrypt.bats
+# bats file_tags=base_key_initial_state
+
+# CI runs this on a fresh platform before seeding the local Base Key.
 
 setup_file() {
   bats_load_library bats-support
@@ -31,9 +33,20 @@ setup() {
 }
 
 teardown_file() {
-  # Note: A key will be present still, due to a FK where we do
-  # not allow keys to be deleted if they are currently set as the base key.
-  delete_all_keys_in_kas "$KAS_REGISTRY_ID_BASE_KEY_TEST"
+  # An active Base Key cannot be deleted. If it cannot be identified, leave
+  # all keys alone rather than risk deleting the active key.
+  run ./otdfctl $HOST $WITH_CREDS policy kas-registry key base get --json
+  if [ "$status" -eq 0 ]; then
+    local base_kid base_uri
+    if ! base_kid=$(jq -er '.public_key.kid | select(type == "string" and length > 0)' <<< "$output") ||
+       ! base_uri=$(jq -er '.kas_uri | select(type == "string" and length > 0)' <<< "$output"); then
+      echo "Invalid Base Key response; skipping key cleanup" >&2
+      return 1
+    fi
+    delete_all_keys_in_kas "$KAS_REGISTRY_ID_BASE_KEY_TEST" "$base_kid" "$base_uri"
+  else
+    echo "Base Key unavailable; skipping key cleanup" >&2
+  fi
 
   unset HOST WITH_CREDS KAS_REGISTRY_ID_BASE_KEY_TEST KAS_NAME_BASE_KEY_TEST KAS_URI_BASE_KEY_TEST REGULAR_KEY_ID_FOR_BASE_TEST WRAPPING_KEY KAS_KEY_SYSTEM_ID
 }

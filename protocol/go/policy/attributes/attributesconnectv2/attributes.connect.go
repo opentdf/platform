@@ -63,18 +63,6 @@ const (
 	// AttributesServiceDeactivateAttributeValueProcedure is the procedure name of the
 	// AttributesService's DeactivateAttributeValue RPC.
 	AttributesServiceDeactivateAttributeValueProcedure = "/policy.attributes.AttributesService/DeactivateAttributeValue"
-	// AttributesServiceAssignKeyAccessServerToAttributeProcedure is the procedure name of the
-	// AttributesService's AssignKeyAccessServerToAttribute RPC.
-	AttributesServiceAssignKeyAccessServerToAttributeProcedure = "/policy.attributes.AttributesService/AssignKeyAccessServerToAttribute"
-	// AttributesServiceRemoveKeyAccessServerFromAttributeProcedure is the procedure name of the
-	// AttributesService's RemoveKeyAccessServerFromAttribute RPC.
-	AttributesServiceRemoveKeyAccessServerFromAttributeProcedure = "/policy.attributes.AttributesService/RemoveKeyAccessServerFromAttribute"
-	// AttributesServiceAssignKeyAccessServerToValueProcedure is the procedure name of the
-	// AttributesService's AssignKeyAccessServerToValue RPC.
-	AttributesServiceAssignKeyAccessServerToValueProcedure = "/policy.attributes.AttributesService/AssignKeyAccessServerToValue"
-	// AttributesServiceRemoveKeyAccessServerFromValueProcedure is the procedure name of the
-	// AttributesService's RemoveKeyAccessServerFromValue RPC.
-	AttributesServiceRemoveKeyAccessServerFromValueProcedure = "/policy.attributes.AttributesService/RemoveKeyAccessServerFromValue"
 	// AttributesServiceAssignPublicKeyToAttributeProcedure is the procedure name of the
 	// AttributesService's AssignPublicKeyToAttribute RPC.
 	AttributesServiceAssignPublicKeyToAttributeProcedure = "/policy.attributes.AttributesService/AssignPublicKeyToAttribute"
@@ -188,34 +176,6 @@ var (
 			Procedure:  AttributesServiceDeactivateAttributeValueProcedure,
 		}
 	})
-	attributesServiceAssignKeyAccessServerToAttributeSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     attributes.File_policy_attributes_attributes_proto.Services().ByName("AttributesService").Methods().ByName("AssignKeyAccessServerToAttribute"),
-			Procedure:  AttributesServiceAssignKeyAccessServerToAttributeProcedure,
-		}
-	})
-	attributesServiceRemoveKeyAccessServerFromAttributeSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     attributes.File_policy_attributes_attributes_proto.Services().ByName("AttributesService").Methods().ByName("RemoveKeyAccessServerFromAttribute"),
-			Procedure:  AttributesServiceRemoveKeyAccessServerFromAttributeProcedure,
-		}
-	})
-	attributesServiceAssignKeyAccessServerToValueSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     attributes.File_policy_attributes_attributes_proto.Services().ByName("AttributesService").Methods().ByName("AssignKeyAccessServerToValue"),
-			Procedure:  AttributesServiceAssignKeyAccessServerToValueProcedure,
-		}
-	})
-	attributesServiceRemoveKeyAccessServerFromValueSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     attributes.File_policy_attributes_attributes_proto.Services().ByName("AttributesService").Methods().ByName("RemoveKeyAccessServerFromValue"),
-			Procedure:  AttributesServiceRemoveKeyAccessServerFromValueProcedure,
-		}
-	})
 	attributesServiceAssignPublicKeyToAttributeSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
@@ -248,9 +208,9 @@ var (
 
 // AttributesServiceClient is a client for the policy.attributes.AttributesService service.
 type AttributesServiceClient interface {
-	//--------------------------------------*
+	// --------------------------------------*
 	// Attribute RPCs
-	//---------------------------------------
+	// ---------------------------------------
 	ListAttributes(context.Context, *attributes.ListAttributesRequest) (*attributes.ListAttributesResponse, error)
 	// Deprecated
 	// Use GetAttribute
@@ -273,29 +233,13 @@ type AttributesServiceClient interface {
 	CreateAttribute(context.Context, *attributes.CreateAttributeRequest) (*attributes.CreateAttributeResponse, error)
 	UpdateAttribute(context.Context, *attributes.UpdateAttributeRequest) (*attributes.UpdateAttributeResponse, error)
 	DeactivateAttribute(context.Context, *attributes.DeactivateAttributeRequest) (*attributes.DeactivateAttributeResponse, error)
-	//--------------------------------------*
+	// --------------------------------------*
 	// Value RPCs
-	//---------------------------------------
+	// ---------------------------------------
 	GetAttributeValue(context.Context, *attributes.GetAttributeValueRequest) (*attributes.GetAttributeValueResponse, error)
 	CreateAttributeValue(context.Context, *attributes.CreateAttributeValueRequest) (*attributes.CreateAttributeValueResponse, error)
 	UpdateAttributeValue(context.Context, *attributes.UpdateAttributeValueRequest) (*attributes.UpdateAttributeValueResponse, error)
 	DeactivateAttributeValue(context.Context, *attributes.DeactivateAttributeValueRequest) (*attributes.DeactivateAttributeValueResponse, error)
-	// Deprecated: utilize AssignPublicKeyToAttribute
-	//
-	// Deprecated: do not use.
-	AssignKeyAccessServerToAttribute(context.Context, *attributes.AssignKeyAccessServerToAttributeRequest) (*attributes.AssignKeyAccessServerToAttributeResponse, error)
-	// Deprecated: utilize RemovePublicKeyFromAttribute
-	//
-	// Deprecated: do not use.
-	RemoveKeyAccessServerFromAttribute(context.Context, *attributes.RemoveKeyAccessServerFromAttributeRequest) (*attributes.RemoveKeyAccessServerFromAttributeResponse, error)
-	// Deprecated: utilize AssignPublicKeyToValue
-	//
-	// Deprecated: do not use.
-	AssignKeyAccessServerToValue(context.Context, *attributes.AssignKeyAccessServerToValueRequest) (*attributes.AssignKeyAccessServerToValueResponse, error)
-	// Deprecated: utilize RemovePublicKeyFromValue
-	//
-	// Deprecated: do not use.
-	RemoveKeyAccessServerFromValue(context.Context, *attributes.RemoveKeyAccessServerFromValueRequest) (*attributes.RemoveKeyAccessServerFromValueResponse, error)
 	AssignPublicKeyToAttribute(context.Context, *attributes.AssignPublicKeyToAttributeRequest) (*attributes.AssignPublicKeyToAttributeResponse, error)
 	RemovePublicKeyFromAttribute(context.Context, *attributes.RemovePublicKeyFromAttributeRequest) (*attributes.RemovePublicKeyFromAttributeResponse, error)
 	AssignPublicKeyToValue(context.Context, *attributes.AssignPublicKeyToValueRequest) (*attributes.AssignPublicKeyToValueResponse, error)
@@ -310,9 +254,9 @@ func NewAttributesServiceClient(client *connect.Client) AttributesServiceClient 
 
 // AttributesServiceHandler is an implementation of the policy.attributes.AttributesService service.
 type AttributesServiceHandler interface {
-	//--------------------------------------*
+	// --------------------------------------*
 	// Attribute RPCs
-	//---------------------------------------
+	// ---------------------------------------
 	ListAttributes(context.Context, *attributes.ListAttributesRequest) (*attributes.ListAttributesResponse, error)
 	// Deprecated
 	// Use GetAttribute
@@ -335,29 +279,13 @@ type AttributesServiceHandler interface {
 	CreateAttribute(context.Context, *attributes.CreateAttributeRequest) (*attributes.CreateAttributeResponse, error)
 	UpdateAttribute(context.Context, *attributes.UpdateAttributeRequest) (*attributes.UpdateAttributeResponse, error)
 	DeactivateAttribute(context.Context, *attributes.DeactivateAttributeRequest) (*attributes.DeactivateAttributeResponse, error)
-	//--------------------------------------*
+	// --------------------------------------*
 	// Value RPCs
-	//---------------------------------------
+	// ---------------------------------------
 	GetAttributeValue(context.Context, *attributes.GetAttributeValueRequest) (*attributes.GetAttributeValueResponse, error)
 	CreateAttributeValue(context.Context, *attributes.CreateAttributeValueRequest) (*attributes.CreateAttributeValueResponse, error)
 	UpdateAttributeValue(context.Context, *attributes.UpdateAttributeValueRequest) (*attributes.UpdateAttributeValueResponse, error)
 	DeactivateAttributeValue(context.Context, *attributes.DeactivateAttributeValueRequest) (*attributes.DeactivateAttributeValueResponse, error)
-	// Deprecated: utilize AssignPublicKeyToAttribute
-	//
-	// Deprecated: do not use.
-	AssignKeyAccessServerToAttribute(context.Context, *attributes.AssignKeyAccessServerToAttributeRequest) (*attributes.AssignKeyAccessServerToAttributeResponse, error)
-	// Deprecated: utilize RemovePublicKeyFromAttribute
-	//
-	// Deprecated: do not use.
-	RemoveKeyAccessServerFromAttribute(context.Context, *attributes.RemoveKeyAccessServerFromAttributeRequest) (*attributes.RemoveKeyAccessServerFromAttributeResponse, error)
-	// Deprecated: utilize AssignPublicKeyToValue
-	//
-	// Deprecated: do not use.
-	AssignKeyAccessServerToValue(context.Context, *attributes.AssignKeyAccessServerToValueRequest) (*attributes.AssignKeyAccessServerToValueResponse, error)
-	// Deprecated: utilize RemovePublicKeyFromValue
-	//
-	// Deprecated: do not use.
-	RemoveKeyAccessServerFromValue(context.Context, *attributes.RemoveKeyAccessServerFromValueRequest) (*attributes.RemoveKeyAccessServerFromValueResponse, error)
 	AssignPublicKeyToAttribute(context.Context, *attributes.AssignPublicKeyToAttributeRequest) (*attributes.AssignPublicKeyToAttributeResponse, error)
 	RemovePublicKeyFromAttribute(context.Context, *attributes.RemovePublicKeyFromAttributeRequest) (*attributes.RemovePublicKeyFromAttributeResponse, error)
 	AssignPublicKeyToValue(context.Context, *attributes.AssignPublicKeyToValueRequest) (*attributes.AssignPublicKeyToValueResponse, error)
@@ -382,10 +310,6 @@ func RegisterAttributesServiceHandler(server *connect.Server, svc AttributesServ
 		connect.Method{Spec: attributesServiceCreateAttributeValueSpec(), Handler: adapter.createAttributeValue},
 		connect.Method{Spec: attributesServiceUpdateAttributeValueSpec(), Handler: adapter.updateAttributeValue},
 		connect.Method{Spec: attributesServiceDeactivateAttributeValueSpec(), Handler: adapter.deactivateAttributeValue},
-		connect.Method{Spec: attributesServiceAssignKeyAccessServerToAttributeSpec(), Handler: adapter.assignKeyAccessServerToAttribute},
-		connect.Method{Spec: attributesServiceRemoveKeyAccessServerFromAttributeSpec(), Handler: adapter.removeKeyAccessServerFromAttribute},
-		connect.Method{Spec: attributesServiceAssignKeyAccessServerToValueSpec(), Handler: adapter.assignKeyAccessServerToValue},
-		connect.Method{Spec: attributesServiceRemoveKeyAccessServerFromValueSpec(), Handler: adapter.removeKeyAccessServerFromValue},
 		connect.Method{Spec: attributesServiceAssignPublicKeyToAttributeSpec(), Handler: adapter.assignPublicKeyToAttribute},
 		connect.Method{Spec: attributesServiceRemovePublicKeyFromAttributeSpec(), Handler: adapter.removePublicKeyFromAttribute},
 		connect.Method{Spec: attributesServiceAssignPublicKeyToValueSpec(), Handler: adapter.assignPublicKeyToValue},
@@ -446,22 +370,6 @@ func (UnimplementedAttributesServiceHandler) UpdateAttributeValue(context.Contex
 
 func (UnimplementedAttributesServiceHandler) DeactivateAttributeValue(context.Context, *attributes.DeactivateAttributeValueRequest) (*attributes.DeactivateAttributeValueResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "policy.attributes.AttributesService.DeactivateAttributeValue is not implemented")
-}
-
-func (UnimplementedAttributesServiceHandler) AssignKeyAccessServerToAttribute(context.Context, *attributes.AssignKeyAccessServerToAttributeRequest) (*attributes.AssignKeyAccessServerToAttributeResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "policy.attributes.AttributesService.AssignKeyAccessServerToAttribute is not implemented")
-}
-
-func (UnimplementedAttributesServiceHandler) RemoveKeyAccessServerFromAttribute(context.Context, *attributes.RemoveKeyAccessServerFromAttributeRequest) (*attributes.RemoveKeyAccessServerFromAttributeResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "policy.attributes.AttributesService.RemoveKeyAccessServerFromAttribute is not implemented")
-}
-
-func (UnimplementedAttributesServiceHandler) AssignKeyAccessServerToValue(context.Context, *attributes.AssignKeyAccessServerToValueRequest) (*attributes.AssignKeyAccessServerToValueResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "policy.attributes.AttributesService.AssignKeyAccessServerToValue is not implemented")
-}
-
-func (UnimplementedAttributesServiceHandler) RemoveKeyAccessServerFromValue(context.Context, *attributes.RemoveKeyAccessServerFromValueRequest) (*attributes.RemoveKeyAccessServerFromValueResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "policy.attributes.AttributesService.RemoveKeyAccessServerFromValue is not implemented")
 }
 
 func (UnimplementedAttributesServiceHandler) AssignPublicKeyToAttribute(context.Context, *attributes.AssignPublicKeyToAttributeRequest) (*attributes.AssignPublicKeyToAttributeResponse, error) {
@@ -583,38 +491,6 @@ func (c *attributesServiceClient) UpdateAttributeValue(ctx context.Context, req 
 func (c *attributesServiceClient) DeactivateAttributeValue(ctx context.Context, req *attributes.DeactivateAttributeValueRequest) (*attributes.DeactivateAttributeValueResponse, error) {
 	var res attributes.DeactivateAttributeValueResponse
 	if err := c.client.CallUnary(ctx, attributesServiceDeactivateAttributeValueSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-func (c *attributesServiceClient) AssignKeyAccessServerToAttribute(ctx context.Context, req *attributes.AssignKeyAccessServerToAttributeRequest) (*attributes.AssignKeyAccessServerToAttributeResponse, error) {
-	var res attributes.AssignKeyAccessServerToAttributeResponse
-	if err := c.client.CallUnary(ctx, attributesServiceAssignKeyAccessServerToAttributeSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-func (c *attributesServiceClient) RemoveKeyAccessServerFromAttribute(ctx context.Context, req *attributes.RemoveKeyAccessServerFromAttributeRequest) (*attributes.RemoveKeyAccessServerFromAttributeResponse, error) {
-	var res attributes.RemoveKeyAccessServerFromAttributeResponse
-	if err := c.client.CallUnary(ctx, attributesServiceRemoveKeyAccessServerFromAttributeSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-func (c *attributesServiceClient) AssignKeyAccessServerToValue(ctx context.Context, req *attributes.AssignKeyAccessServerToValueRequest) (*attributes.AssignKeyAccessServerToValueResponse, error) {
-	var res attributes.AssignKeyAccessServerToValueResponse
-	if err := c.client.CallUnary(ctx, attributesServiceAssignKeyAccessServerToValueSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-func (c *attributesServiceClient) RemoveKeyAccessServerFromValue(ctx context.Context, req *attributes.RemoveKeyAccessServerFromValueRequest) (*attributes.RemoveKeyAccessServerFromValueResponse, error) {
-	var res attributes.RemoveKeyAccessServerFromValueResponse
-	if err := c.client.CallUnary(ctx, attributesServiceRemoveKeyAccessServerFromValueSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -804,54 +680,6 @@ func (h attributesServiceHandler) deactivateAttributeValue(ctx context.Context, 
 		return err
 	}
 	res, err := h.svc.DeactivateAttributeValue(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
-func (h attributesServiceHandler) assignKeyAccessServerToAttribute(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req attributes.AssignKeyAccessServerToAttributeRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.AssignKeyAccessServerToAttribute(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
-func (h attributesServiceHandler) removeKeyAccessServerFromAttribute(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req attributes.RemoveKeyAccessServerFromAttributeRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.RemoveKeyAccessServerFromAttribute(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
-func (h attributesServiceHandler) assignKeyAccessServerToValue(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req attributes.AssignKeyAccessServerToValueRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.AssignKeyAccessServerToValue(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
-func (h attributesServiceHandler) removeKeyAccessServerFromValue(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req attributes.RemoveKeyAccessServerFromValueRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.RemoveKeyAccessServerFromValue(ctx, &req)
 	if err != nil {
 		return err
 	}

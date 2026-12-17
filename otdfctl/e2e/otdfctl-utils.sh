@@ -13,8 +13,10 @@ delete_all_keys_in_kas() {
   run_otdfctl_key list --kas "$kas_id" --json
   assert_success
 
-  local key_ids=()
-  local keys_to_delete=$(echo "$output" | jq -c '.kas_keys[] | {id: .key.id, key_id: .key.key_id, kas_uri: .kas_uri}')
+  local excluded_kid="${2:-}" excluded_uri="${3:-}"
+  local keys_to_delete
+  keys_to_delete=$(echo "$output" | jq -c --arg kid "$excluded_kid" --arg uri "$excluded_uri" \
+    '.kas_keys[]? | select(.key.key_id != $kid or .kas_uri != $uri) | {id: .key.id, key_id: .key.key_id, kas_uri: .kas_uri}')
 
   if [ -z "$keys_to_delete" ]; then
     echo "No keys found to delete in KAS registry: $kas_id"

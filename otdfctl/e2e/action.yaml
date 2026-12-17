@@ -58,23 +58,37 @@ runs:
         # suite while other files still create unnamespaced policy fixtures.
         bats --tap e2e --filter-tags namespaced_policy_migration | tee e2e/bats-results.tap
 
-        # Then every file that encrypts without attributes, also on its own.
-        # Unattributed encrypts fall back to the platform base key, and
-        # key-base.bats sets one pointing at a KAS that does not resolve and
-        # cannot unset it afterwards -- a base key can be replaced but not
-        # cleared. Anything unattributed scheduled after that file produces an
-        # undecryptable TDF, so these have to run first rather than race for a
-        # slot. Running alone also keeps streaming.bats' 1 GiB peak-RSS case
-        # from measuring itself against three neighbours competing for the same
-        # memory.
+        # These tests assert there is initially no Base Key and cannot clear
+        # the key they set, so run them before seeding the local KAS key.
+        bats --tap e2e --filter-tags base_key_initial_state | tee -a e2e/bats-results.tap
+
+        # Import the same r1 pair used by the CI KAS static keyring
+        # (key_management is disabled). Public-key-only keys cannot be set as
+        # Base Key, so import it in local mode instead.
+        platform_dir="${PLATFORM_DIR:-../otdf-test-platform}"
+        kas_uri="http://localhost:8080/kas"
+        cli=(./otdfctl --host http://localhost:8080 --with-client-creds-file ./creds.json)
+        private_public=$(openssl pkey -in "$platform_dir/kas-private.pem" -pubout)
+        configured_public=$(openssl pkey -pubin -in "$platform_dir/kas-cert.pem" -pubout)
+        [[ -n "$private_public" && "$private_public" == "$configured_public" ]]
+        kas_id=$("${cli[@]}" policy kas-registry create --uri "$kas_uri" --json | jq -er '.id')
+        key_id=$("${cli[@]}" policy kas-registry key import --kas "$kas_id" --key-id r1 --algorithm rsa:2048 \
+          --wrapping-key-id ci-base-key --wrapping-key "$(openssl rand -hex 32)" \
+          --public-key-pem "$(base64 < "$platform_dir/kas-cert.pem" | tr -d '\n')" \
+          --private-key-pem "$(base64 < "$platform_dir/kas-private.pem" | tr -d '\n')" --json | jq -er '.key.id')
+        "${cli[@]}" policy kas-registry key base set --key "$key_id" --json | \
+          jq -e --arg uri "$kas_uri" --rawfile pem "$platform_dir/kas-cert.pem" \
+            '.new_base_key.kas_uri == $uri and .new_base_key.public_key.kid == "r1" and .new_base_key.public_key.pem == $pem' >/dev/null
+
+        # Run unattributed encryption separately, including the peak-RSS case.
         bats --tap e2e --filter-tags unattributed_encrypt | tee -a e2e/bats-results.tap
 
         if command -v parallel >/dev/null 2>&1; then
           echo "GNU parallel found, running remaining tests in parallel"
-          bats --tap e2e --filter-tags '!namespaced_policy_migration,!unattributed_encrypt' --jobs 4 --no-parallelize-within-files --no-tempdir-cleanup | tee -a e2e/bats-results.tap
+          bats --tap e2e --filter-tags '!namespaced_policy_migration,!base_key_initial_state,!unattributed_encrypt' --jobs 4 --no-parallelize-within-files --no-tempdir-cleanup | tee -a e2e/bats-results.tap
         else
           echo "GNU parallel not found, running remaining tests sequentially"
-          bats --tap e2e --filter-tags '!namespaced_policy_migration,!unattributed_encrypt' | tee -a e2e/bats-results.tap
+          bats --tap e2e --filter-tags '!namespaced_policy_migration,!base_key_initial_state,!unattributed_encrypt' | tee -a e2e/bats-results.tap
         fi
       env:
         # Define 'bats' install location in ubuntu

@@ -145,12 +145,12 @@ func (s *AttributeFqnSuite) TestGetAttributeByFqn_WithCasingNormalized() {
 	valueFixture := s.f.GetAttributeValueKey(fqnFixtureKey)
 	key := s.f.GetKasRegistryServerKeys("kas_key_1")
 
-	grant, err := s.db.PolicyClient.AssignPublicKeyToValue(s.ctx, &attributes.ValueKey{
+	mapping, err := s.db.PolicyClient.AssignPublicKeyToValue(s.ctx, &attributes.ValueKey{
 		KeyId:   key.ID,
 		ValueId: valueFixture.ID,
 	})
 	s.Require().NoError(err)
-	s.NotNil(grant)
+	s.NotNil(mapping)
 
 	attr, err := s.db.PolicyClient.GetAttributeByFqn(s.ctx, fullFqn)
 	s.Require().NoError(err)
@@ -168,11 +168,11 @@ func (s *AttributeFqnSuite) TestGetAttributeByFqn_WithCasingNormalized() {
 			s.Equal(valueFixture.Value, v.GetValue())
 			// the value should contain subject mappings
 			s.GreaterOrEqual(len(v.GetSubjectMappings()), 3)
-			// the value should contain the grant
-			s.GreaterOrEqual(len(v.GetGrants()), 1)
+			// The value should contain the mapped key.
+			s.GreaterOrEqual(len(v.GetKasKeys()), 1)
 			found := false
-			for _, g := range v.GetGrants() {
-				if g.GetId() == key.KeyAccessServerID {
+			for _, k := range v.GetKasKeys() {
+				if k.GetKasId() == key.KeyAccessServerID && k.GetPublicKey().GetKid() == key.KeyID {
 					found = true
 					break
 				}
@@ -431,21 +431,21 @@ func (s *AttributeFqnSuite) TestGetAttributeByFqn_WithKeysAssociatedAttributes_M
 	s.Require().NoError(err)
 }
 
-func (s *AttributeFqnSuite) TestGetAttributeByFqn_WithKeyAccessGrants_Definitions() {
+func (s *AttributeFqnSuite) TestGetAttributeByFqn_WithMultipleKeysOnDefinition() {
 	key := s.f.GetKasRegistryServerKeys("kas_key_1")
 	key2 := s.f.GetKasRegistryServerKeys("kas_key_2")
 	// create attribute under fixture namespace id
 	n := s.f.GetNamespaceKey("example.org")
 	a, err := s.db.PolicyClient.CreateAttribute(s.ctx, &attributes.CreateAttributeRequest{
 		NamespaceId: n.ID,
-		Name:        "attr_with_grants",
+		Name:        "attr_with_keys",
 		Rule:        policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_ANY_OF,
 		Values:      []string{"value1", "value2"},
 	})
 	s.Require().NoError(err)
 	s.NotNil(a)
 
-	// make a first grant association to the attribute definition
+	// Map the first key to the attribute definition
 	keyMapping, err := s.db.PolicyClient.AssignPublicKeyToAttribute(s.ctx, &attributes.AttributeKey{
 		KeyId:       key.ID,
 		AttributeId: a.GetId(),
@@ -461,59 +461,50 @@ func (s *AttributeFqnSuite) TestGetAttributeByFqn_WithKeyAccessGrants_Definition
 	s.NotNil(keyMapping2)
 
 	// get the attribute by the fqn of the attribute definition
-	got, err := s.db.PolicyClient.GetAttributeByFqn(s.ctx, "https://example.org/attr/attr_with_grants")
+	got, err := s.db.PolicyClient.GetAttributeByFqn(s.ctx, "https://example.org/attr/attr_with_keys")
 	s.Require().NoError(err)
 	s.NotNil(got)
 
-	// ensure the attribute has the grants
-	s.Len(got.GetGrants(), 1)
-	// Ensure we get 2 public keys because it's the same KAS
-	s.Len(got.GetGrants()[0].GetPublicKey().GetCached().GetKeys(), 2)
-	keyIDs := []string{key.KeyID, key2.KeyID}
-	s.Contains(keyIDs, got.GetGrants()[0].GetPublicKey().GetCached().GetKeys()[0].GetKid())
-	s.Contains(keyIDs, got.GetGrants()[0].GetPublicKey().GetCached().GetKeys()[1].GetKid())
-	grantIDs := []string{key.KeyAccessServerID, key2.KeyAccessServerID}
-	s.Contains(grantIDs, got.GetGrants()[0].GetId())
-	pemIsPresent := false
-
-	for _, g := range got.GetGrants() {
-		if g.GetId() == key2.KeyAccessServerID {
-			decodedPubKey, err := base64.StdEncoding.DecodeString(key2.PublicKeyCtx)
-			s.Require().NoError(err)
-			s.JSONEq(
-				strings.TrimRight(string(decodedPubKey), "\n"),
-				fmt.Sprintf("{\"pem\":\"%s\"}", base64.StdEncoding.EncodeToString([]byte(g.GetPublicKey().GetCached().GetKeys()[0].GetPem()))),
-			)
-			s.Equal(g.GetId(), key2.KeyAccessServerID)
-			pemIsPresent = true
-		}
+	// Both keys for the same KAS must be returned as distinct mappings.
+	s.Require().Len(got.GetKasKeys(), 2)
+	expectedKeys := make(map[string]*policy.KasKey)
+	for _, fixture := range []fixtures.FixtureDataKasRegistryKey{key, key2} {
+		kasKey, err := s.db.PolicyClient.GetKey(s.ctx, &kasregistry.GetKeyRequest_Id{Id: fixture.ID})
+		s.Require().NoError(err)
+		expectedKeys[fixture.KeyID] = kasKey
 	}
-	s.True(pemIsPresent)
+	for _, mappedKey := range got.GetKasKeys() {
+		expected, ok := expectedKeys[mappedKey.GetPublicKey().GetKid()]
+		s.Require().True(ok)
+		validateSimpleKasKey(&s.Suite, expected, mappedKey)
+		delete(expectedKeys, mappedKey.GetPublicKey().GetKid())
+	}
+	s.Empty(expectedKeys)
 
-	// get the attribute by the fqn of one of its values and ensure the grants are present on the definition
-	got, err = s.db.PolicyClient.GetAttributeByFqn(s.ctx, "https://example.org/attr/attr_with_grants/value/value1")
+	// get the attribute by the fqn of one of its values and ensure the keys are present on the definition
+	got, err = s.db.PolicyClient.GetAttributeByFqn(s.ctx, "https://example.org/attr/attr_with_keys/value/value1")
 	s.Require().NoError(err)
 	s.NotNil(got)
-	s.Len(got.GetGrants(), 1)
+	s.Len(got.GetKasKeys(), 2)
 
-	// assign a KAS to the value and make sure it is not granted to the definition
-	grant3, err := s.db.PolicyClient.AssignPublicKeyToValue(s.ctx, &attributes.ValueKey{
+	// Map a key to the value and ensure the definition mappings are unchanged.
+	mapping3, err := s.db.PolicyClient.AssignPublicKeyToValue(s.ctx, &attributes.ValueKey{
 		KeyId:   key.ID,
 		ValueId: got.GetValues()[0].GetId(),
 	})
-	s.NotNil(grant3)
+	s.NotNil(mapping3)
 	s.Require().NoError(err)
 
-	got, err = s.db.PolicyClient.GetAttributeByFqn(s.ctx, "https://example.org/attr/attr_with_grants/value/value1")
+	got, err = s.db.PolicyClient.GetAttributeByFqn(s.ctx, "https://example.org/attr/attr_with_keys/value/value1")
 	s.Require().NoError(err)
 	s.NotNil(got)
-	s.Len(got.GetGrants(), 1)
+	s.Len(got.GetKasKeys(), 2)
 }
 
-func (s *AttributeFqnSuite) TestGetAttributeByFqn_WithKeyAccessGrants_Values() {
+func (s *AttributeFqnSuite) TestGetAttributeByFqn_WithKeysOnValues() {
 	key := s.f.GetKasRegistryServerKeys("kas_key_1")
 	key2 := s.f.GetKasRegistryServerKeys("kas_key_2")
-	attrName := "attr_with_values_grants"
+	attrName := "attr_with_values_keys"
 	attrFqn := "https://example.org/attr/" + attrName
 	// create attribute under fixture namespace id
 	n := s.f.GetNamespaceKey("example.org")
@@ -528,14 +519,14 @@ func (s *AttributeFqnSuite) TestGetAttributeByFqn_WithKeyAccessGrants_Values() {
 	valueFirst := a.GetValues()[0]
 	valueSecond := a.GetValues()[1]
 
-	// get each by FQN and ensure no grants are present for definition or values
+	// get each by FQN and ensure no keys are present for definition or values
 	got, err := s.db.PolicyClient.GetAttributeByFqn(s.ctx, attrFqn)
 	s.Require().NoError(err)
 	s.NotNil(got)
-	s.Empty(got.GetGrants())
+	s.Empty(got.GetKasKeys())
 
 	for _, v := range got.GetValues() {
-		s.Empty(v.GetGrants())
+		s.Empty(v.GetKasKeys())
 	}
 
 	val1Fqn := fmt.Sprintf("%s/value/%s", attrFqn, valueFirst.GetValue())
@@ -544,65 +535,67 @@ func (s *AttributeFqnSuite) TestGetAttributeByFqn_WithKeyAccessGrants_Values() {
 	got, err = s.db.PolicyClient.GetAttributeByFqn(s.ctx, val1Fqn)
 	s.Require().NoError(err)
 	s.NotNil(got)
-	s.Empty(got.GetGrants())
-	s.Empty(got.GetValues()[0].GetGrants())
+	s.Empty(got.GetKasKeys())
+	s.Empty(got.GetValues()[0].GetKasKeys())
 
 	got, err = s.db.PolicyClient.GetAttributeByFqn(s.ctx, val2Fqn)
 	s.Require().NoError(err)
 	s.NotNil(got)
-	s.Empty(got.GetGrants())
-	s.Empty(got.GetValues()[0].GetGrants())
+	s.Empty(got.GetKasKeys())
+	s.Empty(got.GetValues()[0].GetKasKeys())
 
-	// make a grant association to the first value
-	grant, err := s.db.PolicyClient.AssignPublicKeyToValue(s.ctx, &attributes.ValueKey{
+	// Map a key to the first value
+	mapping, err := s.db.PolicyClient.AssignPublicKeyToValue(s.ctx, &attributes.ValueKey{
 		KeyId:   key.ID,
 		ValueId: valueFirst.GetId(),
 	})
 	s.Require().NoError(err)
-	s.NotNil(grant)
+	s.NotNil(mapping)
 
-	grant2, err := s.db.PolicyClient.AssignPublicKeyToValue(s.ctx, &attributes.ValueKey{
+	mapping2, err := s.db.PolicyClient.AssignPublicKeyToValue(s.ctx, &attributes.ValueKey{
 		KeyId:   key2.ID,
 		ValueId: valueSecond.GetId(),
 	})
 	s.Require().NoError(err)
-	s.NotNil(grant2)
+	s.NotNil(mapping2)
 
 	// get the attribute by the fqn of the attribute definition
 	got, err = s.db.PolicyClient.GetAttributeByFqn(s.ctx, attrFqn)
 	s.Require().NoError(err)
 	s.NotNil(got)
 
-	// ensure the attribute has no definition grants
-	s.Empty(got.GetGrants())
+	// ensure the attribute has no definition keys
+	s.Empty(got.GetKasKeys())
 
-	// get the attribute by the fqn of one of its values and ensure the grants are present
+	// get the attribute by the fqn of one of its values and ensure the keys are present
 	got, err = s.db.PolicyClient.GetAttributeByFqn(s.ctx, val1Fqn)
 	s.Require().NoError(err)
 	s.NotNil(got)
 	s.Len(got.GetValues(), 2)
-	s.Empty(got.GetGrants())
+	s.Empty(got.GetKasKeys())
 
 	for _, v := range got.GetValues() {
-		grants := v.GetGrants()
-		s.Require().Len(grants, 1)
-		firstGrant := grants[0]
+		keys := v.GetKasKeys()
+		s.Require().Len(keys, 1)
+		firstMapping := keys[0]
 		switch v.GetId() {
 		case valueFirst.GetId():
-			s.Equal(key.KeyAccessServerID, firstGrant.GetId())
+			s.Equal(key.KeyAccessServerID, firstMapping.GetKasId())
+			s.Equal(key.KeyID, firstMapping.GetPublicKey().GetKid())
 		case valueSecond.GetId():
-			s.Equal(key2.KeyAccessServerID, firstGrant.GetId())
+			s.Equal(key2.KeyAccessServerID, firstMapping.GetKasId())
+			s.Equal(key2.KeyID, firstMapping.GetPublicKey().GetKid())
 		default:
 			s.Fail("unexpected value", v)
 		}
 	}
 }
 
-func (s *AttributeFqnSuite) TestGetAttributeByFqn_WithKeyAccessGrants_DefAndValuesGrantsBoth() {
+func (s *AttributeFqnSuite) TestGetAttributeByFqn_WithKeysOnDefinitionAndValues() {
 	key := s.f.GetKasRegistryServerKeys("kas_key_1")
 	key2 := s.f.GetKasRegistryServerKeys("kas_key_2")
 	key3 := s.f.GetKasRegistryServerKeys("kas_key_3")
-	attrName := "def_and_vals_grants"
+	attrName := "def_and_vals_keys"
 	attrFqn := "https://example.org/attr/" + attrName
 	// create attribute under fixture namespace id
 	n := s.f.GetNamespaceKey("example.org")
@@ -617,14 +610,14 @@ func (s *AttributeFqnSuite) TestGetAttributeByFqn_WithKeyAccessGrants_DefAndValu
 	valueFirst := a.GetValues()[0]
 	valueSecond := a.GetValues()[1]
 
-	// get each by FQN and ensure no grants are present for definition or values
+	// get each by FQN and ensure no keys are present for definition or values
 	got, err := s.db.PolicyClient.GetAttributeByFqn(s.ctx, attrFqn)
 	s.Require().NoError(err)
 	s.NotNil(got)
-	s.Empty(got.GetGrants())
+	s.Empty(got.GetKasKeys())
 
 	for _, v := range got.GetValues() {
-		s.Empty(v.GetGrants())
+		s.Empty(v.GetKasKeys())
 	}
 
 	val1Fqn := fmt.Sprintf("%s/value/%s", attrFqn, valueFirst.GetValue())
@@ -633,69 +626,73 @@ func (s *AttributeFqnSuite) TestGetAttributeByFqn_WithKeyAccessGrants_DefAndValu
 	got, err = s.db.PolicyClient.GetAttributeByFqn(s.ctx, val1Fqn)
 	s.Require().NoError(err)
 	s.NotNil(got)
-	s.Empty(got.GetGrants())
-	s.Empty(got.GetValues()[0].GetGrants())
+	s.Empty(got.GetKasKeys())
+	s.Empty(got.GetValues()[0].GetKasKeys())
 
 	got, err = s.db.PolicyClient.GetAttributeByFqn(s.ctx, val2Fqn)
 	s.Require().NoError(err)
 	s.NotNil(got)
-	s.Empty(got.GetGrants())
-	s.Empty(got.GetValues()[0].GetGrants())
+	s.Empty(got.GetKasKeys())
+	s.Empty(got.GetValues()[0].GetKasKeys())
 
-	// make a grant association to the first value
-	grant, err := s.db.PolicyClient.AssignPublicKeyToValue(s.ctx, &attributes.ValueKey{
+	// Map a key to the first value
+	mapping, err := s.db.PolicyClient.AssignPublicKeyToValue(s.ctx, &attributes.ValueKey{
 		KeyId:   key.ID,
 		ValueId: valueFirst.GetId(),
 	})
 	s.Require().NoError(err)
-	s.NotNil(grant)
+	s.NotNil(mapping)
 
-	grant2, err := s.db.PolicyClient.AssignPublicKeyToValue(s.ctx, &attributes.ValueKey{
+	mapping2, err := s.db.PolicyClient.AssignPublicKeyToValue(s.ctx, &attributes.ValueKey{
 		KeyId:   key2.ID,
 		ValueId: valueSecond.GetId(),
 	})
 	s.Require().NoError(err)
-	s.NotNil(grant2)
+	s.NotNil(mapping2)
 
-	defGrant, err := s.db.PolicyClient.AssignPublicKeyToAttribute(s.ctx, &attributes.AttributeKey{
+	defMapping, err := s.db.PolicyClient.AssignPublicKeyToAttribute(s.ctx, &attributes.AttributeKey{
 		KeyId:       key3.ID,
 		AttributeId: a.GetId(),
 	})
 	s.Require().NoError(err)
-	s.NotNil(defGrant)
+	s.NotNil(defMapping)
 
 	// get the attribute by the fqn of the attribute definition
 	got, err = s.db.PolicyClient.GetAttributeByFqn(s.ctx, attrFqn)
 	s.Require().NoError(err)
 	s.NotNil(got)
 
-	// ensure the attribute has exactly one definition grant
-	s.Len(got.GetGrants(), 1)
-	s.Equal(key3.KeyAccessServerID, got.GetGrants()[0].GetId())
+	// ensure the attribute has exactly one definition mapping
+	s.Require().Len(got.GetKasKeys(), 1)
+	s.Equal(key3.KeyAccessServerID, got.GetKasKeys()[0].GetKasId())
+	s.Equal(key3.KeyID, got.GetKasKeys()[0].GetPublicKey().GetKid())
 
-	// get the attribute by the fqn of one of its values and ensure the grants are present
+	// get the attribute by the fqn of one of its values and ensure the keys are present
 	got, err = s.db.PolicyClient.GetAttributeByFqn(s.ctx, val1Fqn)
 	s.Require().NoError(err)
 	s.NotNil(got)
 	s.Len(got.GetValues(), 2)
-	s.Len(got.GetGrants(), 1)
-	s.Equal(key3.KeyAccessServerID, got.GetGrants()[0].GetId())
+	s.Require().Len(got.GetKasKeys(), 1)
+	s.Equal(key3.KeyAccessServerID, got.GetKasKeys()[0].GetKasId())
+	s.Equal(key3.KeyID, got.GetKasKeys()[0].GetPublicKey().GetKid())
 
 	for _, v := range got.GetValues() {
 		switch v.GetId() {
 		case valueFirst.GetId():
-			s.Require().Len(v.GetGrants(), 1)
-			s.Equal(key.KeyAccessServerID, v.GetGrants()[0].GetId())
+			s.Require().Len(v.GetKasKeys(), 1)
+			s.Equal(key.KeyAccessServerID, v.GetKasKeys()[0].GetKasId())
+			s.Equal(key.KeyID, v.GetKasKeys()[0].GetPublicKey().GetKid())
 		case valueSecond.GetId():
-			s.Require().Len(v.GetGrants(), 1)
-			s.Equal(key2.KeyAccessServerID, v.GetGrants()[0].GetId())
+			s.Require().Len(v.GetKasKeys(), 1)
+			s.Equal(key2.KeyAccessServerID, v.GetKasKeys()[0].GetKasId())
+			s.Equal(key2.KeyID, v.GetKasKeys()[0].GetPublicKey().GetKid())
 		default:
 			s.Fail("unexpected value", v)
 		}
 	}
 }
 
-func (s *AttributeFqnSuite) TestGetAttributeByFqn_WithKeyAccessGrants_NamespaceGrants() {
+func (s *AttributeFqnSuite) TestGetAttributeByFqn_WithKeysOnNamespace() {
 	key := s.f.GetKasRegistryServerKeys("kas_key_1")
 	// create a new namespace
 	ns, err := s.db.PolicyClient.CreateNamespace(s.ctx, &namespaces.CreateNamespaceRequest{
@@ -714,29 +711,30 @@ func (s *AttributeFqnSuite) TestGetAttributeByFqn_WithKeyAccessGrants_NamespaceG
 	s.Require().NoError(err)
 	s.NotNil(attr)
 
-	// make a grant association to the namespace
-	grant, err := s.db.PolicyClient.AssignPublicKeyToNamespace(s.ctx, &namespaces.NamespaceKey{
+	// Map a key to the namespace
+	mapping, err := s.db.PolicyClient.AssignPublicKeyToNamespace(s.ctx, &namespaces.NamespaceKey{
 		KeyId:       key.ID,
 		NamespaceId: ns.GetId(),
 	})
 	s.Require().NoError(err)
-	s.NotNil(grant)
+	s.NotNil(mapping)
 
 	// get the attribute by the fqn of the attribute definition
 	got, err := s.db.PolicyClient.GetAttributeByFqn(s.ctx, "https://test_fqn_namespace.net/attr/test_attr")
 	s.Require().NoError(err)
 	s.NotNil(got)
 
-	// ensure the namespace has the grants
+	// ensure the namespace has the keys
 	gotNs := got.GetNamespace()
-	grants := gotNs.GetGrants()
-	s.Len(grants, 1)
-	s.Equal(key.KeyAccessServerID, grants[0].GetId())
+	keys := gotNs.GetKasKeys()
+	s.Require().Len(keys, 1)
+	s.Equal(key.KeyAccessServerID, keys[0].GetKasId())
+	s.Equal(key.KeyID, keys[0].GetPublicKey().GetKid())
 }
 
 // for all the big tests set up:
 // attribute name is "test_attr", values are "value1" and "value2"
-// kas uris granted to each are "https://testing_granted_<ns | attr | val1 | val1>.com/<ns>/kas",
+// kas URIs mapped to each are "https://testing_mapped_<ns | attr | val | val2>.com/<ns>/kas".
 type KasAssociations struct {
 	kasID   string
 	uri     string
@@ -798,8 +796,8 @@ func (s *AttributeFqnSuite) TestGetAttributeByFqn_AllIndividualFqnsSetOnResults(
 	s.Equal(got.GetValues()[1].GetFqn(), setup.attrFqn+"/value/value2")
 }
 
-func (s *AttributeFqnSuite) TestGetAttributeByFqn_WithKeyAccessGrants_ProperOnAllObjects() {
-	ns := "test_all_grants_all_fqns.gov"
+func (s *AttributeFqnSuite) TestGetAttributeByFqn_WithKeysOnAllObjects() {
+	ns := "test_all_keys_all_fqns.gov"
 	setup := s.bigTestSetup(ns)
 
 	got, err := s.db.PolicyClient.GetAttributeByFqn(s.ctx, setup.attrFqn)
@@ -808,33 +806,33 @@ func (s *AttributeFqnSuite) TestGetAttributeByFqn_WithKeyAccessGrants_ProperOnAl
 
 	// Note: see setup for the kas uri schema
 
-	// ensure the namespace has the grants
-	s.Len(got.GetNamespace().GetGrants(), 1)
-	nsGrant := got.GetNamespace().GetGrants()[0]
-	s.Equal(setup.kasAssociations[got.GetNamespace().GetId()].kasID, nsGrant.GetId())
-	s.Equal(fmt.Sprintf("https://testing_granted_ns.com/%s/kas", ns), nsGrant.GetUri())
+	// ensure the namespace has the keys
+	s.Require().Len(got.GetNamespace().GetKasKeys(), 1)
+	nsMapping := got.GetNamespace().GetKasKeys()[0]
+	s.Equal(setup.kasAssociations[got.GetNamespace().GetId()].kasID, nsMapping.GetKasId())
+	s.Equal(fmt.Sprintf("https://testing_mapped_ns.com/%s/kas", ns), nsMapping.GetKasUri())
 
-	// ensure the attribute has the grants
-	s.Len(got.GetGrants(), 1)
-	attrGrant := got.GetGrants()[0]
-	s.Equal(setup.kasAssociations[got.GetId()].kasID, attrGrant.GetId())
-	s.Equal(fmt.Sprintf("https://testing_granted_attr.com/%s/kas", ns), attrGrant.GetUri())
+	// ensure the attribute has the keys
+	s.Require().Len(got.GetKasKeys(), 1)
+	attrMapping := got.GetKasKeys()[0]
+	s.Equal(setup.kasAssociations[got.GetId()].kasID, attrMapping.GetKasId())
+	s.Equal(fmt.Sprintf("https://testing_mapped_attr.com/%s/kas", ns), attrMapping.GetKasUri())
 
-	// ensure the first value has the grants
+	// ensure the first value has the keys
 	val1 := got.GetValues()[0]
-	s.Len(val1.GetGrants(), 1)
-	val1Grant := val1.GetGrants()[0]
-	s.Equal(setup.kasAssociations[val1.GetId()].kasID, val1Grant.GetId())
-	s.Equal(fmt.Sprintf("https://testing_granted_val.com/%s/kas", ns), val1Grant.GetUri())
+	s.Require().Len(val1.GetKasKeys(), 1)
+	val1Mapping := val1.GetKasKeys()[0]
+	s.Equal(setup.kasAssociations[val1.GetId()].kasID, val1Mapping.GetKasId())
+	s.Equal(fmt.Sprintf("https://testing_mapped_val.com/%s/kas", ns), val1Mapping.GetKasUri())
 
-	// ensure the second value has the grants
+	// ensure the second value has the keys
 	val2 := got.GetValues()[1]
-	s.Len(val2.GetGrants(), 1)
-	val2Grant := val2.GetGrants()[0]
-	s.Equal(setup.kasAssociations[val2.GetId()].kasID, val2Grant.GetId())
-	s.Equal(fmt.Sprintf("https://testing_granted_val2.com/%s/kas", ns), val2Grant.GetUri())
+	s.Require().Len(val2.GetKasKeys(), 1)
+	val2Mapping := val2.GetKasKeys()[0]
+	s.Equal(setup.kasAssociations[val2.GetId()].kasID, val2Mapping.GetKasId())
+	s.Equal(fmt.Sprintf("https://testing_mapped_val2.com/%s/kas", ns), val2Mapping.GetKasUri())
 
-	// remove grants from all objects
+	// remove keys from all objects
 	_, err = s.db.PolicyClient.RemovePublicKeyFromNamespace(s.ctx, &namespaces.NamespaceKey{
 		KeyId:       setup.kasAssociations[got.GetNamespace().GetId()].keyUUID,
 		NamespaceId: got.GetNamespace().GetId(),
@@ -859,14 +857,14 @@ func (s *AttributeFqnSuite) TestGetAttributeByFqn_WithKeyAccessGrants_ProperOnAl
 	})
 	s.Require().NoError(err)
 
-	// ensure the grants are removed from all objects
+	// ensure the keys are removed from all objects
 	got, err = s.db.PolicyClient.GetAttributeByFqn(s.ctx, setup.attrFqn)
 	s.Require().NoError(err)
 	s.NotNil(got)
-	s.Empty(got.GetNamespace().GetGrants())
-	s.Empty(got.GetGrants())
-	s.Empty(got.GetValues()[0].GetGrants())
-	s.Empty(got.GetValues()[1].GetGrants())
+	s.Empty(got.GetNamespace().GetKasKeys())
+	s.Empty(got.GetKasKeys())
+	s.Empty(got.GetValues()[0].GetKasKeys())
+	s.Empty(got.GetValues()[1].GetKasKeys())
 }
 
 func (s *AttributeFqnSuite) TestGetAttributeByFqn_SubjectMappingsOnAllValues() {
@@ -1825,95 +1823,6 @@ func (s *AttributeFqnSuite) TestGetAttributeByValueFqns_KAS_Keys_Returned() {
 	}
 }
 
-func (s *AttributeFqnSuite) Test_GrantsAreReturned() {
-	// Create New Namespace
-	ns, err := s.db.PolicyClient.CreateNamespace(s.ctx, &namespaces.CreateNamespaceRequest{Name: "grants.com"})
-	s.Require().NoError(err)
-	s.NotNil(ns)
-
-	// Create Attribute
-	attr, err := s.db.PolicyClient.CreateAttribute(s.ctx, &attributes.CreateAttributeRequest{
-		Name:        "grants",
-		NamespaceId: ns.GetId(),
-		Rule:        policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_ANY_OF,
-		Values:      []string{"value1", "value2"},
-	})
-	s.Require().NoError(err)
-	s.NotNil(attr)
-
-	// Create Kas Registry
-	kas, err := s.db.PolicyClient.CreateKeyAccessServer(s.ctx, &kasregistry.CreateKeyAccessServerRequest{
-		Uri: "https://grants.com/kas",
-		PublicKey: &policy.PublicKey{
-			PublicKey: &policy.PublicKey_Remote{
-				Remote: "https://grants.com/kas/public_key",
-			},
-		},
-	})
-	s.Require().NoError(err)
-	s.NotNil(kas)
-
-	// Create NS Grant
-	// use Pgx.Exec because INSERT is only for testing and should not be part of PolicyDBClient
-	nsGrant, err := s.db.PolicyClient.Pgx.Exec(s.ctx,
-		`INSERT INTO attribute_namespace_key_access_grants (namespace_id, key_access_server_id) VALUES ($1, $2)`,
-		ns.GetId(), kas.GetId())
-	s.Require().NoError(err)
-	s.NotNil(nsGrant.RowsAffected())
-
-	// Create Attribute Grant
-	// use Pgx.Exec because INSERT is only for testing and should not be part of PolicyDBClient
-	attrGrant, err := s.db.PolicyClient.Pgx.Exec(s.ctx,
-		`INSERT INTO attribute_definition_key_access_grants (attribute_definition_id, key_access_server_id) VALUES ($1, $2)`,
-		attr.GetId(), kas.GetId())
-	s.Require().NoError(err)
-	s.NotNil(attrGrant.RowsAffected())
-
-	// Create Value Grant
-	// use Pgx.Exec because INSERT is only for testing and should not be part of PolicyDBClient
-	valueGrant, err := s.db.PolicyClient.Pgx.Exec(s.ctx,
-		`INSERT INTO attribute_value_key_access_grants (attribute_value_id, key_access_server_id) VALUES ($1, $2)`,
-		attr.GetValues()[0].GetId(), kas.GetId())
-	s.Require().NoError(err)
-	s.NotNil(valueGrant.RowsAffected())
-
-	// Get Namespace check for grant
-	nsGet, err := s.db.PolicyClient.GetNamespace(s.ctx, ns.GetId())
-	s.Require().NoError(err)
-	s.NotNil(nsGet)
-	s.Len(nsGet.GetGrants(), 1)
-	s.Equal(ns.GetId(), nsGet.GetId())
-	s.Equal(kas.GetId(), nsGet.GetGrants()[0].GetId())
-
-	// Get Attribute
-	attrGet, err := s.db.PolicyClient.GetAttribute(s.ctx, attr.GetId())
-	s.Require().NoError(err)
-	s.NotNil(attrGet)
-	s.Len(attrGet.GetGrants(), 1)
-	s.Equal(attr.GetId(), attrGet.GetId())
-	s.Equal(kas.GetId(), attrGet.GetGrants()[0].GetId())
-
-	// Get Value
-	valueGet, err := s.db.PolicyClient.GetAttributeValue(s.ctx, attr.GetValues()[0].GetId())
-	s.Require().NoError(err)
-	s.NotNil(valueGet)
-	s.Len(valueGet.GetGrants(), 1)
-	s.Equal(attr.GetValues()[0].GetId(), valueGet.GetId())
-	s.Equal(kas.GetId(), valueGet.GetGrants()[0].GetId())
-
-	// GetAttributeByFQN Values
-	fqn := fqnBuilder(ns.GetName(), attr.GetName(), attr.GetValues()[0].GetValue())
-	v, err := s.db.PolicyClient.GetAttributesByValueFqns(s.ctx, &attributes.GetAttributeValuesByFqnsRequest{
-		Fqns: []string{fqn},
-	})
-	s.Require().NoError(err)
-	s.NotNil(v)
-	s.Len(v, 1)
-	s.Len(v[fqn].GetAttribute().GetNamespace().GetGrants(), 1)
-	s.Len(v[fqn].GetAttribute().GetGrants(), 1)
-	s.Len(v[fqn].GetValue().GetGrants(), 1)
-}
-
 func validateSimpleKasKey(s *suite.Suite, expected *policy.KasKey, actual *policy.SimpleKasKey) {
 	s.Equal(expected.GetKey().GetKeyId(), actual.GetPublicKey().GetKid())
 	s.Equal(expected.GetKasUri(), actual.GetKasUri())
@@ -1952,10 +1861,10 @@ func (s *AttributeFqnSuite) bigTestSetup(namespaceName string) bigSetup {
 	val1 := attr.GetValues()[0]
 	val2 := attr.GetValues()[1]
 
-	nsKasURI := fmt.Sprintf("https://testing_granted_ns.com/%s/kas", namespaceName)
-	attrKasURI := fmt.Sprintf("https://testing_granted_attr.com/%s/kas", namespaceName)
-	val1KasURI := fmt.Sprintf("https://testing_granted_val.com/%s/kas", namespaceName)
-	val2KasURI := fmt.Sprintf("https://testing_granted_val2.com/%s/kas", namespaceName)
+	nsKasURI := fmt.Sprintf("https://testing_mapped_ns.com/%s/kas", namespaceName)
+	attrKasURI := fmt.Sprintf("https://testing_mapped_attr.com/%s/kas", namespaceName)
+	val1KasURI := fmt.Sprintf("https://testing_mapped_val.com/%s/kas", namespaceName)
+	val2KasURI := fmt.Sprintf("https://testing_mapped_val2.com/%s/kas", namespaceName)
 
 	kasAssociations := map[string]*KasAssociations{}
 	// create new KASes
@@ -2001,37 +1910,37 @@ func (s *AttributeFqnSuite) bigTestSetup(namespaceName string) bigSetup {
 		}
 	}
 
-	// make a grant association to the namespace
-	nsGrant, err := s.db.PolicyClient.AssignPublicKeyToNamespace(s.ctx, &namespaces.NamespaceKey{
+	// map a key to the namespace
+	nsMapping, err := s.db.PolicyClient.AssignPublicKeyToNamespace(s.ctx, &namespaces.NamespaceKey{
 		KeyId:       kasAssociations[ns.GetId()].keyUUID,
 		NamespaceId: ns.GetId(),
 	})
 	s.Require().NoError(err)
-	s.NotNil(nsGrant)
+	s.NotNil(nsMapping)
 
-	// make a grant association to the attribute definition
-	attrGrant, err := s.db.PolicyClient.AssignPublicKeyToAttribute(s.ctx, &attributes.AttributeKey{
+	// map a key to the attribute definition
+	attrMapping, err := s.db.PolicyClient.AssignPublicKeyToAttribute(s.ctx, &attributes.AttributeKey{
 		KeyId:       kasAssociations[attr.GetId()].keyUUID,
 		AttributeId: attr.GetId(),
 	})
 	s.Require().NoError(err)
-	s.NotNil(attrGrant)
+	s.NotNil(attrMapping)
 
-	// make a grant association to the first value
-	val1Grant, err := s.db.PolicyClient.AssignPublicKeyToValue(s.ctx, &attributes.ValueKey{
+	// map a key to the first value
+	val1Mapping, err := s.db.PolicyClient.AssignPublicKeyToValue(s.ctx, &attributes.ValueKey{
 		KeyId:   kasAssociations[val1.GetId()].keyUUID,
 		ValueId: val1.GetId(),
 	})
 	s.Require().NoError(err)
-	s.NotNil(val1Grant)
+	s.NotNil(val1Mapping)
 
-	// make a grant association to the second value
-	val2Grant, err := s.db.PolicyClient.AssignPublicKeyToValue(s.ctx, &attributes.ValueKey{
+	// map a key to the second value
+	val2Mapping, err := s.db.PolicyClient.AssignPublicKeyToValue(s.ctx, &attributes.ValueKey{
 		KeyId:   kasAssociations[val2.GetId()].keyUUID,
 		ValueId: val2.GetId(),
 	})
 	s.Require().NoError(err)
-	s.NotNil(val2Grant)
+	s.NotNil(val2Mapping)
 
 	actionRead := s.f.GetStandardAction(policydb.ActionRead.String())
 	actionCreate := s.f.GetStandardAction(policydb.ActionCreate.String())

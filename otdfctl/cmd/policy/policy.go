@@ -139,6 +139,5 @@ func InitCommands() {
 	initKeyManagementProviderCommands()
 	initKASRegistryCommands()
 	initKASKeysCommands()
-	initKASGrantsCommands()
 	initBaseKeysCommands()
 }

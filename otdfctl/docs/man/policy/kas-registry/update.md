@@ -32,9 +32,8 @@ command:
 
 Update the `uri`, `metadata`, or key material (remote/cached) for a KAS registered to the platform.
 
-If resource data has been TDFd utilizing key splits from the registered KAS, deletion from
-the registry (and therefore any associated grants) may prevent decryption depending on the
-type of grants and relevant key splits.
+If resource data has been TDFd utilizing key splits from the registered KAS, updating its
+registration or key material may prevent decryption depending on the associated key mappings and key splits.
 
 Make sure you know what you are doing.
 

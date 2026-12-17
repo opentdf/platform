@@ -39,6 +39,7 @@ func TestDecryptBytes_RejectsPayloadOverSizeLimit(t *testing.T) {
 
 	var ciphertext bytes.Buffer
 	_, err := sdk.CreateTDF(&ciphertext, bytes.NewReader(plaintext), func(tdfConfig *TDFConfig) error {
+		tdfConfig.autoconfigure = false
 		tdfConfig.kasInfoList = []KASInfo{{
 			URL:       "example.com",
 			PublicKey: mockRSAPublicKey1,

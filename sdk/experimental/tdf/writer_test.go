@@ -884,21 +884,7 @@ func createTestAttributeWithRule(fqn, kasURL, kid string, rule policy.AttributeR
 	}
 
 	if kasURL != "" {
-		value.Grants = []*policy.KeyAccessServer{
-			{
-				Uri: kasURL,
-				KasKeys: []*policy.SimpleKasKey{
-					{
-						KasUri: kasURL,
-						PublicKey: &policy.SimpleKasPublicKey{
-							Algorithm: policy.Algorithm_ALGORITHM_RSA_2048,
-							Kid:       kid,
-							Pem:       mockRSAPublicKey1,
-						},
-					},
-				},
-			},
-		}
+		value.KasKeys = []*policy.SimpleKasKey{{KasUri: kasURL, PublicKey: &policy.SimpleKasPublicKey{Algorithm: policy.Algorithm_ALGORITHM_RSA_2048, Kid: kid, Pem: mockRSAPublicKey1}}}
 	}
 
 	return value
@@ -907,10 +893,9 @@ func createTestAttributeWithRule(fqn, kasURL, kid string, rule policy.AttributeR
 func createTestAttributeWithAlgorithm(t *testing.T, fqn, kasURL, kid string, alg policy.Algorithm, pem string) *policy.Value {
 	t.Helper()
 	value := createTestAttribute(fqn, kasURL, kid)
-	require.NotEmpty(t, value.GetGrants(), "createTestAttribute returned no grants")
-	require.NotEmpty(t, value.GetGrants()[0].GetKasKeys(), "createTestAttribute returned no kas keys")
-	value.GetGrants()[0].GetKasKeys()[0].PublicKey.Algorithm = alg
-	value.GetGrants()[0].GetKasKeys()[0].PublicKey.Pem = pem
+	require.NotEmpty(t, value.GetKasKeys(), "createTestAttribute returned no kas keys")
+	value.GetKasKeys()[0].PublicKey.Algorithm = alg
+	value.GetKasKeys()[0].PublicKey.Pem = pem
 	return value
 }
 

@@ -212,6 +212,8 @@ func WithInitialAttributes(values []*policy.Value) Option[*WriterConfig] {
 //
 // This default KAS is used by Finalize() if no default KAS is provided via
 // Finalize options. Finalize-specified default KAS always takes precedence.
+// The Writer does not discover a Base Key. Obtain it separately, for example
+// with SDK.GetBaseKey, and pass it as the default KAS.
 func WithDefaultKASForWriter(kas *policy.SimpleKasKey) Option[*WriterConfig] {
 	return func(c *WriterConfig) {
 		c.initialDefaultKAS = kas
@@ -324,8 +326,9 @@ func WithSegments(indices []int) Option[*WriterFinalizeConfig] {
 
 // WithDefaultKAS sets the default Key Access Server for attribute resolution.
 //
-// The KAS is used when attributes don't specify their own key access servers.
-// This simplifies configuration when all attributes use the same KAS instance.
+// The KAS is used when attributes have no mapped keys. The Writer does not
+// discover a Base Key: obtain it separately, for example with SDK.GetBaseKey,
+// and pass it here as the default KAS.
 //
 // The provided KAS configuration includes:
 //   - URI: The KAS endpoint URL
@@ -369,7 +372,7 @@ func WithDefaultKAS(kas *policy.SimpleKasKey) Option[*WriterFinalizeConfig] {
 //	attributes := []*policy.Value{
 //		{
 //			Fqn: "https://company.com/attr/classification/value/secret",
-//			Grants: []*policy.KeyAccessServer{kasConfig},
+//			KasKeys: []*policy.SimpleKasKey{kasKey},
 //		},
 //	}
 //	result, err := writer.Finalize(ctx, WithAttributeValues(attributes))

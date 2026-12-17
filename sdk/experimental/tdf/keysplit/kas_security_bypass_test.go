@@ -614,9 +614,7 @@ func TestComplexBooleanKASInteractions(t *testing.T) {
 				// Value with specific grant should take precedence
 				v := createMockValue("https://example.com/attr/Department/value/Engineering", kasUk, "r1", policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_ANY_OF)
 				// Add attribute-level grant that should be overridden
-				v.Attribute.Grants = []*policy.KeyAccessServer{
-					{Uri: kasUs},
-				}
+				v.Attribute.KasKeys = []*policy.SimpleKasKey{testMappedKey(kasUs, "r1")}
 				return v
 			}(),
 			createMockValue("https://example.com/attr/Project/value/Alpha", kasCa, "r2", policy.AttributeRuleTypeEnum_ATTRIBUTE_RULE_TYPE_ENUM_ANY_OF),

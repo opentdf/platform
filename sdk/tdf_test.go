@@ -460,7 +460,8 @@ func (s *TDFSuite) SetupSuite() {
 
 func (s *TDFSuite) SetupTest() {
 	s.sdk.clear()
-	s.fakeWellKnown = createWellKnown(nil)
+	baseKey := createTestBaseKeyMap(&s.Suite, policy.Algorithm_ALGORITHM_RSA_2048, defaultKID, mockRSAPublicKey1, s.kasTestURLLookup["https://a.kas/"])
+	s.fakeWellKnown = createWellKnown(baseKey)
 }
 
 func TestTDF(t *testing.T) {
@@ -618,7 +619,14 @@ func (s *TDFSuite) Test_SimpleTDF() {
 					s.Require().NoError(err)
 				}(fileWriter)
 
-				tdfObj, err := s.sdk.CreateTDF(fileWriter, bufReader, config.tdfOptions...)
+				// These cases exercise explicitly selected wrapping algorithms and
+				// PublicKey lookups rather than automatic Base Key selection.
+				configured, err := newTDFConfig(config.tdfOptions...)
+				s.Require().NoError(err)
+				s.Require().Len(configured.kasInfoList, 1)
+				opts := append([]TDFOption{}, config.tdfOptions...)
+				opts = append(opts, withSplitPlan(keySplitStep{KAS: configured.kasInfoList[0].URL}))
+				tdfObj, err := s.sdk.CreateTDF(fileWriter, bufReader, opts...)
 
 				s.Require().NoError(err)
 				expected := expectedTdfSize
@@ -2295,7 +2303,7 @@ func (s *TDFSuite) Test_KeyRotation() {
 				_ = os.Remove(tdf2Name)
 			}()
 
-			tdo := s.testEncrypt(s.sdk, []TDFOption{WithKasInformation(kasInfoList...)}, plainTextFileName, tdfFileName, test)
+			tdo := s.testEncrypt(s.sdk, []TDFOption{WithKasInformation(kasInfoList...), withSplitPlan(keySplitStep{KAS: kasInfoList[0].URL})}, plainTextFileName, tdfFileName, test)
 			s.Equal(defaultKID, tdo.manifest.EncryptionInformation.KeyAccessObjs[0].KID)
 
 			defer rotateKey(&s.kases[0], "r2", mockRSAPrivateKey2, mockRSAPublicKey2)()
@@ -2304,7 +2312,7 @@ func (s *TDFSuite) Test_KeyRotation() {
 			kasInfoList[0].PublicKey = ""
 			kasInfoList[0].KID = ""
 			s.sdk.clear()
-			tdo2 := s.testEncrypt(s.sdk, []TDFOption{WithKasInformation(kasInfoList...)}, tdf2Name, tdfFileName, test)
+			tdo2 := s.testEncrypt(s.sdk, []TDFOption{WithKasInformation(kasInfoList...), withSplitPlan(keySplitStep{KAS: kasInfoList[0].URL})}, tdf2Name, tdfFileName, test)
 			s.Equal("r2", tdo2.manifest.EncryptionInformation.KeyAccessObjs[0].KID)
 
 			defer rotateKey(&s.kases[0], "r3", mockRSAPrivateKey3, mockRSAPublicKey3)()
@@ -3203,9 +3211,6 @@ func (f *FakeAttributes) GetAttributeValuesByFqns(_ context.Context, in *connect
 			return nil, status.New(codes.InvalidArgument, fmt.Sprintf("invalid attribute fqn [%s]", fqn)).Err()
 		}
 		v := mockValueFor(av)
-		for i := range v.GetGrants() {
-			v.Grants[i].Uri = f.s.kasTestURLLookup[v.GetGrants()[i].GetUri()]
-		}
 		for i := range v.GetKasKeys() {
 			v.KasKeys[i].KasUri = f.s.kasTestURLLookup[v.GetKasKeys()[i].GetKasUri()]
 		}
@@ -3215,6 +3220,23 @@ func (f *FakeAttributes) GetAttributeValuesByFqns(_ context.Context, in *connect
 		}
 	}
 	return connect.NewResponse(&attributespb.GetAttributeValuesByFqnsResponse{FqnAttributeValues: r}), nil
+}
+
+func (f *FakeAttributes) GetKeyMappingsByFqns(_ context.Context, in *connect.Request[attributespb.GetKeyMappingsByFqnsRequest]) (*connect.Response[attributespb.GetKeyMappingsByFqnsResponse], error) {
+	mappings := make(map[string]*attributespb.GetKeyMappingsByFqnsResponse_AttributeKeyMapping)
+	for _, raw := range in.Msg.GetFqns() {
+		fqn, err := NewAttributeValueFQN(raw)
+		if err != nil {
+			return nil, err
+		}
+		value := mockValueFor(fqn)
+		keys := effectiveMockKasKeys(value, value.GetAttribute())
+		for _, key := range keys {
+			key.KasUri = f.s.kasTestURLLookup[key.GetKasUri()]
+		}
+		mappings[fqn.key] = &attributespb.GetKeyMappingsByFqnsResponse_AttributeKeyMapping{Rule: value.GetAttribute().GetRule(), Keys: keys}
+	}
+	return connect.NewResponse(&attributespb.GetKeyMappingsByFqnsResponse{FqnKeyMappings: mappings}), nil
 }
 
 type FakeKASRegistry struct {

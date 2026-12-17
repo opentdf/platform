@@ -11,15 +11,9 @@
 # attribute FQN and a KAS allowlist that excludes the platform, neither of which
 # requires policy fixtures.
 #
-# The unattributed_encrypt tag is load-bearing, and is shared with
-# encrypt-decrypt.bats. Encrypting with no attributes falls back to the platform
-# base key, and key-base.bats sets one pointing at
-# https://test-kas-for-base-keys.com, which does not resolve. It cannot put
-# things back: a base key can be replaced but not cleared, so its teardown
-# leaves the platform unable to decrypt anything unattributed for the rest of
-# the run. The tag lets action.yaml run every file that encrypts without
-# attributes ahead of the parallel batch rather than racing key-base.bats for a
-# slot. That is a workaround, not a fix -- the leak is worth closing on its own.
+# CI runs the Base Key tests first, then seeds a reachable local Base Key.
+# The unattributed_encrypt tag runs this file separately from the parallel
+# batch, including its peak-memory case.
 
 setup_file() {
   export HOST=http://localhost:8080

@@ -23,6 +23,20 @@ On Linux, persistent profiles require an available, unlocked Secret Service keyr
 
 Load up the platform (see its [README](https://github.com/opentdf/platform?tab=readme-ov-file#run) for instructions).
 
+## Migrate from KAS grants
+
+The `policy kas-grants` commands have been removed. Register a KAS key and use
+`policy namespaces key assign`, `policy attributes key assign`, or
+`policy attributes values key assign` to map its key UUID to policy. Use
+`policy kas-registry key list-mappings` to inspect mappings.
+
+Automatic encryption uses mapped keys or, when none are mapped or no attributes
+are supplied, the platform Base Key. Configure it with
+`policy kas-registry key base set --key <key-id> --kas <kas>`; without a mapping
+or Base Key, encryption fails. `--kas-url-path` does not select the KAS for
+automatic encryption, and `--wrapping-key-algorithm` does not override the
+algorithm of a mapped key or Base Key.
+
 ## Development
 
 ### CLI
@@ -74,6 +88,7 @@ prerequisites are met:
   - Follow bats-core advice [here](https://github.com/bats-core/homebrew-bats-core?tab=readme-ov-file#homebrew-bats-core)
 - The platform is running and provisioned with basic keycloak clients/users
   - See the [platform README](https://github.com/opentdf/platform) for instructions
+- Tests that encrypt without attributes require a Base Key for a reachable KAS.
 
 To run the tests you can either run `make test-bats` or execute specific test suites with `bats e2e/<test>.bats`.
 

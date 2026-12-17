@@ -434,32 +434,6 @@ components:
         - CONDITION_BOOLEAN_TYPE_ENUM_UNSPECIFIED
         - CONDITION_BOOLEAN_TYPE_ENUM_AND
         - CONDITION_BOOLEAN_TYPE_ENUM_OR
-    policy.KasPublicKeyAlgEnum:
-      type: string
-      title: KasPublicKeyAlgEnum
-      enum:
-        - KAS_PUBLIC_KEY_ALG_ENUM_UNSPECIFIED
-        - KAS_PUBLIC_KEY_ALG_ENUM_RSA_2048
-        - KAS_PUBLIC_KEY_ALG_ENUM_RSA_4096
-        - KAS_PUBLIC_KEY_ALG_ENUM_EC_SECP256R1
-        - KAS_PUBLIC_KEY_ALG_ENUM_EC_SECP384R1
-        - KAS_PUBLIC_KEY_ALG_ENUM_EC_SECP521R1
-        - KAS_PUBLIC_KEY_ALG_ENUM_HPQT_XWING
-        - KAS_PUBLIC_KEY_ALG_ENUM_HPQT_SECP256R1_MLKEM768
-        - KAS_PUBLIC_KEY_ALG_ENUM_HPQT_SECP384R1_MLKEM1024
-        - KAS_PUBLIC_KEY_ALG_ENUM_MLKEM_768
-        - KAS_PUBLIC_KEY_ALG_ENUM_MLKEM_1024
-    policy.SourceType:
-      type: string
-      title: SourceType
-      enum:
-        - SOURCE_TYPE_UNSPECIFIED
-        - SOURCE_TYPE_INTERNAL
-        - SOURCE_TYPE_EXTERNAL
-      description: |-
-        Describes whether this kas is managed by the organization or if they imported
-         the kas information from an external party. These two modes are necessary in order
-         to encrypt a tdf dek with an external parties kas public key.
     policy.SubjectMappingOperatorEnum:
       type: string
       title: SubjectMappingOperatorEnum
@@ -688,12 +662,6 @@ components:
           items:
             $ref: '#/components/schemas/policy.Value'
           title: values
-        grants:
-          type: array
-          items:
-            $ref: '#/components/schemas/policy.KeyAccessServer'
-          title: grants
-          description: Deprecated KAS grants for the attribute. Use kas_keys instead.
         fqn:
           type: string
           title: fqn
@@ -772,92 +740,6 @@ components:
         - booleanOperator
       additionalProperties: false
       description: A collection of Conditions evaluated by the boolean_operator provided
-    policy.KasPublicKey:
-      type: object
-      properties:
-        pem:
-          type: string
-          title: pem
-          maxLength: 8192
-          minLength: 1
-          description: x509 ASN.1 content in PEM envelope, usually
-        kid:
-          type: string
-          title: kid
-          maxLength: 32
-          minLength: 1
-          description: A unique string identifier for this key
-        alg:
-          not:
-            enum:
-              - 0
-          title: alg
-          description: |-
-            A known algorithm type with any additional parameters encoded.
-             To start, these may be `rsa:2048` for RSA-based wrapping and
-             `ec:secp256r1` for EC-based wrapping, but more formats may be added as needed.
-          $ref: '#/components/schemas/policy.KasPublicKeyAlgEnum'
-      title: KasPublicKey
-      additionalProperties: false
-      description: |-
-        Deprecated
-         A KAS public key and some associated metadata for further identifcation
-    policy.KasPublicKeySet:
-      type: object
-      properties:
-        keys:
-          type: array
-          items:
-            $ref: '#/components/schemas/policy.KasPublicKey'
-          title: keys
-      title: KasPublicKeySet
-      additionalProperties: false
-      description: |-
-        Deprecated
-         A list of known KAS public keys
-    policy.KeyAccessServer:
-      type: object
-      properties:
-        id:
-          type: string
-          title: id
-        uri:
-          type: string
-          title: uri
-          description: |+
-            Address of a KAS instance
-            URI must be a valid URL (e.g., 'https://demo.com/') followed by additional segments. Each segment must start and end with an alphanumeric character, can contain hyphens, alphanumeric characters, and slashes.:
-            ```
-            this.matches('^https?://[a-zA-Z0-9]([a-zA-Z0-9\\-]{0,61}[a-zA-Z0-9])?(\\.[a-zA-Z0-9]([a-zA-Z0-9\\-]{0,61}[a-zA-Z0-9])?)*(:[0-9]+)?(/.*)?$')
-            ```
-
-        publicKey:
-          title: public_key
-          description: 'Deprecated: KAS can have multiple key pairs'
-          $ref: '#/components/schemas/policy.PublicKey'
-        sourceType:
-          title: source_type
-          description: 'The source of the KAS: (INTERNAL, EXTERNAL)'
-          $ref: '#/components/schemas/policy.SourceType'
-        kasKeys:
-          type: array
-          items:
-            $ref: '#/components/schemas/policy.SimpleKasKey'
-          title: kas_keys
-          description: Kas keys associated with this KAS
-        name:
-          type: string
-          title: name
-          description: |-
-            Optional
-             Unique name of the KAS instance
-        metadata:
-          title: metadata
-          description: Common metadata
-          $ref: '#/components/schemas/common.Metadata'
-      title: KeyAccessServer
-      additionalProperties: false
-      description: Key Access Server Registry
     policy.Namespace:
       type: object
       properties:
@@ -881,12 +763,6 @@ components:
         metadata:
           title: metadata
           $ref: '#/components/schemas/common.Metadata'
-        grants:
-          type: array
-          items:
-            $ref: '#/components/schemas/policy.KeyAccessServer'
-          title: grants
-          description: Deprecated KAS grants for the namespace. Use kas_keys instead.
         kasKeys:
           type: array
           items:
@@ -1025,34 +901,6 @@ components:
           minLength: 1
       title: PolicyEnforcementPoint
       additionalProperties: false
-    policy.PublicKey:
-      type: object
-      oneOf:
-        - properties:
-            cached:
-              title: cached
-              description: public key with additional information. Current preferred version
-              $ref: '#/components/schemas/policy.KasPublicKeySet'
-          title: cached
-          required:
-            - cached
-        - properties:
-            remote:
-              type: string
-              title: remote
-              description: |+
-                kas public key url - optional since can also be retrieved via public key
-                URI must be a valid URL (e.g., 'https://demo.com/') followed by additional segments. Each segment must start and end with an alphanumeric character, can contain hyphens, alphanumeric characters, and slashes.:
-                ```
-                this.matches('^https://[a-zA-Z0-9]([a-zA-Z0-9\\-]{0,61}[a-zA-Z0-9])?(\\.[a-zA-Z0-9]([a-zA-Z0-9\\-]{0,61}[a-zA-Z0-9])?)*(/.*)?$')
-                ```
-
-          title: remote
-          required:
-            - remote
-      title: PublicKey
-      additionalProperties: false
-      description: Deprecated
     policy.RequestContext:
       type: object
       properties:
@@ -1252,12 +1100,6 @@ components:
         value:
           type: string
           title: value
-        grants:
-          type: array
-          items:
-            $ref: '#/components/schemas/policy.KeyAccessServer'
-          title: grants
-          description: Deprecated KAS grants for the value. Use kas_keys instead.
         fqn:
           type: string
           title: fqn

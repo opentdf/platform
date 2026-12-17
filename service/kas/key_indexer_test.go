@@ -39,10 +39,6 @@ func (m *MockKeyAccessServerRegistryClient) DeleteKeyAccessServer(context.Contex
 	return nil, errors.New("not implemented")
 }
 
-func (m *MockKeyAccessServerRegistryClient) ListKeyAccessServerGrants(context.Context, *kasregistry.ListKeyAccessServerGrantsRequest) (*kasregistry.ListKeyAccessServerGrantsResponse, error) { //nolint:staticcheck // Compatibility test for deprecated RPC.
-	return nil, errors.New("not implemented")
-}
-
 func (m *MockKeyAccessServerRegistryClient) CreateKey(context.Context, *kasregistry.CreateKeyRequest) (*kasregistry.CreateKeyResponse, error) {
 	return nil, errors.New("not implemented")
 }

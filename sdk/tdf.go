@@ -170,22 +170,6 @@ func (s SDK) CreateTDF(writer io.Writer, reader io.Reader, opts ...TDFOption) (*
 	return s.CreateTDFContext(context.Background(), writer, reader, opts...)
 }
 
-func (s SDK) defaultKases(c *TDFConfig) []string {
-	allk := make([]string, 0, len(c.kasInfoList))
-	defk := make([]string, 0)
-	for _, k := range c.kasInfoList {
-		if k.Default {
-			defk = append(defk, k.URL)
-		} else if len(defk) == 0 {
-			allk = append(allk, k.URL)
-		}
-	}
-	if len(defk) == 0 {
-		return allk
-	}
-	return defk
-}
-
 func uuidSplitIDGenerator() string {
 	return uuid.New().String()
 }
@@ -471,33 +455,9 @@ func (tdfConfig *TDFConfig) initKAOTemplate(ctx context.Context, s SDK) error {
 		return errors.New("cannot set autoconfigure and splitPlan or kaoTemplate")
 	}
 
-	// * Get base key before autoconfigure to condition off of.
 	if tdfConfig.autoconfigure {
-		g, err := s.newGranter(ctx, tdfConfig)
-		if err != nil {
+		if err := tdfConfig.configureAutomaticTemplate(ctx, s); err != nil {
 			return err
-		}
-
-		switch g.typ {
-		case mappedFound:
-			tdfConfig.kaoTemplate, err = g.resolveTemplate(ctx, string(tdfConfig.preferredKeyWrapAlg), uuidSplitIDGenerator)
-		case grantsFound:
-			tdfConfig.kaoTemplate = nil
-			tdfConfig.splitPlan, err = g.plan(make([]string, 0), uuidSplitIDGenerator)
-		case noKeysFound:
-			var baseKey *policy.SimpleKasKey
-			baseKey, err = s.GetBaseKey(ctx)
-			if err == nil {
-				err = populateKasInfoFromBaseKey(baseKey, tdfConfig)
-			} else {
-				s.Logger().Debug("cannot getting base key, falling back to default kas", slog.Any("error", err))
-				dk := s.defaultKases(tdfConfig)
-				tdfConfig.kaoTemplate = nil
-				tdfConfig.splitPlan, err = g.plan(dk, uuidSplitIDGenerator)
-			}
-		}
-		if err != nil {
-			return fmt.Errorf("failed generate plan: %w", err)
 		}
 	}
 
@@ -545,6 +505,27 @@ func (tdfConfig *TDFConfig) initKAOTemplate(ctx context.Context, s SDK) error {
 	return nil
 }
 
+func (tdfConfig *TDFConfig) configureAutomaticTemplate(ctx context.Context, s SDK) error {
+	g, err := s.newGranter(ctx, tdfConfig)
+	if err != nil {
+		return err
+	}
+	if g.typ == mappedFound {
+		tdfConfig.kaoTemplate, err = g.resolveTemplate(ctx, string(tdfConfig.preferredKeyWrapAlg), uuidSplitIDGenerator)
+	} else {
+		var baseKey *policy.SimpleKasKey
+		baseKey, err = s.GetBaseKey(ctx)
+		if err != nil {
+			return fmt.Errorf("no mapped KAS keys found and Base Key unavailable; configure a key mapping or Base Key, or disable autoconfiguration and provide KAS information: %w", err)
+		}
+		err = populateKasInfoFromBaseKey(baseKey, tdfConfig)
+	}
+	if err != nil {
+		return fmt.Errorf("failed to generate plan: %w", err)
+	}
+	return nil
+}
+
 func (s SDK) newGranter(ctx context.Context, tdfConfig *TDFConfig) (granter, error) {
 	var g granter
 	var err error
@@ -556,7 +537,6 @@ func (s SDK) newGranter(ctx context.Context, tdfConfig *TDFConfig) (granter, err
 	if err != nil {
 		return g, err
 	}
-	g.keyInfoFetcher = s
 	return g, nil
 }
 
@@ -1737,8 +1717,11 @@ func isLessThanSemver(version, target string) (bool, error) {
 }
 
 func populateKasInfoFromBaseKey(key *policy.SimpleKasKey, tdfConfig *TDFConfig) error {
-	if key == nil {
-		return errors.New("populateKasInfoFromBaseKey failed: key is nil")
+	if key == nil || key.GetKasUri() == "" || key.GetPublicKey().GetKid() == "" || key.GetPublicKey().GetPem() == "" {
+		return errors.New("invalid Base Key: configure a KAS URI, key ID, and public key")
+	}
+	if _, err := newKASResourceLocator(key.GetKasUri()); err != nil {
+		return fmt.Errorf("invalid Base Key KAS URI: %w", err)
 	}
 
 	algoString, err := formatAlg(key.GetPublicKey().GetAlgorithm())

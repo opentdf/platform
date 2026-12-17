@@ -10,8 +10,6 @@ import (
 	"sort"
 	"strings"
 
-	"connectrpc.com/connect"
-
 	"github.com/opentdf/platform/lib/ocrypto"
 	"github.com/opentdf/platform/protocol/go/policy"
 	"github.com/opentdf/platform/protocol/go/policy/attributes"
@@ -207,39 +205,24 @@ type granter struct {
 	// The data attributes (tags) that this granter is responsible for.
 	tags []AttributeValueFQN
 
-	// Older map of attribute values to associated KASes. Replaced by mapTable.
-	grantTable map[string]*keyAccessGrant
+	// Attribute definitions supply rule information for split planning.
+	attributes map[string]*policy.Attribute
 
 	// Map from attribute values to KAS and key identifier.
 	mapTable map[string][]*ResourceLocator
 
-	// The types of grants or mapped keys found.
+	// Whether mapped keys were found.
 	typ grantType
 
 	// The key cache to store KAS keys.
 	keyCache *rlKeyCache
-
-	// Key lookup for keys without a KID.
-	keyInfoFetcher KASKeyFetcher
-}
-
-type keyAccessGrant struct {
-	attr  *policy.Attribute
-	kases []string
-}
-
-func (r *granter) addGrant(fqn AttributeValueFQN, kas string, attr *policy.Attribute) {
-	if _, ok := r.grantTable[fqn.key]; ok {
-		r.grantTable[fqn.key].kases = append(r.grantTable[fqn.key].kases, kas)
-	} else {
-		r.grantTable[fqn.key] = &keyAccessGrant{attr, []string{kas}}
-	}
 }
 
 func (r *granter) addMappedKey(fqn AttributeValueFQN, sk *policy.SimpleKasKey) error {
 	key := sk.GetPublicKey()
 	if key == nil || key.GetKid() == "" || key.GetPem() == "" {
-		r.logger.Debug("invalid cached key in policy service",
+		r.logger.Debug(
+			"invalid cached key in policy service",
 			slog.String("kas", sk.GetKasUri()),
 			slog.Any("value", fqn),
 		)
@@ -254,9 +237,10 @@ func (r *granter) addMappedKey(fqn AttributeValueFQN, sk *policy.SimpleKasKey) e
 		r.mapTable[fqn.key] = rls
 	}
 
-	rl, err := NewResourceLocator(sk.GetKasUri())
+	rl, err := newKASResourceLocator(sk.GetKasUri())
 	if err != nil {
-		r.logger.Debug("invalid KAS URL in policy service",
+		r.logger.Debug(
+			"invalid KAS URL in policy service",
 			slog.String("kas", sk.GetKasUri()),
 			slog.Any("value", fqn),
 			slog.Any("error", err),
@@ -264,7 +248,8 @@ func (r *granter) addMappedKey(fqn AttributeValueFQN, sk *policy.SimpleKasKey) e
 		return fmt.Errorf("invalid KAS URL in policy service associated with [%s]: %w", fqn, err)
 	}
 	rl.identifier = key.GetKid()
-	r.logger.Debug("added mapped key",
+	r.logger.Debug(
+		"added mapped key",
 		slog.Any("fqn", fqn),
 		slog.String("kas", sk.GetKasUri()),
 		slog.String("kid", key.GetKid()),
@@ -276,269 +261,58 @@ func (r *granter) addMappedKey(fqn AttributeValueFQN, sk *policy.SimpleKasKey) e
 	return nil
 }
 
-func convertAlgEnum2Simple(a policy.KasPublicKeyAlgEnum) policy.Algorithm {
-	switch a {
-	case policy.KasPublicKeyAlgEnum_KAS_PUBLIC_KEY_ALG_ENUM_EC_SECP256R1:
-		return policy.Algorithm_ALGORITHM_EC_P256
-	case policy.KasPublicKeyAlgEnum_KAS_PUBLIC_KEY_ALG_ENUM_EC_SECP384R1:
-		return policy.Algorithm_ALGORITHM_EC_P384
-	case policy.KasPublicKeyAlgEnum_KAS_PUBLIC_KEY_ALG_ENUM_EC_SECP521R1:
-		return policy.Algorithm_ALGORITHM_EC_P521
-	case policy.KasPublicKeyAlgEnum_KAS_PUBLIC_KEY_ALG_ENUM_RSA_2048:
-		return policy.Algorithm_ALGORITHM_RSA_2048
-	case policy.KasPublicKeyAlgEnum_KAS_PUBLIC_KEY_ALG_ENUM_RSA_4096:
-		return policy.Algorithm_ALGORITHM_RSA_4096
-	case policy.KasPublicKeyAlgEnum_KAS_PUBLIC_KEY_ALG_ENUM_HPQT_XWING:
-		return policy.Algorithm_ALGORITHM_HPQT_XWING
-	case policy.KasPublicKeyAlgEnum_KAS_PUBLIC_KEY_ALG_ENUM_HPQT_SECP256R1_MLKEM768:
-		return policy.Algorithm_ALGORITHM_HPQT_SECP256R1_MLKEM768
-	case policy.KasPublicKeyAlgEnum_KAS_PUBLIC_KEY_ALG_ENUM_HPQT_SECP384R1_MLKEM1024:
-		return policy.Algorithm_ALGORITHM_HPQT_SECP384R1_MLKEM1024
-	case policy.KasPublicKeyAlgEnum_KAS_PUBLIC_KEY_ALG_ENUM_MLKEM_768:
-		return policy.Algorithm_ALGORITHM_MLKEM_768
-	case policy.KasPublicKeyAlgEnum_KAS_PUBLIC_KEY_ALG_ENUM_MLKEM_1024:
-		return policy.Algorithm_ALGORITHM_MLKEM_1024
-	case policy.KasPublicKeyAlgEnum_KAS_PUBLIC_KEY_ALG_ENUM_UNSPECIFIED:
-		return policy.Algorithm_ALGORITHM_UNSPECIFIED
-	default:
-		return policy.Algorithm_ALGORITHM_UNSPECIFIED
+// newKASResourceLocator also requires an actual host; NewResourceLocator accepts
+// scheme-only strings, which would otherwise disappear during split reduction.
+func newKASResourceLocator(endpoint string) (*ResourceLocator, error) {
+	rl, err := NewResourceLocator(endpoint)
+	if err != nil {
+		return nil, err
 	}
+	parsed, err := url.Parse(endpoint)
+	if err != nil {
+		return nil, fmt.Errorf("invalid KAS endpoint: %w", err)
+	}
+	if parsed.Hostname() == "" {
+		return nil, errors.New("KAS endpoint must have a host")
+	}
+	return rl, nil
 }
 
 type grantType int
 
 const (
-	noKeysFound grantType = iota // No keys found
-	grantsFound                  // Only grants found
-	mappedFound                  // Only mapped keys found
+	noKeysFound grantType = iota
+	mappedFound
 )
 
-type grantableObject interface {
-	GetGrants() []*policy.KeyAccessServer
-	GetKasKeys() []*policy.SimpleKasKey
-}
-
-// addAllGrants adds all grants from a list of KASes to the granter.
-// It returns an enum value indicating what types of keys were found.
-func (r *granter) addAllGrants(fqn AttributeValueFQN, ag grantableObject, attr *policy.Attribute) grantType {
-	result := noKeysFound
-
-	// Check for mapped keys
-	for _, k := range ag.GetKasKeys() {
-		if k == nil || k.GetKasUri() == "" {
-			r.logger.Debug("invalid KAS key in policy service",
-				slog.Any("simple_kas_key", k),
-				slog.Any("value", fqn),
-			)
-			continue
-		}
-		kasURI := k.GetKasUri()
-		r.typ = mappedFound
-		result = r.typ
-		err := r.addMappedKey(fqn, k)
-		if err != nil {
-			r.logger.Debug("failed to add mapped key",
-				slog.Any("fqn", fqn),
-				slog.String("kas", kasURI),
-				slog.Any("error", err),
-			)
-		}
-		if _, present := r.grantTable[fqn.key]; !present {
-			r.grantTable[fqn.key] = &keyAccessGrant{attr, []string{kasURI}}
-		} else {
-			r.grantTable[fqn.key].kases = append(r.grantTable[fqn.key].kases, kasURI)
-		}
-	}
-	if result != noKeysFound {
-		return result
-	}
-
-	for _, g := range ag.GetGrants() {
-		if g != nil && g.GetUri() != "" { //nolint:nestif // Simplify after grant removal
-			kasURI := g.GetUri()
-			r.typ = grantsFound
-			result = grantsFound
-			r.addGrant(fqn, kasURI, attr)
-			if len(g.GetKasKeys()) != 0 {
-				for _, k := range g.GetKasKeys() {
-					err := r.addMappedKey(fqn, k)
-					if err != nil {
-						r.logger.Warn("failed to add mapped key",
-							slog.Any("fqn", fqn),
-							slog.String("kas", kasURI),
-							slog.Any("error", err),
-						)
-					}
-				}
-				continue
-			}
-			ks := g.GetPublicKey().GetCached().GetKeys()
-			if len(ks) == 0 {
-				r.logger.Debug("no cached key in policy service",
-					slog.String("kas", kasURI),
-					slog.Any("value", fqn),
-				)
-				continue
-			}
-			for _, k := range ks {
-				if k.GetKid() == "" || k.GetPem() == "" {
-					r.logger.Debug("invalid cached key in policy service",
-						slog.String("kas", kasURI),
-						slog.Any("value", fqn),
-						slog.Any("key", k),
-					)
-					continue
-				}
-				sk := &policy.SimpleKasKey{
-					KasUri: kasURI,
-					PublicKey: &policy.SimpleKasPublicKey{
-						Algorithm: convertAlgEnum2Simple(k.GetAlg()),
-						Pem:       k.GetPem(),
-						Kid:       k.GetKid(),
-					},
-					KasId: g.GetId(),
-				}
-				err := r.addMappedKey(fqn, sk)
-				if err != nil {
-					r.logger.Warn("failed to add mapped key",
-						slog.Any("fqn", fqn),
-						slog.String("kas", kasURI),
-						slog.Any("error", err),
-					)
-				}
-			}
-		}
-	}
-	if result == noKeysFound {
-		if _, present := r.grantTable[fqn.key]; !present {
-			r.grantTable[fqn.key] = &keyAccessGrant{attr, []string{}}
-		}
-	}
-	return result
-}
-
-func (r granter) byAttribute(fqn AttributeValueFQN) *keyAccessGrant {
-	return r.grantTable[fqn.key]
-}
-
-// Gets a list of directory of KAS grants for a list of attribute FQNs.
-//
-// Resolution uses GetKeyMappingsByFqns, which returns the effective mapped KAS
-// keys per value (value > definition > namespace precedence, resolved
-// server-side). Values that resolve to no mapped keys (e.g. configured only with
-// legacy KAS grants) fall back to GetAttributeValuesByFqns so their grants still
-// resolve.
+// newGranterFromService resolves effective mapped keys for each requested value.
 func newGranterFromService(ctx context.Context, logger *slog.Logger, keyCache *kasKeyCache, as sdkconnect.AttributesServiceClient, fqns ...AttributeValueFQN) (granter, error) {
 	fqnsStr := make([]string, len(fqns))
 	for i, v := range fqns {
 		fqnsStr[i] = v.String()
 	}
-
-	grants := granter{
+	g := granter{
 		logger:     logger,
 		tags:       fqns,
-		grantTable: make(map[string]*keyAccessGrant),
+		attributes: make(map[string]*policy.Attribute),
 		keyCache:   &rlKeyCache{c: make(map[ResourceLocator]*policy.SimpleKasKey)},
 	}
-
 	km, err := as.GetKeyMappingsByFqns(ctx, &attributes.GetKeyMappingsByFqnsRequest{Fqns: fqnsStr})
 	if err != nil {
-		// Older platforms do not expose GetKeyMappingsByFqns; fall back to the full
-		// attribute lookup for all values.
-		if connect.CodeOf(err) == connect.CodeUnimplemented {
-			if e := grants.addGrantsFromAttributeValues(ctx, logger, keyCache, as, fqnsStr); e != nil {
-				return granter{}, e
-			}
-			return grants, nil
-		}
-		return granter{}, err
+		return granter{}, fmt.Errorf("failed to resolve attribute key mappings: %w", err)
 	}
-
-	// Iterate the requested FQNs (not the response map) so a value the server
-	// omits still falls back rather than being silently dropped. The response is
-	// keyed by normalized FQN, and the protobuf getters are nil-safe, so an absent
-	// or nil entry yields empty keys and resolves via the fallback below.
-	mappings := km.GetFqnKeyMappings()
-	var fallback []string
 	for _, fqn := range fqns {
-		m := mappings[fqn.key]
-		keys := m.GetKeys()
-		if len(keys) == 0 {
-			// No mapped keys (legacy-grant-only, unconfigured, or omitted); resolve
-			// via the full attribute lookup below.
-			fallback = append(fallback, fqn.key)
-			continue
-		}
-		// Only the rule and FQN are read downstream (constructAttributeBoolean /
-		// ruleToOperator), so a minimal attribute is sufficient.
-		attr := &policy.Attribute{Fqn: fqn.Prefix().String(), Rule: m.GetRule()}
-		for _, sk := range keys {
-			if err := grants.addMappedKey(fqn, sk); err != nil {
-				logger.Warn("failed to add mapped key",
-					slog.Any("fqn", fqn),
-					slog.String("kas", sk.GetKasUri()),
-					slog.Any("error", err),
-				)
-				continue
+		m := km.GetFqnKeyMappings()[fqn.key]
+		g.attributes[fqn.key] = &policy.Attribute{Fqn: fqn.Prefix().String(), Rule: m.GetRule()}
+		for _, key := range m.GetKeys() {
+			if err := g.addMappedKey(fqn, key); err != nil {
+				return granter{}, err
 			}
-			grants.typ = mappedFound
-			if _, present := grants.grantTable[fqn.key]; !present {
-				grants.grantTable[fqn.key] = &keyAccessGrant{attr, []string{sk.GetKasUri()}}
-			} else {
-				grants.grantTable[fqn.key].kases = append(grants.grantTable[fqn.key].kases, sk.GetKasUri())
-			}
-			// Populate the SDK key cache for wrapping (addMappedKey already filled
-			// the granter's rlKeyCache).
-			storeKeysToCache(logger, nil, []*policy.SimpleKasKey{sk}, keyCache, nil)
+			g.typ = mappedFound
+			storeKeysToCache([]*policy.SimpleKasKey{key}, keyCache)
 		}
 	}
-
-	if len(fallback) > 0 {
-		if err := grants.addGrantsFromAttributeValues(ctx, logger, keyCache, as, fallback); err != nil {
-			return granter{}, err
-		}
-	}
-
-	return grants, nil
-}
-
-// addGrantsFromAttributeValues resolves grants for the given value FQNs via the
-// full GetAttributeValuesByFqns lookup (value > definition > namespace), used as
-// the fallback for values with no mapped keys.
-func (r *granter) addGrantsFromAttributeValues(ctx context.Context, logger *slog.Logger, keyCache *kasKeyCache, as sdkconnect.AttributesServiceClient, fqns []string) error {
-	av, err := as.GetAttributeValuesByFqns(ctx, &attributes.GetAttributeValuesByFqnsRequest{Fqns: fqns})
-	if err != nil {
-		return err
-	}
-	for fqnstr, pair := range av.GetFqnAttributeValues() {
-		fqn, err := NewAttributeValueFQN(fqnstr)
-		if err != nil {
-			return err
-		}
-		def := pair.GetAttribute()
-
-		if def != nil {
-			storeKeysToCache(logger, def.GetGrants(), def.GetKasKeys(), keyCache, r.keyCache)
-		}
-		v := pair.GetValue()
-		gType := noKeysFound
-		if v != nil {
-			gType = r.addAllGrants(fqn, v, def)
-			storeKeysToCache(logger, v.GetGrants(), v.GetKasKeys(), keyCache, r.keyCache)
-		}
-
-		// If no more specific grant was found, then add the value grants
-		if gType == noKeysFound && def != nil {
-			gType = r.addAllGrants(fqn, def, def)
-			storeKeysToCache(logger, def.GetGrants(), def.GetKasKeys(), keyCache, r.keyCache)
-		}
-		if gType == noKeysFound && def.GetNamespace() != nil {
-			r.addAllGrants(fqn, def.GetNamespace(), def)
-			storeKeysToCache(logger, def.GetNamespace().GetGrants(), def.GetNamespace().GetKasKeys(), keyCache, r.keyCache)
-		}
-	}
-
-	return nil
+	return g, nil
 }
 
 func algProto2String(e policy.KasPublicKeyAlgEnum) string {
@@ -569,113 +343,56 @@ func algProto2String(e policy.KasPublicKeyAlgEnum) string {
 	return ""
 }
 
-func storeKeysToCache(logger *slog.Logger, kases []*policy.KeyAccessServer, keys []*policy.SimpleKasKey, c *kasKeyCache, kc *rlKeyCache) {
-	for _, kas := range kases {
-		keys := kas.GetPublicKey().GetCached().GetKeys()
-		if len(keys) == 0 {
-			logger.Debug("no cached key in policy service", slog.String("kas", kas.GetUri()))
-			continue
-		}
-		for _, ki := range keys {
-			c.store(KASInfo{
-				URL:       kas.GetUri(),
-				KID:       ki.GetKid(),
-				Algorithm: algProto2String(ki.GetAlg()),
-				PublicKey: ki.GetPem(),
-			})
-
-			// Store in rlKeyCache if sufficient information is available
-			// (KID and PEM must not be empty)
-			if kc != nil && ki.GetKid() != "" && ki.GetPem() != "" {
-				rl, err := NewResourceLocator(kas.GetUri())
-				if err != nil {
-					logger.Debug("failed to create ResourceLocator",
-						slog.String("kas", kas.GetUri()),
-						slog.Any("error", err),
-					)
-					continue
-				}
-				rl.identifier = ki.GetKid()
-				kc.c[*rl] = &policy.SimpleKasKey{
-					KasUri: kas.GetUri(),
-					PublicKey: &policy.SimpleKasPublicKey{
-						Algorithm: convertAlgEnum2Simple(ki.GetAlg()),
-						Pem:       ki.GetPem(),
-						Kid:       ki.GetKid(),
-					},
-					KasId: kas.GetId(),
-				}
-			}
-		}
-	}
+func storeKeysToCache(keys []*policy.SimpleKasKey, c *kasKeyCache) {
 	for _, key := range keys {
 		alg, err := formatAlg(key.GetPublicKey().GetAlgorithm())
 		if err != nil {
 			continue
 		}
-		c.store(KASInfo{
-			URL:       key.GetKasUri(),
-			KID:       key.GetPublicKey().GetKid(),
-			Algorithm: alg,
-			PublicKey: key.GetPublicKey().GetPem(),
-		})
-
-		// Store in rlKeyCache if provided
-		if kc != nil && key.GetPublicKey().GetKid() != "" && key.GetPublicKey().GetPem() != "" {
-			rl, err := NewResourceLocator(key.GetKasUri())
-			if err != nil {
-				logger.Debug("failed to create ResourceLocator",
-					slog.String("kas", key.GetKasUri()),
-					slog.Any("error", err),
-				)
-				continue
-			}
-			rl.identifier = key.GetPublicKey().GetKid()
-			kc.c[*rl] = key
-		}
+		c.store(KASInfo{URL: key.GetKasUri(), KID: key.GetPublicKey().GetKid(), Algorithm: alg, PublicKey: key.GetPublicKey().GetPem()})
 	}
 }
 
-// Given a policy (list of data attributes or tags),
-// get a set of grants from attribute values to KASes.
-// Unlike `newGranterFromService`, this works offline.
+// newGranterFromAttributes resolves mapped keys offline using value, definition,
+// then namespace precedence.
 func newGranterFromAttributes(logger *slog.Logger, keyCache *kasKeyCache, attrs ...*policy.Value) (granter, error) {
-	grants := granter{
+	g := granter{
 		logger:     logger,
-		grantTable: make(map[string]*keyAccessGrant),
-		mapTable:   make(map[string][]*ResourceLocator),
+		attributes: make(map[string]*policy.Attribute),
 		tags:       make([]AttributeValueFQN, len(attrs)),
 		keyCache:   &rlKeyCache{c: make(map[ResourceLocator]*policy.SimpleKasKey)},
 	}
 	for i, v := range attrs {
 		fqn, err := NewAttributeValueFQN(v.GetFqn())
 		if err != nil {
-			return grants, err
+			return granter{}, err
 		}
-		grants.tags[i] = fqn
+		g.tags[i] = fqn
 		def := v.GetAttribute()
 		if def == nil {
 			return granter{}, fmt.Errorf("no associated definition with value [%s]", fqn)
 		}
-		namespace := def.GetNamespace()
-		if namespace == nil {
+		ns := def.GetNamespace()
+		if ns == nil {
 			return granter{}, fmt.Errorf("no associated namespace with definition [%s] from value [%s]", def.GetFqn(), fqn)
 		}
-
-		if grants.addAllGrants(fqn, v, def) != noKeysFound {
-			storeKeysToCache(logger, v.GetGrants(), v.GetKasKeys(), keyCache, grants.keyCache)
-			continue
+		g.attributes[fqn.key] = def
+		keys := v.GetKasKeys()
+		if len(keys) == 0 {
+			keys = def.GetKasKeys()
 		}
-		// If no more specific grant was found, then add the attr grants
-		if grants.addAllGrants(fqn, def, def) != noKeysFound {
-			storeKeysToCache(logger, def.GetGrants(), def.GetKasKeys(), keyCache, grants.keyCache)
-			continue
+		if len(keys) == 0 {
+			keys = ns.GetKasKeys()
 		}
-		grants.addAllGrants(fqn, namespace, def)
-		storeKeysToCache(logger, namespace.GetGrants(), namespace.GetKasKeys(), keyCache, grants.keyCache)
+		for _, key := range keys {
+			if err := g.addMappedKey(fqn, key); err != nil {
+				return granter{}, err
+			}
+			g.typ = mappedFound
+			storeKeysToCache([]*policy.SimpleKasKey{key}, keyCache)
+		}
 	}
-
-	return grants, nil
+	return g, nil
 }
 
 type singleAttributeClause struct {
@@ -716,49 +433,9 @@ func (e attributeBooleanExpression) String() string {
 	return sb.String()
 }
 
-func (r granter) plan(defaultKas []string, genSplitID func() string) ([]keySplitStep, error) {
+func (r granter) resolveTemplate(_ context.Context, _ string, genSplitID func() string) ([]kaoTpl, error) {
 	b := r.constructAttributeBoolean()
-	k, err := r.insertKeysForAttribute(*b)
-	if err != nil {
-		return nil, err
-	}
-
-	k = k.reduce()
-	l := k.Len()
-	if l == 0 {
-		// default behavior: split key across all default kases
-		switch len(defaultKas) {
-		case 0:
-			return nil, errors.New("no default KAS specified; required for grantless plans")
-		case 1:
-			return []keySplitStep{{KAS: defaultKas[0]}}, nil
-		default:
-			p := make([]keySplitStep, 0, len(defaultKas))
-			for _, kas := range defaultKas {
-				p = append(p, keySplitStep{KAS: kas, SplitID: genSplitID()})
-			}
-			return p, nil
-		}
-	}
-	p := make([]keySplitStep, 0, l)
-	for _, v := range k.values {
-		splitID := ""
-		if l > 1 {
-			splitID = genSplitID()
-		}
-		for _, o := range v.values {
-			p = append(p, keySplitStep{KAS: o.KASURI(), SplitID: splitID})
-		}
-	}
-	return p, nil
-}
-
-func (r granter) resolveTemplate(ctx context.Context, kaoKeyAlg string, genSplitID func() string) ([]kaoTpl, error) {
-	b := r.constructAttributeBoolean()
-	k, err := r.assignKeysTo(*b)
-	if err != nil {
-		return nil, err
-	}
+	k := r.assignKeysTo(*b)
 
 	k = k.reduce()
 	l := k.Len()
@@ -772,27 +449,6 @@ func (r granter) resolveTemplate(ctx context.Context, kaoKeyAlg string, genSplit
 			splitID = genSplitID()
 		}
 		for _, o := range v.values {
-			if o.ID() == "" && r.keyInfoFetcher != nil {
-				// No Key ID, guess what it should be.
-				kpub, err := r.keyInfoFetcher.getPublicKey(ctx, o.KASURI(), kaoKeyAlg, "")
-				if err != nil {
-					return nil, fmt.Errorf("failed to fetch public key for resource locator [%s]: %w", o, err)
-				}
-				o.identifier = kpub.KID
-				// Convert the string algorithm to the appropriate enum
-				algEnum, err := getKasKeyAlg(strings.ToLower(kpub.Algorithm))
-				if err != nil {
-					return nil, fmt.Errorf("unsupported algorithm for kas [%s#%s]: %w", o.KASURI(), kpub.KID, err)
-				}
-				r.keyCache.c[*o] = &policy.SimpleKasKey{
-					KasUri: o.KASURI(),
-					PublicKey: &policy.SimpleKasPublicKey{
-						Algorithm: algEnum,
-						Pem:       kpub.PublicKey,
-						Kid:       kpub.KID,
-					},
-				}
-			}
 			kpub, ok := r.keyCache.c[*o]
 			if !ok || kpub.GetPublicKey() == nil || kpub.GetPublicKey().GetPem() == "" {
 				return nil, fmt.Errorf("no key found for resource locator [%s]", o)
@@ -814,9 +470,14 @@ func (r granter) constructAttributeBoolean() *attributeBooleanExpression {
 		a := aP
 		p := strings.ToLower(a.Prefix().String())
 		if clause, ok := prefixes[p]; ok {
+			// An omitted mapping may not carry a rule; prefer the definition
+			// of a value that actually has mapped keys.
+			if len(r.mapTable[clause.values[0].key]) == 0 && len(r.mapTable[a.key]) > 0 {
+				clause.def = r.attributes[a.key]
+			}
 			clause.values = append(clause.values, a)
-		} else if kag := r.byAttribute(a); kag != nil {
-			prefixes[p] = &singleAttributeClause{kag.attr, []AttributeValueFQN{a}}
+		} else if attr := r.attributes[a.key]; attr != nil {
+			prefixes[p] = &singleAttributeClause{attr, []AttributeValueFQN{a}}
 			sortedPrefixes = append(sortedPrefixes, p)
 		}
 	}
@@ -884,67 +545,14 @@ func ruleToOperator(e policy.AttributeRuleTypeEnum) string {
 	return ""
 }
 
-// Old version of plan, without KIDs in resource locators.
-func (r *granter) insertKeysForAttribute(e attributeBooleanExpression) (booleanKeyExpression, error) {
-	kcs := make([]keyClause, 0, len(e.must))
-	for _, clause := range e.must {
-		kcv := make([]*ResourceLocator, 0, len(clause.values))
-		for _, term := range clause.values {
-			grant := r.byAttribute(term)
-			if grant == nil {
-				return booleanKeyExpression{}, fmt.Errorf("no defintion or grant found for [%s]", term)
-			}
-			kases := grant.kases
-			if len(kases) == 0 {
-				kases = []string{emptyTerm}
-			}
-			for _, kas := range kases {
-				var rl *ResourceLocator
-				if kas == emptyTerm {
-					// Default term, no KAS associated
-					rl = &ResourceLocator{}
-				} else {
-					var err error
-					rl, err = NewResourceLocator(kas)
-					if err != nil {
-						r.logger.Warn("invalid KAS URL in policy service",
-							slog.String("kas", kas),
-							slog.Any("value", term),
-							slog.Any("error", err),
-						)
-						return booleanKeyExpression{}, fmt.Errorf("invalid KAS URL in policy service associated with [%s]: %w", term, err)
-					}
-				}
-				kcv = append(kcv, rl)
-			}
-		}
-		op := ruleToOperator(clause.def.GetRule())
-		if op == unspecified {
-			r.logger.Warn("unknown attribute rule type", slog.Any("rule", clause))
-		}
-		kc := keyClause{
-			operator: op,
-			values:   kcv,
-		}
-		kcs = append(kcs, kc)
-	}
-	return booleanKeyExpression{
-		values: kcs,
-	}, nil
-}
-
-func (r *granter) assignKeysTo(e attributeBooleanExpression) (booleanKeyExpression, error) {
-	anyAssignmentsFound := false
+func (r *granter) assignKeysTo(e attributeBooleanExpression) booleanKeyExpression {
 	kcs := make([]keyClause, 0, len(e.must))
 	for _, clause := range e.must {
 		kcv := make([]*ResourceLocator, 0, len(clause.values))
 		for _, term := range clause.values {
 			mv, ok := r.mapTable[term.key]
 			if ok {
-				for _, rl := range mv {
-					kcv = append(kcv, rl)
-					anyAssignmentsFound = true
-				}
+				kcv = append(kcv, mv...)
 			}
 		}
 		op := ruleToOperator(clause.def.GetRule())
@@ -957,14 +565,10 @@ func (r *granter) assignKeysTo(e attributeBooleanExpression) (booleanKeyExpressi
 		}
 		kcs = append(kcs, kc)
 	}
-	if !anyAssignmentsFound {
-		// No assignments found, fall back to grants
-		return r.insertKeysForAttribute(e)
-	}
 
 	return booleanKeyExpression{
 		values: kcs,
-	}, nil
+	}
 }
 
 // remove duplicates, sort a set of strings

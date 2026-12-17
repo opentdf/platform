@@ -1,5 +1,7 @@
 #!/usr/bin/env bats
 
+load helpers
+
 # Set up environment variables or any required setup
 setup() {
   export BATS_LIB_PATH="${BATS_LIB_PATH}:/usr/lib"
@@ -13,22 +15,22 @@ setup() {
   export TOKEN_ENDPOINT="http://localhost:8888/auth/realms/opentdf/protocol/openid-connect/token"
 }
 
-# Function to get access token
-get_access_token() {
-  response=$(curl -s -X POST -H "Content-Type: application/x-www-form-urlencoded" \
-    -d "client_id=$CLIENT_ID" \
-    -d "client_secret=$CLIENT_SECRET" \
-    -d "grant_type=client_credentials" \
-    $TOKEN_ENDPOINT)
+assert_static_entitlements() {
+  run grpcurl -max-time "$1" -H "Authorization: Bearer $ACCESS_TOKEN" \
+    -d "$JSON_BODY" \
+    "$BASE_URL" authorization.AuthorizationService/GetEntitlements
 
-  echo "$response" | jq -r '.access_token'
+  assert_success &&
+    assert_output --partial "https://opentdf.io/attr/org/value/engineering" &&
+    assert_output --partial "https://opentdf.io/attr/role/value/developer" &&
+    assert_output --partial "\"entityId\": \"custom-rego\""
 }
 
 @test "Get client's credentials and call AuthorizationService.GetEntitlements" {
   # Get access token
-  ACCESS_TOKEN=$(get_access_token)
-  echo "Access Token: $ACCESS_TOKEN"
-  assert [ -n "$ACCESS_TOKEN" ]
+  run get_access_token
+  assert_success
+  ACCESS_TOKEN=$output
 
   # Step 2: Call AuthorizationService.GetEntitlements
   JSON_BODY=$(cat <<EOF
@@ -43,20 +45,5 @@ get_access_token() {
 EOF
 )
 
-  echo "Using Access Token: $ACCESS_TOKEN"
-
-  # Print the grpcurl command for debugging
-  echo grpcurl -H \"Authorization: Bearer $ACCESS_TOKEN\" -d \"$JSON_BODY\" $BASE_URL authorization.AuthorizationService/GetEntitlements
-
-  run grpcurl -H "Authorization: Bearer $ACCESS_TOKEN" \
-    -d "$JSON_BODY" \
-    $BASE_URL authorization.AuthorizationService/GetEntitlements
-
-  assert_success
-  assert_output --partial "https://opentdf.io/attr/org/value/engineering"
-  assert_output --partial "https://opentdf.io/attr/role/value/developer"
-  assert_output --partial "\"entityId\": \"custom-rego\""
-
-  # Debug: Print the output to check for issues
-  echo "GetEntitlements Response: $output"
+  wait_for_policy 30 assert_static_entitlements
 }

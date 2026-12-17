@@ -1692,57 +1692,64 @@ func TestTDF3RewrapEmitsAuditEventForAuthorizationDecision(t *testing.T) {
 
 func TestTDF3RewrapAuditsPreAuthorizationFailures(t *testing.T) {
 	tests := []struct {
-		name       string
-		mutate     func(*Provider, []*kaspb.UnsignedRewrapRequest_WithPolicyRequest)
-		wantReason string
-		wantTamper bool
+		name        string
+		mutate      func(*Provider, []*kaspb.UnsignedRewrapRequest_WithPolicyRequest)
+		wantReason  string
+		wantTamper  bool
+		wantKAOType string
 	}{
 		{
 			name: "policy binding missing",
 			mutate: func(_ *Provider, requests []*kaspb.UnsignedRewrapRequest_WithPolicyRequest) {
 				requests[0].GetKeyAccessObjects()[0].GetKeyAccessObject().PolicyBinding = nil
 			},
-			wantReason: rewrapReasonPolicyBindingMissing,
-			wantTamper: true,
+			wantReason:  rewrapReasonPolicyBindingMissing,
+			wantTamper:  true,
+			wantKAOType: kaoTypeWrapped,
 		},
 		{
 			name: "policy binding malformed",
 			mutate: func(_ *Provider, requests []*kaspb.UnsignedRewrapRequest_WithPolicyRequest) {
 				requests[0].GetKeyAccessObjects()[0].GetKeyAccessObject().PolicyBinding.Hash = "%%%"
 			},
-			wantReason: rewrapReasonPolicyBindingMalformed,
-			wantTamper: true,
+			wantReason:  rewrapReasonPolicyBindingMalformed,
+			wantTamper:  true,
+			wantKAOType: kaoTypeWrapped,
 		},
 		{
 			name: "policy binding mismatch",
 			mutate: func(_ *Provider, requests []*kaspb.UnsignedRewrapRequest_WithPolicyRequest) {
 				requests[0].GetKeyAccessObjects()[0].GetKeyAccessObject().PolicyBinding.Hash = base64.StdEncoding.EncodeToString(make([]byte, sha256.Size))
 			},
-			wantReason: rewrapReasonPolicyBindingMismatch,
-			wantTamper: true,
+			wantReason:  rewrapReasonPolicyBindingMismatch,
+			wantTamper:  true,
+			wantKAOType: kaoTypeWrapped,
 		},
 		{
 			name: "policy body invalid",
 			mutate: func(_ *Provider, requests []*kaspb.UnsignedRewrapRequest_WithPolicyRequest) {
 				requests[0].Policy.Body = "not-base64"
 			},
-			wantReason: rewrapReasonPolicyBodyInvalid,
-			wantTamper: true,
+			wantReason:  rewrapReasonPolicyBodyInvalid,
+			wantTamper:  true,
+			wantKAOType: kaoTypeWrapped,
 		},
 		{
 			name: "dek decryption fails",
 			mutate: func(_ *Provider, requests []*kaspb.UnsignedRewrapRequest_WithPolicyRequest) {
 				requests[0].GetKeyAccessObjects()[0].GetKeyAccessObject().WrappedKey = []byte("not-a-wrapped-key")
 			},
-			wantReason: rewrapReasonDEKDecryptFailed,
-			wantTamper: true,
+			wantReason:  rewrapReasonDEKDecryptFailed,
+			wantTamper:  true,
+			wantKAOType: kaoTypeWrapped,
 		},
 		{
 			name: "unsupported key type",
 			mutate: func(_ *Provider, requests []*kaspb.UnsignedRewrapRequest_WithPolicyRequest) {
 				requests[0].GetKeyAccessObjects()[0].GetKeyAccessObject().KeyType = "unsupported"
 			},
-			wantReason: rewrapReasonUnsupportedKeyType,
+			wantReason:  rewrapReasonUnsupportedKeyType,
+			wantKAOType: kaoTypeUnknown,
 		},
 		{
 			name: "disabled key type",
@@ -1751,7 +1758,8 @@ func TestTDF3RewrapAuditsPreAuthorizationFailures(t *testing.T) {
 				kao.KeyType = "ec-wrapped"
 				kao.Kid = "test-kid"
 			},
-			wantReason: rewrapReasonKeyTypeDisabled,
+			wantReason:  rewrapReasonKeyTypeDisabled,
+			wantKAOType: kaoTypeECWrapped,
 		},
 		{
 			name: "invalid EC ephemeral key",
@@ -1762,7 +1770,8 @@ func TestTDF3RewrapAuditsPreAuthorizationFailures(t *testing.T) {
 				kao.Kid = "test-kid"
 				kao.EphemeralPublicKey = "not-a-public-key"
 			},
-			wantReason: rewrapReasonInvalidEphemeralKey,
+			wantReason:  rewrapReasonInvalidEphemeralKey,
+			wantKAOType: kaoTypeECWrapped,
 		},
 	}
 
@@ -1790,6 +1799,7 @@ func TestTDF3RewrapAuditsPreAuthorizationFailures(t *testing.T) {
 			require.Equal(t, tt.wantTamper, events[0].EventMetaData["suspected_tamper"])
 			require.Equal(t, false, events[0].EventMetaData["policy_verified"])
 			require.Equal(t, "123", events[0].EventMetaData["kao_id"])
+			require.Equal(t, tt.wantKAOType, events[0].EventMetaData["kaoType"])
 			require.NotContains(t, events[0].EventMetaData, "error")
 			require.Empty(t, events[0].Object.Attributes.Attrs)
 			require.Equal(t, "123", events[0].Object.ID)
@@ -2178,22 +2188,26 @@ func TestAuditRewrapOutcomesClassifiesEncapsulationFailureAsError(t *testing.T) 
 
 func TestNormalizeKAOType(t *testing.T) {
 	tests := []struct {
+		name  string
 		input string
 		want  string
 	}{
-		{input: "", want: ""},
-		{input: "wrapped", want: "wrapped"},
-		{input: "ec-wrapped", want: "ec-wrapped"},
-		{input: "remote", want: "remote"},
-		{input: "mlkem-wrapped", want: "mlkem-wrapped"},
-		{input: "hybrid-wrapped", want: "hybrid-wrapped"},
-		{input: "nanotdf", want: "nanotdf"},
-		{input: "unsupported", want: "unknown"},
-		{input: "custom-arbitrary-type", want: "unknown"},
+		{name: "empty", input: "", want: ""},
+		{name: "wrapped", input: "wrapped", want: "wrapped"},
+		{name: "ec-wrapped", input: "ec-wrapped", want: "ec-wrapped"},
+		{name: "remote", input: "remote", want: "remote"},
+		{name: "mlkem-wrapped", input: "mlkem-wrapped", want: "mlkem-wrapped"},
+		{name: "hybrid-wrapped", input: "hybrid-wrapped", want: "hybrid-wrapped"},
+		{name: "nanotdf", input: "nanotdf", want: "nanotdf"},
+		{name: "unsupported", input: "unsupported", want: "unknown"},
+		{name: "custom-arbitrary-type", input: "custom-arbitrary-type", want: "unknown"},
+		{name: "uppercase rejected", input: "WRAPPED", want: "unknown"},
+		{name: "padded whitespace rejected", input: " wrapped ", want: "unknown"},
+		{name: "whitespace only rejected", input: "   ", want: "unknown"},
 	}
 
 	for _, tt := range tests {
-		t.Run(tt.input, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			require.Equal(t, tt.want, normalizeKAOType(tt.input))
 		})
 	}
@@ -2203,6 +2217,7 @@ func TestAuditRewrapOutcomesRecordsKAOType(t *testing.T) {
 	tests := []struct {
 		name        string
 		keyType     string
+		nilKAO      bool
 		wantKAOType string
 	}{
 		{name: "wrapped", keyType: "wrapped", wantKAOType: "wrapped"},
@@ -2213,6 +2228,7 @@ func TestAuditRewrapOutcomesRecordsKAOType(t *testing.T) {
 		{name: "nanotdf", keyType: "nanotdf", wantKAOType: "nanotdf"},
 		{name: "unrecognized collapses to unknown", keyType: "arbitrary-type", wantKAOType: "unknown"},
 		{name: "empty omits kaoType", keyType: "", wantKAOType: ""},
+		{name: "nil key access object omits kaoType", nilKAO: true, wantKAOType: ""},
 	}
 
 	for _, tt := range tests {
@@ -2229,7 +2245,11 @@ func TestAuditRewrapOutcomesRecordsKAOType(t *testing.T) {
 			requests := makeRewrapRequests(t, fauxPolicyBytes(t), false)
 			request := requests[0]
 			kao := request.GetKeyAccessObjects()[0]
-			kao.GetKeyAccessObject().KeyType = tt.keyType
+			if tt.nilKAO {
+				kao.KeyAccessObject = nil
+			} else {
+				kao.GetKeyAccessObject().KeyType = tt.keyType
+			}
 
 			results := map[*kaspb.UnsignedRewrapRequest_WithPolicyRequest]map[string]kaoResult{
 				request: {

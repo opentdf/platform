@@ -77,6 +77,14 @@ const (
 	rewrapReasonInvalidRewrapContext   = "invalid_rewrap_context"
 	rewrapReasonInvalidRequest         = "invalid_request"
 	rewrapReasonIncomplete             = "rewrap_incomplete"
+
+	kaoTypeWrapped       = "wrapped"
+	kaoTypeECWrapped     = "ec-wrapped"
+	kaoTypeRemote        = "remote"
+	kaoTypeMLKEMWrapped  = "mlkem-wrapped"
+	kaoTypeHybridWrapped = "hybrid-wrapped"
+	kaoTypeNanoTDF       = "nanotdf"
+	kaoTypeUnknown       = "unknown"
 )
 
 var (
@@ -888,7 +896,7 @@ func (p *Provider) verifyRewrapRequests(ctx context.Context, req *kaspb.Unsigned
 		keyAccessObject := kao.GetKeyAccessObject()
 		keyType := keyAccessObject.GetKeyType()
 		switch keyType {
-		case "ec-wrapped", "hybrid-wrapped", "mlkem-wrapped":
+		case kaoTypeECWrapped, kaoTypeHybridWrapped, kaoTypeMLKEMWrapped:
 			if keyAccessObject.GetKid() == "" {
 				p.Logger.WarnContext(ctx, "key ID is empty", slog.String("kao_id", kao.GetKeyAccessObjectId()))
 				failedKAORewrap(results, kao, err400("key ID is empty"), rewrapReasonKAOInvalid, false)
@@ -899,7 +907,7 @@ func (p *Provider) verifyRewrapRequests(ctx context.Context, req *kaspb.Unsigned
 		var dek ocrypto.ProtectedKey
 		var err error
 		switch keyType {
-		case "ec-wrapped":
+		case kaoTypeECWrapped:
 
 			if !p.Preview.ECTDFEnabled {
 				p.Logger.WarnContext(ctx, "ec-wrapped not enabled")
@@ -982,7 +990,7 @@ func (p *Provider) verifyRewrapRequests(ctx context.Context, req *kaspb.Unsigned
 				recordDEKFailure(results, kao, err)
 				continue
 			}
-		case "hybrid-wrapped":
+		case kaoTypeHybridWrapped:
 			if !p.Preview.HybridTDFEnabled {
 				p.Logger.WarnContext(ctx, "hybrid-wrapped not enabled")
 				failedKAORewrap(results, kao, err400("bad request"), rewrapReasonKeyTypeDisabled, false)
@@ -996,7 +1004,7 @@ func (p *Provider) verifyRewrapRequests(ctx context.Context, req *kaspb.Unsigned
 				recordDEKFailure(results, kao, err)
 				continue
 			}
-		case "mlkem-wrapped":
+		case kaoTypeMLKEMWrapped:
 			if !p.Preview.MLKEMTDFEnabled {
 				p.Logger.WarnContext(ctx, "mlkem-wrapped not enabled")
 				failedKAORewrap(results, kao, err400("bad request"), rewrapReasonKeyTypeDisabled, false)
@@ -1010,7 +1018,7 @@ func (p *Provider) verifyRewrapRequests(ctx context.Context, req *kaspb.Unsigned
 				recordDEKFailure(results, kao, err)
 				continue
 			}
-		case "wrapped":
+		case kaoTypeWrapped:
 			var kidsToCheck []trust.KeyIdentifier
 			if kao.GetKeyAccessObject().GetKid() != "" {
 				kid := trust.KeyIdentifier(kao.GetKeyAccessObject().GetKid())
@@ -1335,15 +1343,20 @@ func failAllKAOsWithAuditOutcome(reqs []*kaspb.UnsignedRewrapRequest_WithPolicyR
 }
 
 // normalizeKAOType maps a submitted KAO key_type to a bounded canonical set
-// for audit telemetry, collapsing unrecognized non-empty values to "unknown".
+// for audit telemetry. Empty values return "" so kaoType is omitted (matching
+// kao_id omission on pre-KAO failures and nil/empty KAOs); unrecognized
+// non-empty values collapse to "unknown". "remote" (a TDF manifest KAO type)
+// and "nanotdf" are included alongside KAS-handled types for cross-KAS
+// telemetry taxonomy parity even though verifyRewrapRequests rejects them as
+// unsupported_key_type.
 func normalizeKAOType(keyType string) string {
 	switch keyType {
 	case "":
 		return ""
-	case "wrapped", "ec-wrapped", "remote", "mlkem-wrapped", "hybrid-wrapped", "nanotdf":
+	case kaoTypeWrapped, kaoTypeECWrapped, kaoTypeRemote, kaoTypeMLKEMWrapped, kaoTypeHybridWrapped, kaoTypeNanoTDF:
 		return keyType
 	default:
-		return "unknown"
+		return kaoTypeUnknown
 	}
 }
 

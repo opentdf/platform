@@ -85,6 +85,10 @@ Defensive request events may accompany KAO events.
 - Non-success events include `failure_reason`.
 - All events include `policy_verified` and `suspected_tamper`; only KAO events
   include `kao_id`.
+- KAO events also include normalized `kaoType` (`wrapped`, `ec-wrapped`,
+  `remote`, `mlkem-wrapped`, `hybrid-wrapped`, `nanotdf`, or `unknown` for
+  unrecognized non-empty values) when `key_type` is non-empty; request-level
+  failures and KAOs with an empty or nil `key_type` omit `kaoType`.
 - `object.id` is the verified policy UUID, then the request policy ID, or empty.
 - Unverified parsed UUIDs are recorded as `claimed_policy_uuid` metadata.
 - `object.attributes` is populated only after policy verification.

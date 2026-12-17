@@ -31,7 +31,10 @@ after a commit does not undo the operation.
 - Results are `success` (key returned), `failure` (request rejected), or `error`
   (KAS or a dependency could not finish).
 - Non-success events include `failure_reason`. All events include
-  `policy_verified` and `suspected_tamper`; KAO events also include `kao_id`.
+  `policy_verified` and `suspected_tamper`; KAO events also include `kao_id`
+  and, when `key_type` is non-empty, normalized `kaoType` (`wrapped`,
+  `ec-wrapped`, `remote`, `mlkem-wrapped`, `hybrid-wrapped`, `nanotdf`, or
+  `unknown`).
 - Unverified policy attributes are omitted. Downstream mappings must treat
   denials as `failure` and can route `suspected_tamper: true`.
 

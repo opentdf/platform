@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.46.0](https://github.com/opentdf/platform/compare/protocol/go/v0.45.0...protocol/go/v0.46.0) (2026-12-17)
+
+
+### Features
+
+* **policy:** make key_algorithm optional on CreateKey/RotateKey and auto-detect from public key PEM ([#4467](https://github.com/opentdf/platform/issues/4467)) ([cea7f65](https://github.com/opentdf/platform/commit/cea7f6557496535fd215b350c1fe96ba3ed5e1ea))
+
 ## [0.45.0](https://github.com/opentdf/platform/compare/protocol/go/v0.44.0...protocol/go/v0.45.0) (2026-12-07)
 
 

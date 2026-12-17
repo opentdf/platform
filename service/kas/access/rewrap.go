@@ -1441,6 +1441,7 @@ func (p *Provider) auditRewrapOutcomes(
 }
 
 func (p *Provider) recordRewrapAuditEvent(ctx context.Context, result audit.ActionResult, params audit.RewrapAuditEventParams) {
+	p.recordRewrapMetric(ctx, result, params)
 	if auditErr := p.Logger.Audit.Rewrap(ctx, result, params); auditErr != nil {
 		p.Logger.ErrorContext(context.WithoutCancel(ctx), "failed to record rewrap audit event",
 			slog.String("kao_id", params.KAOID),

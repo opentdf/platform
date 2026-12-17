@@ -100,3 +100,15 @@ Defensive request events may accompany KAO events.
 - Stage-wide failures preserve earlier, more specific KAO audit outcomes.
 - Downstream mappings must treat denials as `failure`; use
   `suspected_tamper: true` for integrity alerts.
+
+## OTLP metrics
+
+Every rewrap outcome also increments the `kas.rewrap` OpenTelemetry
+`Int64Counter` (meter `github.com/opentdf/platform/service/kas/access`, unit
+`{rewrap}`) via the configured `MeterProvider` (no-op when OTLP is disabled).
+All metric attributes use closed allowlists to bound cardinality:
+
+- `algorithm`: resolved KAS wrapping key algorithm (`ocrypto.ParseKeyType` values, else `unknown`)
+- `kao_type`: normalized KAO type (`wrapped`, `ec-wrapped`, `remote`, `mlkem-wrapped`, `hybrid-wrapped`, `nanotdf`, else `unknown`)
+- `session_key_type`: client session key type (`ocrypto.ParseKeyType` values, else `unknown`)
+- `outcome`: `success`, `denied` (`policy_denied`), `failure`, or `error`

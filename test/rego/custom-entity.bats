@@ -1,7 +1,5 @@
 #!/usr/bin/env bats
 
-load helpers
-
 # Set up environment variables or any required setup
 setup() {
   export BATS_LIB_PATH="${BATS_LIB_PATH}:/usr/lib"
@@ -15,23 +13,22 @@ setup() {
   export TOKEN_ENDPOINT="http://localhost:8888/auth/realms/opentdf/protocol/openid-connect/token"
 }
 
-assert_custom_entitlements() {
-  run grpcurl -max-time "$1" -H "Authorization: Bearer $ACCESS_TOKEN" \
-    -d "$JSON_BODY" \
-    "$BASE_URL" authorization.AuthorizationService/GetEntitlements
+# Function to get access token
+get_access_token() {
+  response=$(curl -s -X POST -H "Content-Type: application/x-www-form-urlencoded" \
+    -d "client_id=$CLIENT_ID" \
+    -d "client_secret=$CLIENT_SECRET" \
+    -d "grant_type=client_credentials" \
+    $TOKEN_ENDPOINT)
 
-  assert_success &&
-    assert_output --partial "https://scenario.com/attr/working_group/value/blue" &&
-    assert_output --partial "https://example.com/attr/attr1/value/value1" &&
-    assert_output --partial "https://example.net/attr/attr1/value/value1" &&
-    assert_output --partial "\"entityId\": \"custom-rego\""
+  echo "$response" | jq -r '.access_token'
 }
 
 @test "Get client's credentials and call AuthorizationService.GetEntitlements" {
   # Get access token
-  run get_access_token
-  assert_success
-  ACCESS_TOKEN=$output
+  ACCESS_TOKEN=$(get_access_token)
+  echo "Access Token: $ACCESS_TOKEN"
+  assert [ -n "$ACCESS_TOKEN" ]
 
   # Step 2: Call AuthorizationService.GetEntitlements
   JSON_BODY=$(cat <<EOF
@@ -46,5 +43,21 @@ assert_custom_entitlements() {
 EOF
 )
 
-  wait_for_policy 30 assert_custom_entitlements
+  echo "Using Access Token: $ACCESS_TOKEN"
+
+  # Print the grpcurl command for debugging
+  echo grpcurl -H \"Authorization: Bearer $ACCESS_TOKEN\" -d \"$JSON_BODY\" $BASE_URL authorization.AuthorizationService/GetEntitlements
+
+  run grpcurl -H "Authorization: Bearer $ACCESS_TOKEN" \
+    -d "$JSON_BODY" \
+    $BASE_URL authorization.AuthorizationService/GetEntitlements
+
+  assert_success
+  assert_output --partial "https://scenario.com/attr/working_group/value/blue"
+  assert_output --partial "https://example.com/attr/attr1/value/value1"
+  assert_output --partial "https://example.net/attr/attr1/value/value1"
+  assert_output --partial "\"entityId\": \"custom-rego\""
+
+  # Debug: Print the output to check for issues
+  echo "GetEntitlements Response: $output"
 }

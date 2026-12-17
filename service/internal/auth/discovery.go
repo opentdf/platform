@@ -16,8 +16,7 @@ const (
 	DiscoveryPath = "/.well-known/openid-configuration"
 )
 
-// OIDCConfiguration holds the openid configuration for the issuer.
-// Currently only required fields are included (https://openid.net/specs/openid-connect-discovery-1_0.html#ProviderMetadata)
+// OIDCConfiguration holds selected OIDC provider metadata.
 type OIDCConfiguration struct {
 	Issuer                            string   `json:"issuer"`
 	AuthorizationEndpoint             string   `json:"authorization_endpoint"`

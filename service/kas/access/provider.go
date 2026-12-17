@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"sync"
 	"time"
 
 	kaspb "github.com/opentdf/platform/protocol/go/kas"
@@ -13,6 +14,7 @@ import (
 	"github.com/opentdf/platform/service/logger"
 	"github.com/opentdf/platform/service/pkg/config"
 	"github.com/opentdf/platform/service/trust"
+	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -33,6 +35,11 @@ type Provider struct {
 	KASConfig
 	securityConfig *config.SecurityConfig
 	trace.Tracer
+	// MeterProvider overrides the global OpenTelemetry MeterProvider when non-nil
+	// (useful in tests). When nil, KAS metrics use otel.GetMeterProvider().
+	MeterProvider metric.MeterProvider
+	metricsOnce   sync.Once
+	rewrapCounter metric.Int64Counter
 }
 
 type KASConfig struct {

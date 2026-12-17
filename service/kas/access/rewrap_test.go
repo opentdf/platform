@@ -1685,6 +1685,7 @@ func TestTDF3RewrapEmitsAuditEventForAuthorizationDecision(t *testing.T) {
 				require.Equal(t, tt.wantReason, events[0].EventMetaData["failure_reason"])
 			}
 			require.Equal(t, true, events[0].EventMetaData["policy_verified"])
+			require.Equal(t, "wrapped", events[0].EventMetaData["kaoType"])
 		})
 	}
 }
@@ -2130,6 +2131,7 @@ func TestRewrapAuditsRequestLevelFailures(t *testing.T) {
 			require.Equal(t, false, events[0].EventMetaData["policy_verified"])
 			require.Empty(t, events[0].Object.ID)
 			require.Empty(t, events[0].Object.Attributes.Attrs)
+			require.NotContains(t, events[0].EventMetaData, "kaoType")
 		})
 	}
 }
@@ -2171,6 +2173,86 @@ func TestAuditRewrapOutcomesClassifiesEncapsulationFailureAsError(t *testing.T) 
 	require.Equal(t, audit.ActionResultError, events[0].Action.Result)
 	require.Equal(t, rewrapReasonEncapsulationFailed, events[0].EventMetaData["failure_reason"])
 	require.Equal(t, true, events[0].EventMetaData["policy_verified"])
+	require.Equal(t, "wrapped", events[0].EventMetaData["kaoType"])
+}
+
+func TestNormalizeKAOType(t *testing.T) {
+	tests := []struct {
+		input string
+		want  string
+	}{
+		{input: "", want: ""},
+		{input: "wrapped", want: "wrapped"},
+		{input: "ec-wrapped", want: "ec-wrapped"},
+		{input: "remote", want: "remote"},
+		{input: "mlkem-wrapped", want: "mlkem-wrapped"},
+		{input: "hybrid-wrapped", want: "hybrid-wrapped"},
+		{input: "nanotdf", want: "nanotdf"},
+		{input: "unsupported", want: "unknown"},
+		{input: "custom-arbitrary-type", want: "unknown"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.input, func(t *testing.T) {
+			require.Equal(t, tt.want, normalizeKAOType(tt.input))
+		})
+	}
+}
+
+func TestAuditRewrapOutcomesRecordsKAOType(t *testing.T) {
+	tests := []struct {
+		name        string
+		keyType     string
+		wantKAOType string
+	}{
+		{name: "wrapped", keyType: "wrapped", wantKAOType: "wrapped"},
+		{name: "ec-wrapped", keyType: "ec-wrapped", wantKAOType: "ec-wrapped"},
+		{name: "remote", keyType: "remote", wantKAOType: "remote"},
+		{name: "mlkem-wrapped", keyType: "mlkem-wrapped", wantKAOType: "mlkem-wrapped"},
+		{name: "hybrid-wrapped", keyType: "hybrid-wrapped", wantKAOType: "hybrid-wrapped"},
+		{name: "nanotdf", keyType: "nanotdf", wantKAOType: "nanotdf"},
+		{name: "unrecognized collapses to unknown", keyType: "arbitrary-type", wantKAOType: "unknown"},
+		{name: "empty omits kaoType", keyType: "", wantKAOType: ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var events []audit.Event
+			baseLogger := slog.New(slog.DiscardHandler)
+			provider := &Provider{Logger: &logger.Logger{
+				Logger: baseLogger,
+				Audit: audit.CreateAuditLogger(*baseLogger, audit.WithProcessor(audit.ProcessorFunc(func(_ context.Context, event audit.Event) error {
+					events = append(events, event)
+					return nil
+				}))),
+			}}
+			requests := makeRewrapRequests(t, fauxPolicyBytes(t), false)
+			request := requests[0]
+			kao := request.GetKeyAccessObjects()[0]
+			kao.GetKeyAccessObject().KeyType = tt.keyType
+
+			results := map[*kaspb.UnsignedRewrapRequest_WithPolicyRequest]map[string]kaoResult{
+				request: {
+					kao.GetKeyAccessObjectId(): {
+						ID: kao.GetKeyAccessObjectId(),
+						Audit: rewrapAuditOutcome{
+							Result:         audit.ActionResultSuccess,
+							PolicyVerified: true,
+							Classified:     true,
+						},
+					},
+				},
+			}
+
+			provider.auditRewrapOutcomes(t.Context(), requests, results, map[*kaspb.UnsignedRewrapRequest_WithPolicyRequest]*Policy{}, nil, string(ocrypto.RSA2048Key))
+			require.Len(t, events, 1)
+			if tt.wantKAOType == "" {
+				require.NotContains(t, events[0].EventMetaData, "kaoType")
+			} else {
+				require.Equal(t, tt.wantKAOType, events[0].EventMetaData["kaoType"])
+			}
+		})
+	}
 }
 
 func newTDF3AuditTestProvider(t *testing.T, authorizationClient rewrapAuthorizationV2Stub, processor audit.ProcessorFunc) *Provider {

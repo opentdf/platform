@@ -1334,6 +1334,19 @@ func failAllKAOsWithAuditOutcome(reqs []*kaspb.UnsignedRewrapRequest_WithPolicyR
 	}
 }
 
+// normalizeKAOType maps a submitted KAO key_type to a bounded canonical set
+// for audit telemetry, collapsing unrecognized non-empty values to "unknown".
+func normalizeKAOType(keyType string) string {
+	switch keyType {
+	case "":
+		return ""
+	case "wrapped", "ec-wrapped", "remote", "mlkem-wrapped", "hybrid-wrapped", "nanotdf":
+		return keyType
+	default:
+		return "unknown"
+	}
+}
+
 // auditRewrapOutcomes is the sole KAO-level emission point. Iterating the
 // original requests, rather than the response maps, guarantees one event per
 // submitted KAO even when different requests reuse a policy ID.
@@ -1379,6 +1392,7 @@ func (p *Provider) auditRewrapOutcomes(
 				SuspectedTamper: kaoRes.Audit.SuspectedTamper,
 				PolicyVerified:  kaoRes.Audit.PolicyVerified,
 				KAOID:           kaoID,
+				KAOType:         normalizeKAOType(kao.GetKeyAccessObject().GetKeyType()),
 				TDFFormat:       kTDF3Format,
 				Algorithm:       req.GetAlgorithm(),
 				PolicyBinding:   kao.GetKeyAccessObject().GetPolicyBinding().GetHash(),

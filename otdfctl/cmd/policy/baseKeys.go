@@ -69,18 +69,16 @@ func getBaseKeyTableRows(simpleKey *policy.SimpleKasKey, additionalInfo map[stri
 	return table.NewRow(rowData)
 }
 
-func getBaseKeyTable(additionalColumns []table.Column) table.Model {
+func getBaseKeyTable(additionalColumns []table.Column, rows []table.Row) table.Model {
 	columns := []table.Column{
 		table.NewFlexColumn(kasURIKey, kasURIColumn, cli.FlexColumnWidthOne),
 		table.NewFlexColumn(kasKidKey, kasKidColumn, cli.FlexColumnWidthOne),
-		table.NewFlexColumn(pubPemKey, pubPemColumn, cli.FlexColumnWidthOne),
 		table.NewFlexColumn(algKey, algColumn, cli.FlexColumnWidthOne),
 	}
 	columns = append(columns, additionalColumns...)
+	columns = append(columns, table.NewFlexColumn(pubPemKey, pubPemColumn, cli.FlexColumnWidthOne))
 
-	return cli.NewTable(
-		columns...,
-	)
+	return cli.NewTableWithRows(columns, rows)
 }
 
 func getBaseKey(cmd *cobra.Command, args []string) {
@@ -97,8 +95,7 @@ func getBaseKey(cmd *cobra.Command, args []string) {
 		cli.ExitWithError("No base key found", nil)
 	}
 
-	t := getBaseKeyTable(nil)
-	t = t.WithRows([]table.Row{getBaseKeyTableRows(baseKey, nil)})
+	t := getBaseKeyTable(nil, []table.Row{getBaseKeyTableRows(baseKey, nil)})
 	common.HandleSuccess(cmd, "", t, baseKey)
 }
 
@@ -122,10 +119,6 @@ func setBaseKey(cmd *cobra.Command, args []string) {
 		cli.ExitWithError("Failed to set base key", err)
 	}
 
-	t := getBaseKeyTable([]table.Column{
-		table.NewFlexColumn(isBaseKey, isBaseKeyColumn, cli.FlexColumnWidthOne),
-	})
-
 	rows := []table.Row{
 		getBaseKeyTableRows(baseKey.GetNewBaseKey(), map[string]string{
 			isBaseKey: "true",
@@ -137,7 +130,9 @@ func setBaseKey(cmd *cobra.Command, args []string) {
 		}))
 	}
 
-	t = t.WithRows(rows)
+	t := getBaseKeyTable([]table.Column{
+		table.NewFlexColumn(isBaseKey, isBaseKeyColumn, cli.FlexColumnWidthOne),
+	}, rows)
 	common.HandleSuccess(cmd, "", t, baseKey)
 }
 

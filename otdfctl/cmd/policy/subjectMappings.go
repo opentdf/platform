@@ -74,6 +74,10 @@ func policyListSubjectMappings(cmd *cobra.Command, args []string) {
 	if err != nil {
 		cli.ExitWithError("Failed to get subject mappings", err)
 	}
+
+	if common.HandleListJSON(c, "subject_mappings", resp.GetSubjectMappings(), resp.GetPagination(), nil) {
+		return
+	}
 	t := cli.NewTable(
 		cli.NewUUIDColumn(),
 		table.NewFlexColumn("namespace", "Namespace", cli.FlexColumnWidthFour),

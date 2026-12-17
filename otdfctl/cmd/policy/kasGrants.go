@@ -157,6 +157,10 @@ func listKasGrants(cmd *cobra.Command, args []string) {
 		cli.ExitWithError("Failed to list assigned KAS Grants", err)
 	}
 
+	if common.HandleListJSON(c, "", grants, nil, nil) {
+		return
+	}
+
 	rows := []table.Row{}
 	t := cli.NewTable(
 		// columns should be kas id, kas uri, type, id, fqn

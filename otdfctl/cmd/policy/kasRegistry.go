@@ -69,6 +69,10 @@ func listKeyAccessRegistries(cmd *cobra.Command, args []string) {
 		cli.ExitWithError("Failed to list Registered KAS entries", err)
 	}
 
+	if common.HandleListJSON(c, "key_access_servers", resp.GetKeyAccessServers(), resp.GetPagination(), nil) {
+		return
+	}
+
 	t := cli.NewTable(
 		cli.NewUUIDColumn(),
 		table.NewFlexColumn("uri", "URI", cli.FlexColumnWidthFour),

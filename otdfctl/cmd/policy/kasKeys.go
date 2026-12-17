@@ -497,6 +497,10 @@ func policyListKasKeys(cmd *cobra.Command, args []string) {
 		cli.ExitWithError("Failed to list kas keys", err)
 	}
 
+	if common.HandleListJSON(c, "kas_keys", resp.GetKasKeys(), resp.GetPagination(), nil) {
+		return
+	}
+
 	t := cli.NewTable(
 		// columns should be id, name, config, labels, created_at, updated_at
 		cli.NewUUIDColumn(),
@@ -578,6 +582,10 @@ func policyListKeyMappings(cmd *cobra.Command, args []string) {
 	resp, err := h.ListKeyMappings(c.Context(), limit, offset, id, keyIdentifier)
 	if err != nil {
 		cli.ExitWithError("Could not list key mappings", err)
+	}
+
+	if common.HandleListJSON(c, "key_mappings", resp.GetKeyMappings(), resp.GetPagination(), nil) {
+		return
 	}
 
 	rows := getKeyMappingsTableRows(resp.GetKeyMappings())

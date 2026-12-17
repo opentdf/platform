@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.16.0](https://github.com/opentdf/platform/compare/lib/ocrypto/v0.15.0...lib/ocrypto/v0.16.0) (2026-12-17)
+
+
+### Features
+
+* **policy:** make key_algorithm optional on CreateKey/RotateKey and auto-detect from public key PEM ([#4467](https://github.com/opentdf/platform/issues/4467)) ([cea7f65](https://github.com/opentdf/platform/commit/cea7f6557496535fd215b350c1fe96ba3ed5e1ea))
+
+
+### Bug Fixes
+
+* **core:** DSPX-5816 return accurate KeyTypes for all supported mechanisms ([#4417](https://github.com/opentdf/platform/issues/4417)) ([7ee251d](https://github.com/opentdf/platform/commit/7ee251d6c8a47a86695c330657d2858294ea3e7a))
+
 ## [0.15.0](https://github.com/opentdf/platform/compare/lib/ocrypto/v0.14.0...lib/ocrypto/v0.15.0) (2026-12-08)
 
 

@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.33.0](https://github.com/opentdf/platform/compare/service/v0.32.0...service/v0.33.0) (2026-12-17)
+
+
+### Features
+
+* **authz:** allow single-element string slices for client_id_claim ([#4443](https://github.com/opentdf/platform/issues/4443)) ([982b644](https://github.com/opentdf/platform/commit/982b64487ab114c720eb5ecc28fd86b86684fa61))
+* **policy:** make key_algorithm optional on CreateKey/RotateKey and auto-detect from public key PEM ([#4467](https://github.com/opentdf/platform/issues/4467)) ([cea7f65](https://github.com/opentdf/platform/commit/cea7f6557496535fd215b350c1fe96ba3ed5e1ea))
+
+
+### Bug Fixes
+
+* **ci:** pull standard Keycloak directly from Docker Hub ([#4477](https://github.com/opentdf/platform/issues/4477)) ([2c0469c](https://github.com/opentdf/platform/commit/2c0469c819cebc7e7fd7792b6a9ae4069557284b))
+
 ## [0.32.0](https://github.com/opentdf/platform/compare/service/v0.31.0...service/v0.32.0) (2026-12-09)
 
 

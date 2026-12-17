@@ -1686,70 +1686,79 @@ func TestTDF3RewrapEmitsAuditEventForAuthorizationDecision(t *testing.T) {
 			}
 			require.Equal(t, true, events[0].EventMetaData["policy_verified"])
 			require.Equal(t, "wrapped", events[0].EventMetaData["kaoType"])
+			require.Equal(t, security.AlgorithmRSA2048, events[0].EventMetaData["algorithm"])
+			require.Equal(t, string(ocrypto.RSA2048Key), events[0].EventMetaData["sessionKeyType"])
 		})
 	}
 }
 
 func TestTDF3RewrapAuditsPreAuthorizationFailures(t *testing.T) {
 	tests := []struct {
-		name        string
-		mutate      func(*Provider, []*kaspb.UnsignedRewrapRequest_WithPolicyRequest)
-		wantReason  string
-		wantTamper  bool
-		wantKAOType string
+		name          string
+		mutate        func(*Provider, []*kaspb.UnsignedRewrapRequest_WithPolicyRequest)
+		wantReason    string
+		wantTamper    bool
+		wantKAOType   string
+		wantAlgorithm string
 	}{
 		{
 			name: "policy binding missing",
 			mutate: func(_ *Provider, requests []*kaspb.UnsignedRewrapRequest_WithPolicyRequest) {
 				requests[0].GetKeyAccessObjects()[0].GetKeyAccessObject().PolicyBinding = nil
 			},
-			wantReason:  rewrapReasonPolicyBindingMissing,
-			wantTamper:  true,
-			wantKAOType: kaoTypeWrapped,
+			wantReason:    rewrapReasonPolicyBindingMissing,
+			wantTamper:    true,
+			wantKAOType:   kaoTypeWrapped,
+			wantAlgorithm: security.AlgorithmRSA2048,
 		},
 		{
 			name: "policy binding malformed",
 			mutate: func(_ *Provider, requests []*kaspb.UnsignedRewrapRequest_WithPolicyRequest) {
 				requests[0].GetKeyAccessObjects()[0].GetKeyAccessObject().PolicyBinding.Hash = "%%%"
 			},
-			wantReason:  rewrapReasonPolicyBindingMalformed,
-			wantTamper:  true,
-			wantKAOType: kaoTypeWrapped,
+			wantReason:    rewrapReasonPolicyBindingMalformed,
+			wantTamper:    true,
+			wantKAOType:   kaoTypeWrapped,
+			wantAlgorithm: security.AlgorithmRSA2048,
 		},
 		{
 			name: "policy binding mismatch",
 			mutate: func(_ *Provider, requests []*kaspb.UnsignedRewrapRequest_WithPolicyRequest) {
 				requests[0].GetKeyAccessObjects()[0].GetKeyAccessObject().PolicyBinding.Hash = base64.StdEncoding.EncodeToString(make([]byte, sha256.Size))
 			},
-			wantReason:  rewrapReasonPolicyBindingMismatch,
-			wantTamper:  true,
-			wantKAOType: kaoTypeWrapped,
+			wantReason:    rewrapReasonPolicyBindingMismatch,
+			wantTamper:    true,
+			wantKAOType:   kaoTypeWrapped,
+			wantAlgorithm: security.AlgorithmRSA2048,
 		},
 		{
 			name: "policy body invalid",
 			mutate: func(_ *Provider, requests []*kaspb.UnsignedRewrapRequest_WithPolicyRequest) {
 				requests[0].Policy.Body = "not-base64"
 			},
-			wantReason:  rewrapReasonPolicyBodyInvalid,
-			wantTamper:  true,
-			wantKAOType: kaoTypeWrapped,
+			wantReason:    rewrapReasonPolicyBodyInvalid,
+			wantTamper:    true,
+			wantKAOType:   kaoTypeWrapped,
+			wantAlgorithm: "",
 		},
 		{
 			name: "dek decryption fails",
 			mutate: func(_ *Provider, requests []*kaspb.UnsignedRewrapRequest_WithPolicyRequest) {
 				requests[0].GetKeyAccessObjects()[0].GetKeyAccessObject().WrappedKey = []byte("not-a-wrapped-key")
 			},
-			wantReason:  rewrapReasonDEKDecryptFailed,
-			wantTamper:  true,
-			wantKAOType: kaoTypeWrapped,
+			wantReason:    rewrapReasonDEKDecryptFailed,
+			wantTamper:    true,
+			wantKAOType:   kaoTypeWrapped,
+			wantAlgorithm: security.AlgorithmRSA2048,
 		},
 		{
 			name: "unsupported key type",
 			mutate: func(_ *Provider, requests []*kaspb.UnsignedRewrapRequest_WithPolicyRequest) {
 				requests[0].GetKeyAccessObjects()[0].GetKeyAccessObject().KeyType = "unsupported"
 			},
-			wantReason:  rewrapReasonUnsupportedKeyType,
-			wantKAOType: kaoTypeUnknown,
+			wantReason:    rewrapReasonUnsupportedKeyType,
+			wantKAOType:   kaoTypeUnknown,
+			wantAlgorithm: "",
 		},
 		{
 			name: "disabled key type",
@@ -1758,8 +1767,9 @@ func TestTDF3RewrapAuditsPreAuthorizationFailures(t *testing.T) {
 				kao.KeyType = "ec-wrapped"
 				kao.Kid = "test-kid"
 			},
-			wantReason:  rewrapReasonKeyTypeDisabled,
-			wantKAOType: kaoTypeECWrapped,
+			wantReason:    rewrapReasonKeyTypeDisabled,
+			wantKAOType:   kaoTypeECWrapped,
+			wantAlgorithm: "",
 		},
 		{
 			name: "invalid EC ephemeral key",
@@ -1770,8 +1780,9 @@ func TestTDF3RewrapAuditsPreAuthorizationFailures(t *testing.T) {
 				kao.Kid = "test-kid"
 				kao.EphemeralPublicKey = "not-a-public-key"
 			},
-			wantReason:  rewrapReasonInvalidEphemeralKey,
-			wantKAOType: kaoTypeECWrapped,
+			wantReason:    rewrapReasonInvalidEphemeralKey,
+			wantKAOType:   kaoTypeECWrapped,
+			wantAlgorithm: "",
 		},
 	}
 
@@ -1800,6 +1811,7 @@ func TestTDF3RewrapAuditsPreAuthorizationFailures(t *testing.T) {
 			require.Equal(t, false, events[0].EventMetaData["policy_verified"])
 			require.Equal(t, "123", events[0].EventMetaData["kao_id"])
 			require.Equal(t, tt.wantKAOType, events[0].EventMetaData["kaoType"])
+			require.Equal(t, tt.wantAlgorithm, events[0].EventMetaData["algorithm"])
 			require.NotContains(t, events[0].EventMetaData, "error")
 			require.Empty(t, events[0].Object.Attributes.Attrs)
 			require.Equal(t, "123", events[0].Object.ID)
@@ -2273,6 +2285,200 @@ func TestAuditRewrapOutcomesRecordsKAOType(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestTDF3RewrapAuditsResolvedKeyAlgorithm(t *testing.T) {
+	newKeyFiles := func(t *testing.T, kt ocrypto.KeyType) (string, string, string) {
+		t.Helper()
+		kp, err := ocrypto.NewKeyPair(kt)
+		require.NoError(t, err)
+		privPEM, err := kp.PrivateKeyInPemFormat()
+		require.NoError(t, err)
+		pubPEM, err := kp.PublicKeyInPemFormat()
+		require.NoError(t, err)
+
+		dir := t.TempDir()
+		privPath := filepath.Join(dir, "priv.pem")
+		pubPath := filepath.Join(dir, "pub.pem")
+		require.NoError(t, os.WriteFile(privPath, []byte(privPEM), 0o600))
+		require.NoError(t, os.WriteFile(pubPath, []byte(pubPEM), 0o600))
+		return privPath, pubPath, pubPEM
+	}
+
+	makeSignedKAO := func(t *testing.T, kid, kaoType string, wrappedKey []byte, dek []byte, policyBytes []byte, reqAlg string) []*kaspb.UnsignedRewrapRequest_WithPolicyRequest {
+		t.Helper()
+		policyB64 := string(policyBytes)
+		mac := hmac.New(sha256.New, dek)
+		_, err := mac.Write(policyBytes)
+		require.NoError(t, err)
+		binding := base64.StdEncoding.EncodeToString([]byte(hex.EncodeToString(mac.Sum(nil))))
+
+		return []*kaspb.UnsignedRewrapRequest_WithPolicyRequest{
+			{
+				Algorithm: reqAlg,
+				Policy: &kaspb.UnsignedRewrapRequest_WithPolicy{
+					Id:   "policy-1",
+					Body: policyB64,
+				},
+				KeyAccessObjects: []*kaspb.UnsignedRewrapRequest_WithKeyAccessObject{
+					{
+						KeyAccessObjectId: "kao-1",
+						KeyAccessObject: &kaspb.KeyAccess{
+							KeyType:    kaoType,
+							Kid:        kid,
+							WrappedKey: wrappedKey,
+							PolicyBinding: &kaspb.PolicyBinding{
+								Algorithm: "HS256",
+								Hash:      binding,
+							},
+						},
+					},
+				},
+			},
+		}
+	}
+
+	newProviderWithKey := func(t *testing.T, alg, kid, privPath, pubPath string, events *[]audit.Event) *Provider {
+		t.Helper()
+		cryptoProvider, err := security.NewStandardCrypto(security.StandardConfig{
+			Keys: []security.KeyPairInfo{{
+				Algorithm:   alg,
+				KID:         kid,
+				Private:     privPath,
+				Certificate: pubPath,
+			}},
+		})
+		require.NoError(t, err)
+		t.Cleanup(cryptoProvider.Close)
+
+		inProcessService := security.NewSecurityProviderAdapter(cryptoProvider, []string{kid}, nil)
+		baseLogger := slog.New(slog.DiscardHandler)
+		platformLogger := &logger.Logger{
+			Logger: baseLogger,
+			Audit: audit.CreateAuditLogger(*baseLogger, audit.WithProcessor(audit.ProcessorFunc(func(_ context.Context, event audit.Event) error {
+				*events = append(*events, event)
+				return nil
+			}))),
+		}
+		keyDelegator := trust.NewDelegatingKeyService(inProcessService, platformLogger, nil)
+		keyDelegator.RegisterKeyManagerCtxWithAlgorithms(inProcessService.Name(), func(context.Context, *trust.KeyManagerFactoryOptions) (trust.KeyManager, error) {
+			return inProcessService, nil
+		}, security.InProcessSupportedAlgorithms)
+		keyDelegator.SetDefaultMode(inProcessService.Name(), "", nil)
+
+		return &Provider{
+			SDK:          &otdf.SDK{AuthorizationV2: rewrapAuthorizationV2Stub{decision: authzV2.Decision_DECISION_PERMIT}},
+			KeyDelegator: keyDelegator,
+			Logger:       platformLogger,
+			Tracer:       otel.Tracer("rewrap-alg-test"),
+			KASConfig: KASConfig{
+				Preview: Preview{
+					MLKEMTDFEnabled:  true,
+					HybridTDFEnabled: true,
+				},
+			},
+		}
+	}
+
+	policyBytes := fauxPolicyBytes(t)
+	dek := bytes.Repeat([]byte{0x42}, 32)
+
+	t.Run("rsa:4096 overrides omitted and mismatched request algorithm", func(t *testing.T) {
+		privPath, pubPath, pubPEM := newKeyFiles(t, ocrypto.RSA4096Key)
+		enc, err := ocrypto.FromPublicPEM(pubPEM)
+		require.NoError(t, err)
+		wrapped, err := enc.Encrypt(dek)
+		require.NoError(t, err)
+
+		for _, reqAlg := range []string{"", "rsa:2048", "untrusted-client-alg"} {
+			var events []audit.Event
+			provider := newProviderWithKey(t, security.AlgorithmRSA4096, "rsa4096-kid", privPath, pubPath, &events)
+			requests := makeSignedKAO(t, "rsa4096-kid", kaoTypeWrapped, wrapped, dek, policyBytes, reqAlg)
+
+			_, _, err := provider.tdf3Rewrap(t.Context(), requests, rsaPublic, &entityInfo{Token: "test-token"}, &AdditionalRewrapContext{})
+			require.NoError(t, err)
+			require.Len(t, events, 1)
+			require.Equal(t, audit.ActionResultSuccess, events[0].Action.Result)
+			require.Equal(t, security.AlgorithmRSA4096, events[0].EventMetaData["algorithm"])
+			require.Equal(t, kaoTypeWrapped, events[0].EventMetaData["kaoType"])
+			require.Equal(t, string(ocrypto.RSA2048Key), events[0].EventMetaData["sessionKeyType"])
+		}
+	})
+
+	t.Run("mlkem:768 records resolved algorithm and mechanism", func(t *testing.T) {
+		privPath, pubPath, pubPEM := newKeyFiles(t, ocrypto.MLKEM768Key)
+		wrapped, err := ocrypto.WrapDEK(ocrypto.MLKEM768Key, pubPEM, dek)
+		require.NoError(t, err)
+
+		var events []audit.Event
+		provider := newProviderWithKey(t, security.AlgorithmMLKEM768, "mlkem768-kid", privPath, pubPath, &events)
+		requests := makeSignedKAO(t, "mlkem768-kid", kaoTypeMLKEMWrapped, wrapped, dek, policyBytes, "")
+
+		_, _, err = provider.tdf3Rewrap(t.Context(), requests, rsaPublic, &entityInfo{Token: "test-token"}, &AdditionalRewrapContext{})
+		require.NoError(t, err)
+		require.Len(t, events, 1)
+		require.Equal(t, audit.ActionResultSuccess, events[0].Action.Result)
+		require.Equal(t, security.AlgorithmMLKEM768, events[0].EventMetaData["algorithm"])
+		require.Equal(t, kaoTypeMLKEMWrapped, events[0].EventMetaData["kaoType"])
+	})
+
+	t.Run("hpqt:xwing records resolved algorithm and mechanism", func(t *testing.T) {
+		privPath, pubPath, pubPEM := newKeyFiles(t, ocrypto.HybridXWingKey)
+		wrapped, err := ocrypto.WrapDEK(ocrypto.HybridXWingKey, pubPEM, dek)
+		require.NoError(t, err)
+
+		var events []audit.Event
+		provider := newProviderWithKey(t, security.AlgorithmHPQTXWing, "xwing-kid", privPath, pubPath, &events)
+		requests := makeSignedKAO(t, "xwing-kid", kaoTypeHybridWrapped, wrapped, dek, policyBytes, "")
+
+		_, _, err = provider.tdf3Rewrap(t.Context(), requests, rsaPublic, &entityInfo{Token: "test-token"}, &AdditionalRewrapContext{})
+		require.NoError(t, err)
+		require.Len(t, events, 1)
+		require.Equal(t, audit.ActionResultSuccess, events[0].Action.Result)
+		require.Equal(t, security.AlgorithmHPQTXWing, events[0].EventMetaData["algorithm"])
+		require.Equal(t, kaoTypeHybridWrapped, events[0].EventMetaData["kaoType"])
+	})
+
+	t.Run("key_not_found leaves algorithm empty even if client sets algorithm", func(t *testing.T) {
+		var events []audit.Event
+		provider := newTDF3AuditTestProvider(t, rewrapAuthorizationV2Stub{
+			decision: authzV2.Decision_DECISION_PERMIT,
+		}, func(_ context.Context, event audit.Event) error {
+			events = append(events, event)
+			return nil
+		})
+		requests := makeSignedKAO(t, "missing-kid", kaoTypeWrapped, []byte("wrapped"), dek, policyBytes, "rsa:4096")
+
+		_, _, err := provider.tdf3Rewrap(t.Context(), requests, rsaPublic, &entityInfo{Token: "test-token"}, &AdditionalRewrapContext{})
+		require.NoError(t, err)
+		require.Len(t, events, 1)
+		require.Equal(t, audit.ActionResultFailure, events[0].Action.Result)
+		require.Equal(t, rewrapReasonKeyNotFound, events[0].EventMetaData["failure_reason"])
+		require.Empty(t, events[0].EventMetaData["algorithm"])
+	})
+
+	t.Run("key_manager_unavailable still records resolved key algorithm", func(t *testing.T) {
+		var events []audit.Event
+		provider := newTDF3AuditTestProvider(t, rewrapAuthorizationV2Stub{
+			decision: authzV2.Decision_DECISION_PERMIT,
+		}, func(_ context.Context, event audit.Event) error {
+			events = append(events, event)
+			return nil
+		})
+		provider.KeyDelegator = trust.NewDelegatingKeyService(
+			&fakeKeyIndex{found: &fakeKeyDetails{id: "rsa4096-kid", algorithm: security.AlgorithmRSA4096}},
+			logger.CreateTestLogger(),
+			nil,
+		)
+		requests := makeSignedKAO(t, "rsa4096-kid", kaoTypeWrapped, []byte("wrapped"), dek, policyBytes, "")
+
+		_, _, err := provider.tdf3Rewrap(t.Context(), requests, rsaPublic, &entityInfo{Token: "test-token"}, &AdditionalRewrapContext{})
+		require.NoError(t, err)
+		require.Len(t, events, 1)
+		require.Equal(t, audit.ActionResultError, events[0].Action.Result)
+		require.Equal(t, rewrapReasonKeyManagerUnavailable, events[0].EventMetaData["failure_reason"])
+		require.Equal(t, security.AlgorithmRSA4096, events[0].EventMetaData["algorithm"])
+	})
 }
 
 func newTDF3AuditTestProvider(t *testing.T, authorizationClient rewrapAuthorizationV2Stub, processor audit.ProcessorFunc) *Provider {

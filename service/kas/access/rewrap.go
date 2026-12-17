@@ -43,7 +43,6 @@ import (
 )
 
 const (
-	kTDF3Algorithm                = "rsa:2048"
 	kTDF3Format                   = "tdf3"
 	kFailedStatus                 = "fail"
 	kPermitStatus                 = "permit"
@@ -129,6 +128,7 @@ type rewrapAuditOutcome struct {
 	FailureReason   string
 	SuspectedTamper bool
 	PolicyVerified  bool
+	KeyAlgorithm    string
 	Classified      bool
 }
 
@@ -641,28 +641,47 @@ func getEntityInfo(ctx context.Context, logger *logger.Logger) (*entityInfo, err
 	return info, nil
 }
 
+func setResolvedKeyAlgorithm(res map[string]kaoResult, kao *kaspb.UnsignedRewrapRequest_WithKeyAccessObject, keyDetails trust.KeyDetails) {
+	if keyDetails == nil {
+		return
+	}
+	alg := string(keyDetails.Algorithm())
+	if alg == "" {
+		return
+	}
+	kaoID := kao.GetKeyAccessObjectId()
+	current := res[kaoID]
+	current.ID = kaoID
+	current.Audit.KeyAlgorithm = alg
+	res[kaoID] = current
+}
+
 func failedKAORewrapWithObligations(res map[string]kaoResult, kao *kaspb.UnsignedRewrapRequest_WithKeyAccessObject, err error, requiredObligations []string, reason string) {
-	res[kao.GetKeyAccessObjectId()] = kaoResult{
-		ID:                  kao.GetKeyAccessObjectId(),
+	kaoID := kao.GetKeyAccessObjectId()
+	res[kaoID] = kaoResult{
+		ID:                  kaoID,
 		Error:               err,
 		RequiredObligations: requiredObligations,
 		Audit: rewrapAuditOutcome{
 			Result:         audit.ActionResultFailure,
 			FailureReason:  reason,
 			PolicyVerified: true,
+			KeyAlgorithm:   res[kaoID].Audit.KeyAlgorithm,
 			Classified:     true,
 		},
 	}
 }
 
 func failedKAORewrap(res map[string]kaoResult, kao *kaspb.UnsignedRewrapRequest_WithKeyAccessObject, err error, reason string, suspectedTamper bool) {
-	res[kao.GetKeyAccessObjectId()] = kaoResult{
-		ID:    kao.GetKeyAccessObjectId(),
+	kaoID := kao.GetKeyAccessObjectId()
+	res[kaoID] = kaoResult{
+		ID:    kaoID,
 		Error: err,
 		Audit: rewrapAuditOutcome{
 			Result:          audit.ActionResultFailure,
 			FailureReason:   reason,
 			SuspectedTamper: suspectedTamper,
+			KeyAlgorithm:    res[kaoID].Audit.KeyAlgorithm,
 			Classified:      true,
 		},
 	}
@@ -767,16 +786,7 @@ func (p *Provider) Rewrap(ctx context.Context, req *kaspb.RewrapRequest) (*kaspb
 
 	resp := &kaspb.RewrapResponse{}
 
-	var tdf3Reqs []*kaspb.UnsignedRewrapRequest_WithPolicyRequest
-	for _, req := range body.GetRequests() {
-		switch {
-		case req.GetAlgorithm() == "":
-			req.Algorithm = kTDF3Algorithm
-			tdf3Reqs = append(tdf3Reqs, req)
-		default:
-			tdf3Reqs = append(tdf3Reqs, req)
-		}
-	}
+	tdf3Reqs := body.GetRequests()
 	var results policyKAOResults
 	additionalRewrapContext, err := getAdditionalRewrapContext(header)
 	if err != nil {
@@ -984,7 +994,9 @@ func (p *Provider) verifyRewrapRequests(ctx context.Context, req *kaspb.Unsigned
 			}
 
 			kid := trust.KeyIdentifier(kao.GetKeyAccessObject().GetKid())
-			dek, err = p.KeyDelegator.Decrypt(ctx, kid, kao.GetKeyAccessObject().GetWrappedKey(), compressedKey)
+			var keyDetails trust.KeyDetails
+			dek, keyDetails, err = p.KeyDelegator.DecryptWithKeyDetails(ctx, kid, kao.GetKeyAccessObject().GetWrappedKey(), compressedKey)
+			setResolvedKeyAlgorithm(results, kao, keyDetails)
 			if err != nil {
 				p.Logger.WarnContext(ctx, "failed to decrypt EC key", slog.Any("error", err))
 				recordDEKFailure(results, kao, err)
@@ -998,7 +1010,9 @@ func (p *Provider) verifyRewrapRequests(ctx context.Context, req *kaspb.Unsigned
 			}
 
 			kid := trust.KeyIdentifier(kao.GetKeyAccessObject().GetKid())
-			dek, err = p.KeyDelegator.Decrypt(ctx, kid, kao.GetKeyAccessObject().GetWrappedKey(), nil)
+			var keyDetails trust.KeyDetails
+			dek, keyDetails, err = p.KeyDelegator.DecryptWithKeyDetails(ctx, kid, kao.GetKeyAccessObject().GetWrappedKey(), nil)
+			setResolvedKeyAlgorithm(results, kao, keyDetails)
 			if err != nil {
 				p.Logger.WarnContext(ctx, "failed to decrypt hybrid key", slog.Any("error", err))
 				recordDEKFailure(results, kao, err)
@@ -1012,7 +1026,9 @@ func (p *Provider) verifyRewrapRequests(ctx context.Context, req *kaspb.Unsigned
 			}
 
 			kid := trust.KeyIdentifier(kao.GetKeyAccessObject().GetKid())
-			dek, err = p.KeyDelegator.Decrypt(ctx, kid, kao.GetKeyAccessObject().GetWrappedKey(), nil)
+			var keyDetails trust.KeyDetails
+			dek, keyDetails, err = p.KeyDelegator.DecryptWithKeyDetails(ctx, kid, kao.GetKeyAccessObject().GetWrappedKey(), nil)
+			setResolvedKeyAlgorithm(results, kao, keyDetails)
 			if err != nil {
 				p.Logger.WarnContext(ctx, "failed to decrypt ML-KEM key", slog.Any("error", err))
 				recordDEKFailure(results, kao, err)
@@ -1037,13 +1053,16 @@ func (p *Provider) verifyRewrapRequests(ctx context.Context, req *kaspb.Unsigned
 				}
 			}
 
-			dek, err = p.KeyDelegator.Decrypt(ctx, kidsToCheck[0], kao.GetKeyAccessObject().GetWrappedKey(), nil)
-			for _, kid := range kidsToCheck[1:] {
-				p.Logger.WarnContext(ctx, "continue paging through legacy KIDs for kid free kao", slog.Any("error", err))
+			for i, kid := range kidsToCheck {
+				if i > 0 {
+					p.Logger.WarnContext(ctx, "continue paging through legacy KIDs for kid free kao", slog.Any("error", err))
+				}
+				var keyDetails trust.KeyDetails
+				dek, keyDetails, err = p.KeyDelegator.DecryptWithKeyDetails(ctx, kid, kao.GetKeyAccessObject().GetWrappedKey(), nil)
+				setResolvedKeyAlgorithm(results, kao, keyDetails)
 				if err == nil {
 					break
 				}
-				dek, err = p.KeyDelegator.Decrypt(ctx, kid, kao.GetKeyAccessObject().GetWrappedKey(), nil)
 			}
 		default:
 			// handle unsupported key types
@@ -1081,13 +1100,12 @@ func (p *Provider) verifyRewrapRequests(ctx context.Context, req *kaspb.Unsigned
 			continue
 		}
 
-		results[kao.GetKeyAccessObjectId()] = kaoResult{
-			ID:  kao.GetKeyAccessObjectId(),
-			DEK: dek,
-			Audit: rewrapAuditOutcome{
-				PolicyVerified: true,
-			},
-		}
+		kaoID := kao.GetKeyAccessObjectId()
+		current := results[kaoID]
+		current.ID = kaoID
+		current.DEK = dek
+		current.Audit.PolicyVerified = true
+		results[kaoID] = current
 
 		anyValidKAOs = true
 	}
@@ -1308,6 +1326,7 @@ func (p *Provider) tdf3Rewrap(ctx context.Context, requests []*kaspb.UnsignedRew
 				Audit: rewrapAuditOutcome{
 					Result:         audit.ActionResultSuccess,
 					PolicyVerified: true,
+					KeyAlgorithm:   kaoRes.Audit.KeyAlgorithm,
 					Classified:     true,
 				},
 			}
@@ -1395,6 +1414,7 @@ func (p *Provider) auditRewrapOutcomes(
 					Result:         audit.ActionResultError,
 					FailureReason:  rewrapReasonIncomplete,
 					PolicyVerified: kaoRes.Audit.PolicyVerified,
+					KeyAlgorithm:   kaoRes.Audit.KeyAlgorithm,
 					Classified:     true,
 				}
 			}
@@ -1407,7 +1427,7 @@ func (p *Provider) auditRewrapOutcomes(
 				KAOID:           kaoID,
 				KAOType:         normalizeKAOType(kao.GetKeyAccessObject().GetKeyType()),
 				TDFFormat:       kTDF3Format,
-				Algorithm:       req.GetAlgorithm(),
+				Algorithm:       kaoRes.Audit.KeyAlgorithm,
 				PolicyBinding:   kao.GetKeyAccessObject().GetPolicyBinding().GetHash(),
 				KeyID:           kao.GetKeyAccessObject().GetKid(),
 				SessionKeyType:  sessionKeyType,

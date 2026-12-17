@@ -89,6 +89,11 @@ Defensive request events may accompany KAO events.
   `remote`, `mlkem-wrapped`, `hybrid-wrapped`, `nanotdf`, or `unknown` for
   unrecognized non-empty values) when `key_type` is non-empty; request-level
   failures and KAOs with an empty or nil `key_type` omit `kaoType`.
+- `algorithm` records the resolved KAS key algorithm (for example `rsa:2048`,
+  `rsa:4096`, `ec:secp256r1`, `mlkem:768`, `mlkem:1024`, `hpqt:xwing`,
+  `hpqt:secp256r1-mlkem768`, or `hpqt:secp384r1-mlkem1024`) once key lookup
+  succeeds, and is empty when no KAS key was resolved. `sessionKeyType` records
+  the client session key type parsed from `clientPublicKey`.
 - `object.id` is the verified policy UUID, then the request policy ID, or empty.
 - Unverified parsed UUIDs are recorded as `claimed_policy_uuid` metadata.
 - `object.attributes` is populated only after policy verification.

@@ -34,7 +34,9 @@ after a commit does not undo the operation.
   `policy_verified` and `suspected_tamper`; KAO events also include `kao_id`
   and, when `key_type` is non-empty, normalized `kaoType` (`wrapped`,
   `ec-wrapped`, `remote`, `mlkem-wrapped`, `hybrid-wrapped`, `nanotdf`, or
-  `unknown`).
+  `unknown`). `algorithm` records the resolved KAS wrapping key algorithm (such
+  as `rsa:2048`, `rsa:4096`, `ec:secp256r1`, `mlkem:768`, or `hpqt:xwing`) once
+  key lookup succeeds, and is empty before key resolution.
 - Unverified policy attributes are omitted. Downstream mappings must treat
   denials as `failure` and can route `suspected_tamper: true`.
 

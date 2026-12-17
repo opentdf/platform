@@ -132,7 +132,7 @@ func listKasGrants(cmd *cobra.Command, args []string) {
 	h := common.NewHandler(c)
 	defer h.Close()
 
-	cmd.Println(cli.WarningMessage(`Grants are now Key Mappings. The ability to list grants will be removed in the next release.`))
+	cmd.PrintErrln(cli.WarningMessage(`Grants are now Key Mappings. The ability to list grants will be removed in the next release.`))
 
 	kasF := c.Flags.GetOptionalString("kas")
 	limit := c.Flags.GetRequiredInt32("limit")

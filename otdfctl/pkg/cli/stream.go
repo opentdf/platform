@@ -95,7 +95,11 @@ func renderStyledTable(w io.Writer, headers []string, row func(any) []string, it
 		rows = append(rows, row(item))
 	}
 
-	headers, rows = fitStreamColumnsToWidth(headers, rows, TermWidth())
+	maxWidth := TermWidth()
+	if maxWidth <= 0 {
+		maxWidth = defaultWidth
+	}
+	headers, rows = fitStreamColumnsToWidth(headers, rows, maxWidth)
 
 	t := table.New().
 		Border(lipgloss.RoundedBorder()).
@@ -106,7 +110,11 @@ func renderStyledTable(w io.Writer, headers []string, row func(any) []string, it
 		t = t.Headers(headers...)
 	}
 
-	_, err := io.WriteString(w, t.String()+"\n")
+	view := t.String()
+	if lipgloss.Width(view) > maxWidth {
+		view = t.Width(maxWidth).String()
+	}
+	_, err := io.WriteString(w, view+"\n")
 	return err
 }
 

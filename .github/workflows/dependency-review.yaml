@@ -21,6 +21,12 @@ on:
         required: false
         type: string
 
+# Only PR updates share a group; other invocations run independently.
+# The file prefix keeps reusable workflows separate from their callers.
+concurrency:
+  group: dependency-review-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   dependency-review:
     runs-on: ubuntu-latest

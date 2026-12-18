@@ -28,6 +28,12 @@ on:
         required: false
         default: ''
 
+# Only PR updates share a group; other invocations run independently.
+# The file prefix keeps reusable workflows separate from their callers.
+concurrency:
+  group: checks-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions: {}
 
 jobs:

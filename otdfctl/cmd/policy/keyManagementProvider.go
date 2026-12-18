@@ -120,6 +120,10 @@ func listProviderConfig(cmd *cobra.Command, args []string) {
 		cli.ExitWithError("Failed to list provider configs", err)
 	}
 
+	if common.HandleListJSON(c, "provider_configs", resp.GetProviderConfigs(), resp.GetPagination(), nil) {
+		return
+	}
+
 	t := cli.NewTable(
 		// columns should be id, name, config, labels, created_at, updated_at
 		table.NewFlexColumn("id", "Provider Config ID", cli.FlexColumnWidthThree),

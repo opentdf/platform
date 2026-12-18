@@ -158,6 +158,10 @@ func listSubjectConditionSets(cmd *cobra.Command, args []string) {
 		cli.ExitWithError("Error listing subject condition sets", err)
 	}
 
+	if common.HandleListJSON(c, "subject_condition_sets", resp.GetSubjectConditionSets(), resp.GetPagination(), nil) {
+		return
+	}
+
 	t := cli.NewTable(
 		cli.NewUUIDColumn(),
 		table.NewFlexColumn("namespace", "Namespace", cli.FlexColumnWidthFour),

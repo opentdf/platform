@@ -132,7 +132,7 @@ func listKasGrants(cmd *cobra.Command, args []string) {
 	h := common.NewHandler(c)
 	defer h.Close()
 
-	cmd.Println(cli.WarningMessage(`Grants are now Key Mappings. The ability to list grants will be removed in the next release.`))
+	cmd.PrintErrln(cli.WarningMessage(`Grants are now Key Mappings. The ability to list grants will be removed in the next release.`))
 
 	kasF := c.Flags.GetOptionalString("kas")
 	limit := c.Flags.GetRequiredInt32("limit")
@@ -155,6 +155,10 @@ func listKasGrants(cmd *cobra.Command, args []string) {
 	grants, page, err := h.ListKasGrants(cmd.Context(), kasID, kasURI, limit, offset)
 	if err != nil {
 		cli.ExitWithError("Failed to list assigned KAS Grants", err)
+	}
+
+	if common.HandleListJSON(c, "", grants, nil, nil) {
+		return
 	}
 
 	rows := []table.Row{}

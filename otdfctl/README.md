@@ -23,6 +23,18 @@ On Linux, persistent profiles require an available, unlocked Secret Service keyr
 
 Load up the platform (see its [README](https://github.com/opentdf/platform?tab=readme-ov-file#run) for instructions).
 
+### List Output
+
+List commands write JSON one record at a time when JSON output is enabled.
+Existing response fields and pagination options are preserved. Human-readable
+tables buffer rows for alignment. APIs that return a page still hold that page
+in memory while writing its records.
+
+Check the command's exit status before treating its output as complete. A fetch
+or encoding error closes the JSON array and response envelope around the records
+already written, reports the error on stderr, and exits nonzero. A writer error,
+including a broken pipe, can leave incomplete JSON.
+
 ## Development
 
 ### CLI

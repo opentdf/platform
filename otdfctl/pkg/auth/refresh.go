@@ -45,41 +45,17 @@ func refreshAccessToken(ctx context.Context, profile *profiles.OtdfctlProfileSto
 		return ErrNoRefreshToken
 	}
 
-	endpoint := profile.GetEndpoint()
-	tlsNoVerify := profile.GetTLSNoVerify()
-
-	normalized, err := utils.NormalizeEndpoint(endpoint)
+	cfg, err := refreshConfig(profile, creds.AccessToken, resolveEndpoint)
 	if err != nil {
-		return fmt.Errorf("failed to normalize endpoint: %w", err)
-	}
-
-	tokenEndpoint, err := resolveEndpoint(normalized.String(), tlsNoVerify)
-	if err != nil {
-		return fmt.Errorf("failed to get token endpoint: %w", err)
-	}
-
-	clientID := creds.AccessToken.ClientID
-	if clientID == "" {
-		clientID = DefaultPublicClientID
-	}
-
-	oauth2Config := &oauth2.Config{
-		ClientID: clientID,
-		Endpoint: oauth2.Endpoint{
-			TokenURL: tokenEndpoint,
-		},
+		return err
 	}
 
 	oldToken := &oauth2.Token{
 		RefreshToken: creds.AccessToken.RefreshToken,
 	}
 
-	if tlsNoVerify {
-		httpClient := utils.NewHTTPClient(tlsNoVerify)
-		ctx = context.WithValue(ctx, oauth2.HTTPClient, httpClient)
-	}
-
-	tokenSource := oauth2Config.TokenSource(ctx, oldToken)
+	ctx = context.WithValue(ctx, oauth2.HTTPClient, tuiHTTPClient(profile.GetTLSNoVerify()))
+	tokenSource := cfg.TokenSource(ctx, oldToken)
 	newToken, err := tokenSource.Token()
 	if err != nil {
 		if isInvalidGrant(err) {
@@ -108,10 +84,11 @@ func refreshAccessToken(ctx context.Context, profile *profiles.OtdfctlProfileSto
 	newCreds := profiles.AuthCredentials{
 		AuthType: profiles.AuthTypeAccessToken,
 		AccessToken: profiles.AuthCredentialsAccessToken{
-			ClientID:     clientID,
-			AccessToken:  newToken.AccessToken,
-			RefreshToken: refreshToken,
-			Expiration:   expiration,
+			ClientID:      cfg.ClientID,
+			TokenEndpoint: creds.AccessToken.TokenEndpoint,
+			AccessToken:   newToken.AccessToken,
+			RefreshToken:  refreshToken,
+			Expiration:    expiration,
 		},
 	}
 
@@ -121,6 +98,32 @@ func refreshAccessToken(ctx context.Context, profile *profiles.OtdfctlProfileSto
 
 	slog.Debug("access token refreshed and saved")
 	return nil
+}
+
+// refreshConfig keeps TUI refresh tokens bound to their original token endpoint.
+// Only credentials without a pin use platform discovery.
+func refreshConfig(profile *profiles.OtdfctlProfileStore, creds profiles.AuthCredentialsAccessToken, resolve tokenEndpointResolver) (*oauth2.Config, error) {
+	endpoint := profile.GetEndpoint()
+	insecure := profile.GetTLSNoVerify()
+	tokenEndpoint := creds.TokenEndpoint
+	if tokenEndpoint == "" {
+		normalized, err := utils.NormalizeEndpoint(endpoint)
+		if err != nil {
+			return nil, fmt.Errorf("failed to normalize endpoint: %w", err)
+		}
+		tokenEndpoint, err = resolve(normalized.String(), insecure)
+		if err != nil {
+			return nil, fmt.Errorf("failed to get token endpoint: %w", err)
+		}
+	}
+	if !safeOIDCEndpoint(tokenEndpoint, insecure || isLoopbackEndpoint(endpoint)) {
+		return nil, errors.New("unsafe token endpoint")
+	}
+	clientID := creds.ClientID
+	if clientID == "" {
+		clientID = DefaultPublicClientID
+	}
+	return &oauth2.Config{ClientID: clientID, Endpoint: oauth2.Endpoint{TokenURL: tokenEndpoint}}, nil
 }
 
 // IsTokenExpired checks if the access token in the profile is expired.

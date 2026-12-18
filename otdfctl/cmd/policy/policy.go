@@ -3,6 +3,8 @@ package policy
 import (
 	"strings"
 
+	"github.com/opentdf/platform/otdfctl/cmd/consolecmd"
+
 	"github.com/opentdf/platform/otdfctl/pkg/cli"
 	"github.com/opentdf/platform/otdfctl/pkg/handlers"
 	"github.com/opentdf/platform/otdfctl/pkg/man"
@@ -124,6 +126,7 @@ func getSortOption(c *cli.Cli) handlers.SortOption {
 }
 
 func InitCommands() {
+	Cmd.AddCommand(consolecmd.New("policy/tui"))
 	initActionsCommands()
 	initAttributesCommands()
 	initAttributeValuesCommands()

@@ -42,3 +42,25 @@ func (c PlatformConfiguration) platformEndpoint() (string, error) {
 	}
 	return value, nil
 }
+
+func (c PlatformConfiguration) tokenEndpointAuthMethodsSupported() []string {
+	idpCfg := c.getIdpConfig()
+	raw, ok := idpCfg["token_endpoint_auth_methods_supported"]
+	if !ok || raw == nil {
+		return nil
+	}
+	switch v := raw.(type) {
+	case []string:
+		return v
+	case []interface{}:
+		methods := make([]string, 0, len(v))
+		for _, item := range v {
+			if s, isStr := item.(string); isStr {
+				methods = append(methods, s)
+			}
+		}
+		return methods
+	default:
+		return nil
+	}
+}

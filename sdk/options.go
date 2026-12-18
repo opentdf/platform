@@ -1,6 +1,7 @@
 package sdk
 
 import (
+	"context"
 	"crypto/rsa"
 	"crypto/tls"
 	"log/slog"
@@ -61,6 +62,8 @@ type config struct {
 	coreConn                           *ConnectRPCConnection
 	entityResolutionConn               *ConnectRPCConnection
 	shouldValidatePlatformConnectivity bool
+	initializationContext              context.Context //nolint:containedctx // Constructor options hold this only until New moves it into a local variable.
+	initialization                     httputil.InitializationOptions
 	fulfillableObligationFQNs          []string
 	logger                             *slog.Logger
 }
@@ -72,6 +75,33 @@ type tdfFeatures struct {
 }
 
 type PlatformConfiguration map[string]interface{}
+
+// WithInitializationContext controls constructor-time health, configuration, and
+// OIDC discovery reads. It has no effect on requests made after New returns.
+// The default is context.Background(); a nil context is rejected by New.
+func WithInitializationContext(ctx context.Context) Option {
+	return func(c *config) {
+		c.initializationContext = ctx
+	}
+}
+
+// WithInitializationAttemptTimeout limits each constructor-time metadata attempt.
+// Zero preserves the HTTP client's timeout (120 seconds by default). Negative
+// values are rejected by New. Use WithInitializationContext for a total budget.
+func WithInitializationAttemptTimeout(timeout time.Duration) Option {
+	return func(c *config) {
+		c.initialization.AttemptTimeout = timeout
+	}
+}
+
+// WithInitializationRetry enables or disables one retry for transient transport
+// failures during constructor-time metadata reads. It is enabled by default.
+// Token requests, resource operations, and SDK.IsHealthy are unaffected.
+func WithInitializationRetry(enabled bool) Option {
+	return func(c *config) {
+		c.initialization.Retry = enabled
+	}
+}
 
 // WithInsecureSkipVerifyConn returns an Option that sets up HTTPS connection without verification.
 func WithInsecureSkipVerifyConn() Option {

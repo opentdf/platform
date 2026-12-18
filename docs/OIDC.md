@@ -38,6 +38,12 @@ OpenTDF deployments commonly involve two different discovery documents:
 
 OpenTDF discovers the configured provider at startup and republishes selected metadata under `idp`, together with `platform_issuer`, in its own well-known configuration. OpenTDF Policy Enforcement Points (PEPs) should use the SDK to read this platform configuration and bootstrap IdP endpoint discovery from only the OpenTDF platform endpoint, rather than requiring separate IdP endpoint configuration. A PEP must still supply its client ID and any required credentials, and authentication still happens at the external IdP.
 
+With authentication enabled, the Platform loads discovery metadata and a
+non-empty JWKS before opening its HTTP listener. Initialization has a combined
+30-second deadline. A fetch or parse error aborts startup, and the CLI exits with
+status 1; readiness is never reported for that failed initialization. Background
+refreshes continue after startup, retaining cached keys if a refresh fails.
+
 ## Relevant OIDC concepts in OpenTDF
 
 - **Issuer**

@@ -9,7 +9,8 @@ import (
 
 	"github.com/casbin/casbin/v2/model"
 	"github.com/creasty/defaults"
-	"github.com/lestrrat-go/jwx/v2/jwt"
+	jwtv2 "github.com/lestrrat-go/jwx/v2/jwt"
+	"github.com/lestrrat-go/jwx/v3/jwt"
 	internalauthz "github.com/opentdf/platform/service/internal/auth/authz"
 	"github.com/opentdf/platform/service/logger"
 	"github.com/opentdf/platform/service/pkg/authz"
@@ -580,7 +581,7 @@ type staticProvider struct {
 	err   error
 }
 
-func (p staticProvider) Roles(_ context.Context, _ jwt.Token, _ authz.RoleRequest) ([]string, error) {
+func (p staticProvider) Roles(_ context.Context, _ jwtv2.Token, _ authz.RoleRequest) ([]string, error) {
 	return p.roles, p.err
 }
 
@@ -589,7 +590,7 @@ type countingProvider struct {
 	count int
 }
 
-func (p *countingProvider) Roles(_ context.Context, _ jwt.Token, _ authz.RoleRequest) ([]string, error) {
+func (p *countingProvider) Roles(_ context.Context, _ jwtv2.Token, _ authz.RoleRequest) ([]string, error) {
 	p.count++
 	return p.roles, nil
 }

@@ -1,18 +1,21 @@
 package auth
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/lestrrat-go/jwx/v2/jwa"
-	"github.com/lestrrat-go/jwx/v2/jwk"
-	"github.com/lestrrat-go/jwx/v2/jws"
-	"github.com/lestrrat-go/jwx/v2/jwt"
+	"github.com/lestrrat-go/jwx/v3/jwa"
+	"github.com/lestrrat-go/jwx/v3/jwk"
+	"github.com/lestrrat-go/jwx/v3/jws"
+	"github.com/lestrrat-go/jwx/v3/jwt"
+	"github.com/opentdf/platform/service/internal/jwtclaims"
 	"github.com/opentdf/platform/service/logger"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -26,7 +29,7 @@ type tokenVerifierFixture struct {
 
 func newTokenVerifierFixture(t *testing.T) *tokenVerifierFixture {
 	privateKey, publicKeyJWK := newTokenVerifierKeyPair(t)
-	require.NoError(t, publicKeyJWK.Set(jwk.AlgorithmKey, jwa.RS256))
+	require.NoError(t, publicKeyJWK.Set(jwk.AlgorithmKey, jwa.RS256()))
 
 	return newTokenVerifierFixtureWithPublicKey(t, privateKey, publicKeyJWK)
 }
@@ -34,7 +37,7 @@ func newTokenVerifierFixture(t *testing.T) *tokenVerifierFixture {
 func newTokenVerifierFixtureWithoutPublicKeyAlgorithm(t *testing.T) *tokenVerifierFixture {
 	privateKey, publicKeyJWK := newTokenVerifierKeyPair(t)
 	require.NoError(t, publicKeyJWK.Remove(jwk.AlgorithmKey))
-	_, hasAlgorithm := publicKeyJWK.Get(jwk.AlgorithmKey)
+	_, hasAlgorithm := jwtclaims.Field(publicKeyJWK, jwk.AlgorithmKey)
 	require.False(t, hasAlgorithm)
 
 	return newTokenVerifierFixtureWithPublicKey(t, privateKey, publicKeyJWK)
@@ -46,7 +49,7 @@ func newTokenVerifierKeyPair(t *testing.T) (*rsa.PrivateKey, jwk.Key) {
 	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)
 
-	publicKeyJWK, err := jwk.FromRaw(privateKey.PublicKey)
+	publicKeyJWK, err := jwk.Import(privateKey.PublicKey)
 	require.NoError(t, err)
 	require.NoError(t, publicKeyJWK.Set(jws.KeyIDKey, "test-key"))
 
@@ -98,7 +101,7 @@ func (f *tokenVerifierFixture) signToken(t *testing.T, issuer, audience string, 
 	require.NoError(t, token.Set(jwt.IssuerKey, issuer))
 	require.NoError(t, token.Set(jwt.AudienceKey, audience))
 
-	key, err := jwk.FromRaw(signer)
+	key, err := jwk.Import(signer)
 	require.NoError(t, err)
 
 	keyID := f.keyID
@@ -107,9 +110,9 @@ func (f *tokenVerifierFixture) signToken(t *testing.T, issuer, audience string, 
 	}
 
 	require.NoError(t, key.Set(jws.KeyIDKey, keyID))
-	require.NoError(t, key.Set(jwk.AlgorithmKey, jwa.RS256))
+	require.NoError(t, key.Set(jwk.AlgorithmKey, jwa.RS256()))
 
-	signedToken, err := jwt.Sign(token, jwt.WithKey(jwa.RS256, key))
+	signedToken, err := jwt.Sign(token, jwt.WithKey(jwa.RS256(), key))
 	require.NoError(t, err)
 
 	return string(signedToken)
@@ -131,7 +134,8 @@ func TestNewTokenVerifier_UsesDiscoveredIssuer(t *testing.T) {
 	token := fixture.signToken(t, fixture.server.URL, "test-audience", fixture.privateKey)
 	verifiedToken, err := verifier.VerifyAccessToken(t.Context(), token)
 	require.NoError(t, err)
-	assert.Equal(t, "user-123", verifiedToken.Subject())
+	subject, _ := verifiedToken.Subject()
+	assert.Equal(t, "user-123", subject)
 }
 
 func TestTokenVerifier_VerifyAccessToken(t *testing.T) {
@@ -150,7 +154,8 @@ func TestTokenVerifier_VerifyAccessToken(t *testing.T) {
 
 		verifiedToken, err := verifier.VerifyAccessToken(t.Context(), token)
 		require.NoError(t, err)
-		assert.Equal(t, "user-123", verifiedToken.Subject())
+		subject, _ := verifiedToken.Subject()
+		assert.Equal(t, "user-123", subject)
 	})
 
 	t.Run("invalid audience", func(t *testing.T) {
@@ -186,15 +191,111 @@ func TestTokenVerifier_VerifyAccessToken(t *testing.T) {
 
 		verifiedToken, err := missingAlgVerifier.VerifyAccessToken(t.Context(), token)
 		require.NoError(t, err)
-		assert.Equal(t, "user-123", verifiedToken.Subject())
+		subject, _ := verifiedToken.Subject()
+		assert.Equal(t, "user-123", subject)
 	})
 }
 
 func TestTokenVerifier_NilHandling(t *testing.T) {
 	authn := &Authentication{}
 	assert.Nil(t, authn.AccessTokenVerifier())
+	require.NoError(t, authn.Close(t.Context()))
 
 	var verifier *TokenVerifier
 	_, err := verifier.VerifyAccessToken(t.Context(), "token")
 	require.ErrorIs(t, err, errNilTokenVerifier)
+	require.NoError(t, verifier.Close(t.Context()))
+}
+
+func TestTokenVerifier_Close(t *testing.T) {
+	fixture := newTokenVerifierFixture(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	verifier, err := NewTokenVerifier(ctx, AuthNConfig{
+		Issuer:       fixture.server.URL,
+		Audience:     "test-audience",
+		CacheRefresh: "15m",
+	}, logger.CreateTestLogger())
+	require.NoError(t, err)
+
+	require.NoError(t, verifier.Close(t.Context()))
+	cancel()
+	require.NoError(t, verifier.Close(t.Context()))
+}
+
+func TestNewTokenVerifier_InitialJWKSFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"unavailable", http.StatusServiceUnavailable, "unavailable"},
+		{"invalid JSON", http.StatusOK, "invalid"},
+		{"empty key set", http.StatusOK, `{"keys":[]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var issuer string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == DiscoveryPath {
+					assert.NoError(t, json.NewEncoder(w).Encode(map[string]string{"issuer": issuer, "jwks_uri": issuer + "/jwks"}))
+					return
+				}
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer server.Close()
+			issuer = server.URL
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			verifier, err := NewTokenVerifier(ctx, AuthNConfig{Issuer: issuer, Audience: "test", CacheRefresh: "15m"}, logger.CreateTestLogger())
+			require.Error(t, err)
+			require.Nil(t, verifier)
+			require.NotErrorIs(t, err, context.DeadlineExceeded, "initial fetch error must reach the caller before its deadline")
+		})
+	}
+}
+
+func TestNewTokenVerifier_RefreshSurvivesInitialization(t *testing.T) {
+	var issuer string
+	var fetches atomic.Int32
+	_, publicKey := newTokenVerifierKeyPair(t)
+	keySet := jwk.NewSet()
+	require.NoError(t, keySet.AddKey(publicKey))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == DiscoveryPath {
+			assert.NoError(t, json.NewEncoder(w).Encode(map[string]string{"issuer": issuer, "jwks_uri": issuer + "/jwks"}))
+			return
+		}
+		fetches.Add(1)
+		assert.NoError(t, json.NewEncoder(w).Encode(keySet))
+	}))
+	defer server.Close()
+	issuer = server.URL
+	verifier, err := NewTokenVerifier(t.Context(), AuthNConfig{Issuer: issuer, Audience: "test", CacheRefresh: "20ms"}, logger.CreateTestLogger())
+	require.NoError(t, err)
+	defer func() { require.NoError(t, verifier.Close(t.Context())) }()
+	initial := fetches.Load()
+	refreshCtx, cancelRefresh := context.WithTimeout(t.Context(), time.Second)
+	defer cancelRefresh()
+	_, err = verifier.cache.Refresh(refreshCtx, issuer+"/jwks")
+	require.NoError(t, err)
+	require.Greater(t, fetches.Load(), initial)
+}
+
+func TestTokenVerifier_PublicCompatibilityAndClaims(t *testing.T) {
+	fixture := newTokenVerifierFixture(t)
+	verifier, err := NewTokenVerifier(t.Context(), AuthNConfig{Issuer: fixture.server.URL, Audience: "test-audience", CacheRefresh: "15m"}, logger.CreateTestLogger())
+	require.NoError(t, err)
+	authenticator := &Authentication{tokenVerifier: verifier}
+	raw := fixture.signToken(t, fixture.server.URL, "test-audience", fixture.privateKey)
+	legacy, err := authenticator.AccessTokenVerifier().VerifyAccessToken(t.Context(), raw)
+	require.NoError(t, err)
+	require.Equal(t, "user-123", legacy.Subject())
+	claims, err := authenticator.ClaimsVerifier().VerifyClaims(t.Context(), raw)
+	require.NoError(t, err)
+	require.Equal(t, "user-123", claims.Subject())
+	invalid := fixture.signToken(t, fixture.server.URL, "wrong-audience", fixture.privateKey)
+	_, err = authenticator.ClaimsVerifier().VerifyClaims(t.Context(), invalid)
+	require.Error(t, err)
 }

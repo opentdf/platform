@@ -5,9 +5,11 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/opentdf/platform/service/internal/authcontext"
+
 	"connectrpc.com/connect"
-	"github.com/lestrrat-go/jwx/v2/jwk"
-	"github.com/lestrrat-go/jwx/v2/jwt"
+	"github.com/lestrrat-go/jwx/v3/jwk"
+	"github.com/lestrrat-go/jwx/v3/jwt"
 	"github.com/opentdf/platform/protocol/go/kas"
 	"github.com/opentdf/platform/service/logger"
 	ctxAuth "github.com/opentdf/platform/service/pkg/auth"
@@ -35,7 +37,7 @@ func TestIPCMetadataClientInterceptor(t *testing.T) {
 				md := metadata.New(map[string]string{
 					ctxAuth.ClientIDKey: mockClientID,
 				})
-				ctx = ctxAuth.ContextWithAuthNInfo(ctx, mockJWK, mockToken, mockAccessToken)
+				ctx = authcontext.ContextWithAuthNInfo(ctx, mockJWK, mockToken, mockAccessToken)
 				return metadata.NewIncomingContext(ctx, md)
 			},
 			isClient: true,
@@ -68,7 +70,7 @@ func TestIPCMetadataClientInterceptor(t *testing.T) {
 					ctxAuth.ClientIDKey: mockClientID,
 					"custom-key":        "custom-value",
 				})
-				ctx = ctxAuth.ContextWithAuthNInfo(ctx, mockJWK, mockToken, mockAccessToken)
+				ctx = authcontext.ContextWithAuthNInfo(ctx, mockJWK, mockToken, mockAccessToken)
 				return metadata.NewIncomingContext(ctx, md)
 			},
 			isClient: true,
@@ -135,7 +137,7 @@ func TestIPCMetadataClientInterceptor_Integration(t *testing.T) {
 		md := metadata.New(map[string]string{
 			ctxAuth.ClientIDKey: clientID,
 		})
-		ctx = ctxAuth.ContextWithAuthNInfo(ctx, mockJWK, mockToken, accessToken)
+		ctx = authcontext.ContextWithAuthNInfo(ctx, mockJWK, mockToken, accessToken)
 
 		ctx = metadata.NewIncomingContext(ctx, md)
 
@@ -258,13 +260,14 @@ func TestIPCUnaryServerInterceptor(t *testing.T) {
 					for _, key := range tt.expectedIncomingMDKeys {
 						assert.NotEmpty(t, md.Get(key), "metadata key %s should exist", key)
 					}
-					retrievedJWT := ctxAuth.GetAccessTokenFromContext(postInterceptorCtx, testLogger)
+					retrievedJWT := authcontext.GetAccessTokenFromContext(postInterceptorCtx, testLogger)
 					require.NotNil(t, retrievedJWT)
-					assert.Equal(t, "ipc-user", retrievedJWT.Subject())
+					subject, _ := retrievedJWT.Subject()
+					assert.Equal(t, "ipc-user", subject)
 					assert.Equal(t, string(validRawToken), ctxAuth.GetRawAccessTokenFromContext(postInterceptorCtx, testLogger))
 				} else {
 					assert.Zero(t, md.Len())
-					assert.Nil(t, ctxAuth.GetAccessTokenFromContext(postInterceptorCtx, testLogger))
+					assert.Nil(t, authcontext.GetAccessTokenFromContext(postInterceptorCtx, testLogger))
 				}
 				return connect.NewResponse(&kas.PublicKeyResponse{}), nil
 			}
@@ -317,9 +320,9 @@ func TestIPCUnaryServerInterceptor_Integration(t *testing.T) {
 			if len(accessTokens) > 0 {
 				receivedAccessToken = accessTokens[0]
 			}
-			retrievedJWT := ctxAuth.GetAccessTokenFromContext(ctx, testLogger)
+			retrievedJWT := authcontext.GetAccessTokenFromContext(ctx, testLogger)
 			require.NotNil(t, retrievedJWT)
-			receivedSubject = retrievedJWT.Subject()
+			receivedSubject, _ = retrievedJWT.Subject()
 			return connect.NewResponse(&kas.PublicKeyResponse{}), nil
 		}
 
@@ -362,20 +365,21 @@ func TestRehydrateIPCAuthContextPreservesExistingJWK(t *testing.T) {
 	require.NoError(t, err)
 	rawToken, err := jwt.Sign(mockJWT, jwt.WithInsecureNoSignature())
 	require.NoError(t, err)
-	mockJWK, err := jwk.FromRaw([]byte("existing-jwk"))
+	mockJWK, err := jwk.Import([]byte("existing-jwk"))
 	require.NoError(t, err)
 
 	ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs(ctxAuth.AccessTokenKey, string(rawToken)))
-	ctx = ctxAuth.ContextWithAuthNInfo(ctx, mockJWK, nil, "")
+	ctx = authcontext.ContextWithAuthNInfo(ctx, mockJWK, nil, "")
 
 	auth := Authentication{logger: testLogger}
 	rehydratedCtx, err := auth.rehydrateIPCAuthContext(ctx, "")
 	require.NoError(t, err)
-	require.Same(t, mockJWK, ctxAuth.GetJWKFromContext(rehydratedCtx, testLogger))
+	require.Same(t, mockJWK, authcontext.GetJWKFromContext(rehydratedCtx, testLogger))
 
-	retrievedJWT := ctxAuth.GetAccessTokenFromContext(rehydratedCtx, testLogger)
+	retrievedJWT := authcontext.GetAccessTokenFromContext(rehydratedCtx, testLogger)
 	require.NotNil(t, retrievedJWT)
-	assert.Equal(t, "rehydrated-user", retrievedJWT.Subject())
+	subject, _ := retrievedJWT.Subject()
+	assert.Equal(t, "rehydrated-user", subject)
 	assert.Equal(t, string(rawToken), ctxAuth.GetRawAccessTokenFromContext(rehydratedCtx, testLogger))
 }
 

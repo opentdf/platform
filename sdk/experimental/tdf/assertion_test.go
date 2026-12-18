@@ -10,10 +10,10 @@ import (
 	"testing"
 
 	"github.com/gowebpki/jcs"
-	"github.com/lestrrat-go/jwx/v2/jwa"
-	"github.com/lestrrat-go/jwx/v2/jwk"
-	"github.com/lestrrat-go/jwx/v2/jws"
-	"github.com/lestrrat-go/jwx/v2/jwt"
+	"github.com/lestrrat-go/jwx/v3/jwa"
+	"github.com/lestrrat-go/jwx/v3/jwk"
+	"github.com/lestrrat-go/jwx/v3/jws"
+	"github.com/lestrrat-go/jwx/v3/jwt"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -235,7 +235,7 @@ func TestAssertionSignWithCryptoSigner(t *testing.T) {
 func TestVerifyAssertionWithJWKInHeader(t *testing.T) {
 	signWithJWK := func(t *testing.T, privateKey *rsa.PrivateKey) Assertion {
 		t.Helper()
-		publicKey, err := jwk.FromRaw(privateKey.Public())
+		publicKey, err := jwk.Import(privateKey.Public())
 		require.NoError(t, err)
 
 		tok := jwt.New()
@@ -245,7 +245,7 @@ func TestVerifyAssertionWithJWKInHeader(t *testing.T) {
 		headers := jws.NewHeaders()
 		require.NoError(t, headers.Set(jws.JWKKey, publicKey))
 
-		signedTok, err := jwt.Sign(tok, jwt.WithKey(jwa.RS256, privateKey, jws.WithProtectedHeaders(headers)))
+		signedTok, err := jwt.Sign(tok, jwt.WithKey(jwa.RS256(), privateKey, jws.WithProtectedHeaders(headers)))
 		require.NoError(t, err)
 		return Assertion{
 			ID:      "test-assertion",

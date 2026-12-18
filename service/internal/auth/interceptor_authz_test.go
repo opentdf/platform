@@ -6,9 +6,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/opentdf/platform/service/internal/authcontext"
+
 	"connectrpc.com/connect"
 	"github.com/creasty/defaults"
-	"github.com/lestrrat-go/jwx/v2/jwt"
+	"github.com/lestrrat-go/jwx/v3/jwt"
 	"github.com/opentdf/platform/protocol/go/policy/attributes"
 	"github.com/opentdf/platform/protocol/go/policy/kasregistry"
 	"github.com/opentdf/platform/protocol/go/policy/kasregistry/kasregistryconnect"
@@ -552,7 +554,7 @@ func (s *InterceptorAuthzSuite) TestAuthorizeV2_UnregisteredResolverProcedureUse
 		Request:   connect.NewRequest(&attributes.GetAttributeRequest{}),
 		procedure: requestedRPC,
 	}
-	ctx := ctxAuth.ContextWithAuthNInfo(s.T().Context(), nil, s.newTokenWithRoles("attribute-reader"), "raw-token")
+	ctx := authcontext.ContextWithAuthNInfo(s.T().Context(), nil, s.newTokenWithRoles("attribute-reader"), "raw-token")
 	nextCalled := false
 	next := func(ctx context.Context, _ connect.AnyRequest) (connect.AnyResponse, error) {
 		nextCalled = true
@@ -577,7 +579,7 @@ func (s *InterceptorAuthzSuite) TestStreaming_AllowedRoleInvokesNext() {
 		logger:     s.logger,
 		authorizer: s.createV2Authorizer(csvPolicy),
 	}
-	ctx := ctxAuth.ContextWithAuthNInfo(s.T().Context(), nil, s.newTokenWithRoles("attribute-reader"), "raw-token")
+	ctx := authcontext.ContextWithAuthNInfo(s.T().Context(), nil, s.newTokenWithRoles("attribute-reader"), "raw-token")
 
 	called := false
 	next := func(context.Context, connect.StreamingHandlerConn) error {
@@ -599,7 +601,7 @@ func (s *InterceptorAuthzSuite) TestStreaming_DeniedReturnsPermissionDenied() {
 		logger:     s.logger,
 		authorizer: s.createV2Authorizer(csvPolicy),
 	}
-	ctx := ctxAuth.ContextWithAuthNInfo(s.T().Context(), nil, s.newTokenWithRoles("unrelated-role"), "raw-token")
+	ctx := authcontext.ContextWithAuthNInfo(s.T().Context(), nil, s.newTokenWithRoles("unrelated-role"), "raw-token")
 
 	called := false
 	next := func(context.Context, connect.StreamingHandlerConn) error {
@@ -676,7 +678,7 @@ func (s *InterceptorAuthzSuite) TestStreaming_DimensionScopedPolicyFailsClosed()
 		authorizer:            s.createV2Authorizer(csvPolicy),
 		authzResolverRegistry: registry,
 	}
-	ctx := ctxAuth.ContextWithAuthNInfo(s.T().Context(), nil, s.newTokenWithRoles("hr-admin"), "raw-token")
+	ctx := authcontext.ContextWithAuthNInfo(s.T().Context(), nil, s.newTokenWithRoles("hr-admin"), "raw-token")
 
 	called := false
 	next := func(context.Context, connect.StreamingHandlerConn) error {
@@ -705,7 +707,7 @@ func (s *InterceptorAuthzSuite) TestStreaming_V1_AllowedRoleInvokesNext() {
 		logger:     s.logger,
 		authorizer: s.createV1Authorizer(policyCfg),
 	}
-	ctx := ctxAuth.ContextWithAuthNInfo(s.T().Context(), nil, s.newTokenWithRoles("opentdf-admin"), "raw-token")
+	ctx := authcontext.ContextWithAuthNInfo(s.T().Context(), nil, s.newTokenWithRoles("opentdf-admin"), "raw-token")
 
 	called := false
 	next := func(context.Context, connect.StreamingHandlerConn) error {
@@ -728,7 +730,7 @@ func (s *InterceptorAuthzSuite) TestStreaming_V1_DeniedReturnsPermissionDenied()
 		logger:     s.logger,
 		authorizer: s.createV1Authorizer(policyCfg),
 	}
-	ctx := ctxAuth.ContextWithAuthNInfo(s.T().Context(), nil, s.newTokenWithRoles("unknown-role"), "raw-token")
+	ctx := authcontext.ContextWithAuthNInfo(s.T().Context(), nil, s.newTokenWithRoles("unknown-role"), "raw-token")
 
 	called := false
 	next := func(context.Context, connect.StreamingHandlerConn) error {
@@ -881,7 +883,7 @@ func (s *InterceptorAuthzSuite) TestAuthorizeV2_DenyPathReturnsPermissionDenied(
 
 	// token whose role is NOT authorized
 	token := s.newTokenWithRoles("other-role")
-	ctx := ctxAuth.ContextWithAuthNInfo(s.T().Context(), nil, token, "raw-token")
+	ctx := authcontext.ContextWithAuthNInfo(s.T().Context(), nil, token, "raw-token")
 	nextCalled := false
 	next := func(_ context.Context, _ connect.AnyRequest) (connect.AnyResponse, error) {
 		nextCalled = true

@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/opentdf/platform/service/internal/authcontext"
+
 	connectv2 "connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/opentdf/platform/service/internal/connectcompat"
@@ -54,7 +56,7 @@ func (a Authentication) ConnectAuthZInterceptorV2() connectv2.ServerInterceptor 
 				return next(ctx, spec, stream)
 			}
 
-			token := ctxAuth.GetAccessTokenFromContext(ctx, a.logger)
+			token := authcontext.GetAccessTokenFromContext(ctx, a.logger)
 			if token == nil {
 				return connectv2.NewError(connectv2.CodeUnauthenticated, "missing access token in context")
 			}

@@ -22,15 +22,17 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/opentdf/platform/service/internal/authcontext"
+
 	"connectrpc.com/connect"
 	"github.com/bmatcuk/doublestar"
-	"github.com/lestrrat-go/jwx/v2/jwa"
-	"github.com/lestrrat-go/jwx/v2/jwk"
-	"github.com/lestrrat-go/jwx/v2/jws"
-	"github.com/lestrrat-go/jwx/v2/jwt"
-
+	"github.com/lestrrat-go/jwx/v3/jwa"
+	"github.com/lestrrat-go/jwx/v3/jwk"
+	"github.com/lestrrat-go/jwx/v3/jws"
+	"github.com/lestrrat-go/jwx/v3/jwt"
 	internalauthz "github.com/opentdf/platform/service/internal/auth/authz"
 	_ "github.com/opentdf/platform/service/internal/auth/authz/casbin" // Register casbin authorizer
+	"github.com/opentdf/platform/service/internal/jwtclaims"
 	"github.com/opentdf/platform/service/logger"
 	ctxAuth "github.com/opentdf/platform/service/pkg/auth"
 	"github.com/opentdf/platform/service/pkg/authz"
@@ -56,16 +58,16 @@ var (
 		"/kas.AccessService/Rewrap",
 	}
 	// only asymmetric algorithms and no 'none'
-	allowedSignatureAlgorithms = map[jwa.SignatureAlgorithm]bool{ //nolint:exhaustive // only asymmetric algorithms
-		jwa.RS256: true,
-		jwa.RS384: true,
-		jwa.RS512: true,
-		jwa.ES256: true,
-		jwa.ES384: true,
-		jwa.ES512: true,
-		jwa.PS256: true,
-		jwa.PS384: true,
-		jwa.PS512: true,
+	allowedSignatureAlgorithms = map[jwa.SignatureAlgorithm]bool{ // only asymmetric algorithms
+		jwa.RS256(): true,
+		jwa.RS384(): true,
+		jwa.RS512(): true,
+		jwa.ES256(): true,
+		jwa.ES384(): true,
+		jwa.ES512(): true,
+		jwa.PS256(): true,
+		jwa.PS384(): true,
+		jwa.PS512(): true,
 	}
 
 	canonicalIPCHeaderClientID    = http.CanonicalHeaderKey("x-ipc-auth-client-id")
@@ -238,6 +240,12 @@ func NewAuthenticator(ctx context.Context, cfg Config, logger *logger.Logger, we
 		return nil, err
 	}
 	a.tokenVerifier = tokenVerifier
+	ready := false
+	defer func() {
+		if !ready {
+			_ = a.Close(context.WithoutCancel(ctx))
+		}
+	}()
 
 	if len(htuOrigins) == 0 && len(cfg.DPoP.HTU.Origins) > 0 {
 		logger.Warn("config server.auth.dpop.htu.origins contains only empty entries; expected DPoP htu origins are derived from the request Host")
@@ -351,6 +359,7 @@ func NewAuthenticator(ctx context.Context, cfg Config, logger *logger.Logger, we
 		logger.Warn("failed to register dpop capabilities", slog.Any("error", err))
 	}
 
+	ready = true
 	return a, nil
 }
 
@@ -789,7 +798,7 @@ func (a Authentication) ConnectAuthZInterceptor() connect.Interceptor {
 					return next(ctx, req)
 				}
 
-				token := ctxAuth.GetAccessTokenFromContext(ctx, a.logger)
+				token := authcontext.GetAccessTokenFromContext(ctx, a.logger)
 				if token == nil {
 					return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("missing access token in context"))
 				}
@@ -814,7 +823,7 @@ func (a Authentication) ConnectAuthZInterceptor() connect.Interceptor {
 					return next(ctx, conn)
 				}
 
-				token := ctxAuth.GetAccessTokenFromContext(ctx, a.logger)
+				token := authcontext.GetAccessTokenFromContext(ctx, a.logger)
 				if token == nil {
 					return connect.NewError(connect.CodeUnauthenticated, errors.New("missing access token in context"))
 				}
@@ -837,7 +846,8 @@ func (a Authentication) ConnectAuthZInterceptor() connect.Interceptor {
 }
 
 func permissionDeniedDecisionLogAttrs(token jwt.Token, decision *internalauthz.Decision, err error) []any {
-	attrs := []any{slog.String("azp", token.Subject())}
+	subject, _ := token.Subject()
+	attrs := []any{slog.String("azp", subject)}
 
 	if decision != nil && decision.Metadata.GroupsClaim != "" {
 		attrs = append(attrs, slog.Group(
@@ -935,7 +945,7 @@ func (a *Authentication) IPCMetadataClientInterceptor(log *logger.Logger) connec
 			}
 			req.Header().Add(canonicalIPCHeaderAccessToken, authToken)
 
-			parsed := ctxAuth.GetAccessTokenFromContext(ctx, log)
+			parsed := authcontext.GetAccessTokenFromContext(ctx, log)
 			if a == nil || a.ipcTokens == nil || parsed == nil {
 				return next(ctx, req)
 			}
@@ -976,7 +986,7 @@ func (a Authentication) IPCUnaryServerInterceptor() connect.UnaryInterceptorFunc
 // ConnectUnaryServerInterceptor auth middleware for validation.
 func (a Authentication) rehydrateIPCAuthContext(ctx context.Context, ref string) (context.Context, error) {
 	l := a.logger
-	if ctxAuth.GetAccessTokenFromContext(ctx, l) != nil && ctxAuth.GetRawAccessTokenFromContext(ctx, l) != "" {
+	if authcontext.GetAccessTokenFromContext(ctx, l) != nil && ctxAuth.GetRawAccessTokenFromContext(ctx, l) != "" {
 		return ctx, nil
 	}
 
@@ -991,10 +1001,10 @@ func (a Authentication) rehydrateIPCAuthContext(ctx context.Context, ref string)
 	}
 
 	if parsed := a.ipcTokens.take(ref, rawToken); parsed != nil {
-		return ctxAuth.ContextWithAuthNInfo(ctx, ctxAuth.GetJWKFromContext(ctx, l), parsed, rawToken), nil
+		return authcontext.ContextWithAuthNInfo(ctx, authcontext.GetJWKFromContext(ctx, l), parsed, rawToken), nil
 	}
 
-	parsed, err := jwt.Parse([]byte(rawToken), jwt.WithVerify(false), jwt.WithValidate(false))
+	parsed, err := jwt.ParseInsecure([]byte(rawToken))
 	if err != nil {
 		if l != nil {
 			l.ErrorContext(ctx, "failed to rehydrate IPC access token from metadata", slog.Any("error", err))
@@ -1002,7 +1012,7 @@ func (a Authentication) rehydrateIPCAuthContext(ctx context.Context, ref string)
 		return ctx, fmt.Errorf("rehydrate IPC access token from metadata: %w", err)
 	}
 
-	return ctxAuth.ContextWithAuthNInfo(ctx, ctxAuth.GetJWKFromContext(ctx, l), parsed, rawToken), nil
+	return authcontext.ContextWithAuthNInfo(ctx, authcontext.GetJWKFromContext(ctx, l), parsed, rawToken), nil
 }
 
 func rawAccessTokenFromIncomingMetadata(md metadata.MD) string {
@@ -1373,7 +1383,7 @@ func (a *Authentication) checkToken(ctx context.Context, authHeader []string, dp
 		return nil, nil, err
 	}
 
-	_, tokenHasCNF := accessToken.Get("cnf")
+	_, tokenHasCNF := jwtclaims.Field(accessToken, "cnf")
 	if tokenHasCNF && authScheme == "Bearer" {
 		// RFC 9449 §7.1: DPoP-bound access tokens MUST be presented under the "DPoP"
 		// Authorization scheme. Warn for now to surface non-compliant SDKs; will be
@@ -1383,7 +1393,7 @@ func (a *Authentication) checkToken(ctx context.Context, authHeader []string, dp
 	if !tokenHasCNF && !a.enforceDPoP {
 		// this condition is not quite tight because it's possible that the `cnf` claim may
 		// come from token introspection
-		ctx = ctxAuth.ContextWithAuthNInfo(ctx, nil, accessToken, tokenRaw)
+		ctx = authcontext.ContextWithAuthNInfo(ctx, nil, accessToken, tokenRaw)
 		return accessToken, ctx, nil
 	}
 	dpopKey, err := a.validateDPoP(accessToken, tokenRaw, dpopInfo, dpopHeader)
@@ -1399,7 +1409,7 @@ func (a *Authentication) checkToken(ctx context.Context, authHeader []string, dp
 		a.logger.WarnContext(ctx, "failed to validate dpop", slog.Any("err", err))
 		return nil, nil, &DPoPProofError{err: err}
 	}
-	ctx = ctxAuth.ContextWithAuthNInfo(ctx, dpopKey, accessToken, tokenRaw)
+	ctx = authcontext.ContextWithAuthNInfo(ctx, dpopKey, accessToken, tokenRaw)
 	return accessToken, ctx, nil
 }
 
@@ -1409,7 +1419,7 @@ func (a Authentication) validateDPoP(accessToken jwt.Token, acessTokenRaw string
 	}
 	dpopHeader := headers[0]
 
-	cnf, ok := accessToken.Get("cnf")
+	cnf, ok := jwtclaims.Field(accessToken, "cnf")
 	if !ok {
 		return nil, errors.New("missing `cnf` claim in access token")
 	}
@@ -1438,16 +1448,18 @@ func (a Authentication) validateDPoP(accessToken jwt.Token, acessTokenRaw string
 	}
 	sig := dpop.Signatures()[0]
 	protectedHeaders := sig.ProtectedHeaders()
-	if protectedHeaders.Type() != dpopJWTType {
-		return nil, fmt.Errorf("invalid typ on DPoP JWT: %v", protectedHeaders.Type())
+	headerType, _ := protectedHeaders.Type()
+	if headerType != dpopJWTType {
+		return nil, fmt.Errorf("invalid typ on DPoP JWT: %v", headerType)
 	}
 
-	if _, exists := allowedSignatureAlgorithms[protectedHeaders.Algorithm()]; !exists {
-		return nil, fmt.Errorf("unsupported algorithm specified: %v", protectedHeaders.Algorithm())
+	headerAlg, hasAlg := protectedHeaders.Algorithm()
+	if _, exists := allowedSignatureAlgorithms[headerAlg]; !hasAlg || !exists {
+		return nil, fmt.Errorf("unsupported algorithm specified: %v", headerAlg)
 	}
 
-	dpopKey := protectedHeaders.JWK()
-	if dpopKey == nil {
+	dpopKey, hasKey := protectedHeaders.JWK()
+	if !hasKey {
 		return nil, errors.New("JWK missing in DPoP JWT")
 	}
 
@@ -1471,9 +1483,8 @@ func (a Authentication) validateDPoP(accessToken jwt.Token, acessTokenRaw string
 	}
 
 	// at this point we have the right key because its thumbprint matches the `jkt` claim
-	// in the validated access token. Time claims are checked below rather than by
-	// jwt.Parse, whose default validation rejects any `iat` ahead of server time.
-	dpopToken, err := jwt.Parse([]byte(dpopHeader), jwt.WithKey(protectedHeaders.Algorithm(), dpopKey), jwt.WithValidate(false))
+	// in the validated access token.
+	dpopToken, err := jwt.Parse([]byte(dpopHeader), jwt.WithKey(headerAlg, dpopKey), jwt.WithValidate(false))
 	if err != nil {
 		return nil, fmt.Errorf("failed to verify signature on DPoP JWT: %w", err)
 	}
@@ -1481,37 +1492,33 @@ func (a Authentication) validateDPoP(accessToken jwt.Token, acessTokenRaw string
 	now := a.now()
 	futureSkew := a.oidcConfiguration.dpopFutureIATSkew()
 
-	issuedAt := dpopToken.IssuedAt()
-	if issuedAt.IsZero() {
-		return nil, errors.New("missing `iat` claim in the DPoP JWT")
+	// Validate iat, exp, and nbf against one fixed server time. RFC 9449 §11.1
+	// allows a bounded future iat for client clock offsets; the replay cache TTL
+	// (dpopReplayTTL) covers the resulting extended acceptance window.
+	if err := jwt.Validate(dpopToken,
+		jwt.WithClock(jwt.ClockFunc(func() time.Time { return now })),
+		jwt.WithAcceptableSkew(futureSkew),
+	); err != nil {
+		if errors.Is(err, jwt.InvalidIssuedAtError()) {
+			issuedAt, _ := dpopToken.IssuedAt()
+			return nil, fmt.Errorf(
+				"the DPoP JWT `iat` is %s ahead of server time, beyond the allowed clock skew of %s (server.auth.skew); check that the client clock is synchronized: %w",
+				issuedAt.Sub(now).Round(time.Millisecond), futureSkew, err,
+			)
+		}
+		return nil, fmt.Errorf("invalid time claims in DPoP JWT: %w", err)
 	}
 
-	// RFC 9449 §11.1: tolerate an `iat` slightly in the future to accommodate
-	// client clock offsets. The replay cache TTL (dpopReplayTTL) covers this
-	// extra window.
-	if ahead := issuedAt.Sub(now); ahead > futureSkew {
-		return nil, fmt.Errorf(
-			"the DPoP JWT `iat` is %s ahead of server time, beyond the allowed clock skew of %s (server.auth.skew); check that the client clock is synchronized",
-			ahead.Round(time.Millisecond), futureSkew,
-		)
+	issuedAt, hasIssuedAt := dpopToken.IssuedAt()
+	if !hasIssuedAt || issuedAt.IsZero() {
+		return nil, errors.New("missing `iat` claim in the DPoP JWT")
 	}
 
 	if issuedAt.Add(a.oidcConfiguration.DPoPSkew).Before(now) {
 		return nil, errors.New("the DPoP JWT has expired")
 	}
 
-	// Optional `exp`/`nbf` claims are still enforced, with the same skew allowance.
-	if err := jwt.Validate(dpopToken,
-		jwt.WithClock(jwt.ClockFunc(func() time.Time { return now })),
-		jwt.WithAcceptableSkew(futureSkew),
-		jwt.WithResetValidators(true),
-		jwt.WithValidator(jwt.IsExpirationValid()),
-		jwt.WithValidator(jwt.IsNbfValid()),
-	); err != nil {
-		return nil, fmt.Errorf("invalid time claims in DPoP JWT: %w", err)
-	}
-
-	htma, ok := dpopToken.Get("htm")
+	htma, ok := jwtclaims.Field(dpopToken, "htm")
 	if !ok {
 		return nil, errors.New("`htm` claim missing in DPoP JWT")
 	}
@@ -1530,7 +1537,7 @@ func (a Authentication) validateDPoP(accessToken jwt.Token, acessTokenRaw string
 		return nil, fmt.Errorf("incorrect `htm` claim in DPoP JWT; received [%v], but should match [%v]", htm, dpopInfo.m)
 	}
 
-	htua, ok := dpopToken.Get("htu")
+	htua, ok := jwtclaims.Field(dpopToken, "htu")
 	if !ok {
 		return nil, errors.New("`htu` claim missing in DPoP JWT")
 	}
@@ -1543,7 +1550,7 @@ func (a Authentication) validateDPoP(accessToken jwt.Token, acessTokenRaw string
 		return nil, fmt.Errorf("incorrect `htu` claim in DPoP JWT; received [%v], but should match [%v]", htu, dpopInfo.u)
 	}
 
-	ath, ok := dpopToken.Get("ath")
+	ath, ok := jwtclaims.Field(dpopToken, "ath")
 	if !ok {
 		return nil, errors.New("missing `ath` claim in DPoP JWT")
 	}
@@ -1556,7 +1563,7 @@ func (a Authentication) validateDPoP(accessToken jwt.Token, acessTokenRaw string
 
 	// Validate nonce if required
 	if a.dpopNonceManager.requireNonce {
-		nonceI, hasNonce := dpopToken.Get("nonce")
+		nonceI, hasNonce := jwtclaims.Field(dpopToken, "nonce")
 		if !hasNonce {
 			return nil, &DPoPNonceError{Message: "missing `nonce` claim in DPoP JWT"}
 		}
@@ -1572,7 +1579,7 @@ func (a Authentication) validateDPoP(accessToken jwt.Token, acessTokenRaw string
 	// Replay protection (RFC 9449 §11.1): reject a proof whose `jti` has already
 	// been seen within the acceptance window. Checked last so only otherwise-valid
 	// proofs populate the cache, preventing an attacker from poisoning it.
-	jtiI, ok := dpopToken.Get("jti")
+	jtiI, ok := jwtclaims.Field(dpopToken, "jti")
 	if !ok {
 		return nil, errors.New("missing `jti` claim in DPoP JWT")
 	}

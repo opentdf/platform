@@ -122,6 +122,13 @@ The server configuration is used to define how the application runs its server.
 
 Root level key `server`
 
+With authentication enabled, OIDC discovery and the initial JWKS fetch must
+complete within 30 seconds before the HTTP listener opens. Failed requests,
+invalid JWKS, or an empty key set abort startup; the CLI exits with status 1.
+The health endpoint cannot report readiness before this succeeds. Later JWKS
+refresh failures retain cached keys and do not automatically stop the server.
+
+
 > [!NOTE]
 > `server.auth` configures OpenTDF as an OIDC token consumer, not as the identity provider itself. See [OpenTDF and OpenID Connect (OIDC)](./OIDC.md) for the deployment boundary and end-to-end flow.
 
@@ -661,6 +668,19 @@ services:
 ```
 
 ### Casbin Endpoint Authorization
+
+Go extensions can use `server.WithAuthZClaimsRoleProvider` and implement
+`RolesFromClaims(context.Context, auth.Claims, authz.RoleRequest)` to avoid JWT
+library types. `auth.ClaimsFromContext` provides a claims snapshot, and
+`auth.PublicKeyFromContext` provides the DPoP public key as a standard Go key.
+`Claims.Claim` returns copied JSON bytes and a presence flag, preserving explicit
+null values and numeric dates. Parsing claims JSON alone does not authenticate
+it. Existing role providers and context helpers retain their jwx v2 contracts.
+Named provider factories can return `authz.AdaptClaimsRoleProvider(provider)`.
+Custom services receive `AccessTokenClaimsVerifier` during registration; its
+`VerifyClaims` method validates signatures and configured token claims before
+returning an `auth.Claims` snapshot.
+
 
 OpenTDF uses Casbin to manage authorization policies. This document provides an overview of how to configure and manage the default authorization policy in OpenTDF.
 

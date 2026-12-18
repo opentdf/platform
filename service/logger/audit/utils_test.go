@@ -6,9 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/opentdf/platform/service/internal/authcontext"
+
 	"github.com/google/uuid"
-	"github.com/lestrrat-go/jwx/v2/jwt"
-	ctxAuth "github.com/opentdf/platform/service/pkg/auth"
+	"github.com/lestrrat-go/jwx/v3/jwt"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -143,7 +144,7 @@ func TestGetAuditDataFromContextWithPartialKeys(t *testing.T) {
 func TestGetAuditDataFromContextPrefersVerifiedPrincipal(t *testing.T) {
 	token, err := jwt.NewBuilder().Subject("verified-subject").Build()
 	require.NoError(t, err)
-	ctx := ctxAuth.ContextWithAuthNInfo(ContextWithActorID(t.Context(), "context-actor"), nil, token, "raw-token")
+	ctx := authcontext.ContextWithAuthNInfo(ContextWithActorID(t.Context(), "context-actor"), nil, token, "raw-token")
 
 	auditData := GetAuditDataFromContext(ctx)
 

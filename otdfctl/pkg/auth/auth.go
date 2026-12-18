@@ -20,6 +20,7 @@ import (
 	"github.com/opentdf/platform/otdfctl/pkg/profiles"
 	"github.com/opentdf/platform/otdfctl/pkg/utils"
 	"github.com/opentdf/platform/sdk"
+	"github.com/opentdf/platform/sdk/httputil"
 	oidcrp "github.com/zitadel/oidc/v3/pkg/client/rp"
 	oidcCLI "github.com/zitadel/oidc/v3/pkg/client/rp/cli"
 	httphelper "github.com/zitadel/oidc/v3/pkg/http"
@@ -100,7 +101,7 @@ func GetClientCredsFromJSON(credsJSON []byte) (ClientCredentials, error) {
 	return creds, nil
 }
 
-func getPlatformConfiguration(endpoint string, tlsNoVerify bool) (platformConfiguration, error) {
+func getPlatformConfiguration(ctx context.Context, endpoint string, tlsNoVerify bool) (platformConfiguration, error) {
 	c := platformConfiguration{}
 
 	normalized, err := utils.NormalizeEndpoint(endpoint)
@@ -108,7 +109,7 @@ func getPlatformConfiguration(endpoint string, tlsNoVerify bool) (platformConfig
 		return c, err
 	}
 
-	opts := []sdk.Option{sdk.WithConnectionValidation()}
+	opts := append([]sdk.Option{sdk.WithConnectionValidation()}, InitializationSDKOptions(ctx)...)
 	if tlsNoVerify {
 		opts = append(opts, sdk.WithInsecureSkipVerifyConn())
 	}
@@ -369,7 +370,9 @@ func Login(ctx context.Context, platformEndpoint, tokenURL, authURL, publicClien
 
 // Logs in using the auth code PKCE flow driven by the platform well-known idP OIDC configuration.
 func LoginWithPKCE(ctx context.Context, host, clientID string, tlsNoVerify bool, port string) (*oauth2.Token, error) {
-	pc, err := getPlatformConfiguration(host, tlsNoVerify)
+	initCtx, cancel := NewInitializationContext(ctx)
+	pc, err := getPlatformConfiguration(initCtx, host, tlsNoVerify)
+	cancel()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get platform configuration: %w", err)
 	}
@@ -405,18 +408,21 @@ func newOidcRelyingParty(ctx context.Context, endpoint string, tlsNoVerify bool,
 		return nil, errors.New("client secret must be empty for public clients")
 	}
 
-	pc, err := getPlatformConfiguration(endpoint, tlsNoVerify)
+	initCtx, cancel := NewInitializationContext(ctx)
+	defer cancel()
+	pc, err := getPlatformConfiguration(initCtx, endpoint, tlsNoVerify)
 	if err != nil {
 		return nil, err
 	}
 
-	return oidcrp.NewRelyingPartyOIDC(
-		ctx,
-		pc.issuer,
-		clientCreds.clientID,
-		clientCreds.clientSecret,
-		"",
-		nil,
-		oidcrp.WithHTTPClient(httpClient),
-	)
+	var rp oidcrp.RelyingParty
+	err = initializationOptions().Read(initCtx, httputil.InitializationOIDCDiscovery, func(attemptCtx context.Context) error {
+		var err error
+		rp, err = oidcrp.NewRelyingPartyOIDC(
+			attemptCtx, pc.issuer, clientCreds.clientID, clientCreds.clientSecret, "", nil,
+			oidcrp.WithHTTPClient(httpClient),
+		)
+		return err
+	})
+	return rp, err
 }

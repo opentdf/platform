@@ -27,7 +27,9 @@ type tokenEndpointResolver func(endpoint string, tlsNoVerify bool) (string, erro
 // RefreshAccessToken refreshes the access token using the stored refresh token
 // and updates the profile with the new tokens.
 func RefreshAccessToken(ctx context.Context, profile *profiles.OtdfctlProfileStore) error {
-	return refreshAccessToken(ctx, profile, getTokenEndpoint)
+	return refreshAccessToken(ctx, profile, func(endpoint string, tlsNoVerify bool) (string, error) {
+		return getTokenEndpointWithContext(ctx, endpoint, tlsNoVerify)
+	})
 }
 
 func refreshAccessToken(ctx context.Context, profile *profiles.OtdfctlProfileStore, resolveEndpoint tokenEndpointResolver) error {
@@ -149,7 +151,13 @@ func HasRefreshToken(profile *profiles.OtdfctlProfileStore) bool {
 }
 
 func getTokenEndpoint(endpoint string, tlsNoVerify bool) (string, error) {
-	pc, err := getPlatformConfiguration(endpoint, tlsNoVerify)
+	ctx, cancel := NewInitializationContext(context.Background())
+	defer cancel()
+	return getTokenEndpointWithContext(ctx, endpoint, tlsNoVerify)
+}
+
+func getTokenEndpointWithContext(ctx context.Context, endpoint string, tlsNoVerify bool) (string, error) {
+	pc, err := getPlatformConfiguration(ctx, endpoint, tlsNoVerify)
 	if err != nil {
 		return "", fmt.Errorf("failed to get platform configuration: %w", err)
 	}

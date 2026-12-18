@@ -92,6 +92,8 @@ func InitProfile(c *cli.Cli) *profiles.OtdfctlProfileStore {
 //
 //nolint:nestif // separate refactor [https://github.com/opentdf/otdfctl/issues/383]
 func NewHandler(c *cli.Cli, hooks ...handlers.Hook) handlers.Handler {
+	ctx, cancel := auth.NewInitializationContext(c.Context())
+	defer cancel()
 	// if global flags are set then validate and create a temporary profile in memory
 	var cp *profiles.OtdfctlProfileStore
 
@@ -186,17 +188,17 @@ func NewHandler(c *cli.Cli, hooks ...handlers.Hook) handlers.Handler {
 		cp = InitProfile(c)
 	}
 
-	if err := auth.ValidateProfileAuthCredentials(c.Context(), cp); err != nil {
+	if err := auth.ValidateProfileAuthCredentials(ctx, cp); err != nil {
 		endpoint := cp.GetEndpoint()
 		var certErr *tls.CertificateVerificationError
 		if errors.As(err, &certErr) {
-			cli.ExitWithError(fmt.Sprintf("Failed to validate TLS certificates served at '%s'. Caution: if host is correct and insecure certificates should be dangerously trusted, use '--tls-no-verify'", endpoint), nil)
+			cli.ExitWithError(fmt.Sprintf("Failed to validate TLS certificates served at '%s'. Caution: if host is correct and insecure certificates should be dangerously trusted, use '--tls-no-verify'", endpoint), err)
 		}
 		if errors.Is(err, sdk.ErrPlatformUnreachable) {
-			cli.ExitWithError(fmt.Sprintf("Failed to connect to the platform. Is the platform accepting connections at '%s'?", endpoint), nil)
+			cli.ExitWithError(fmt.Sprintf("Failed to connect to the platform. Is the platform accepting connections at '%s'?", endpoint), err)
 		}
 		if errors.Is(err, sdk.ErrPlatformConfigFailed) {
-			cli.ExitWithError(fmt.Sprintf("Failed to get the platform configuration. Is the platform serving a well-known configuration at '%s'?", endpoint), nil)
+			cli.ExitWithError(fmt.Sprintf("Failed to get the platform configuration. Is the platform serving a well-known configuration at '%s'?", endpoint), err)
 		}
 		if inMemoryProfile {
 			cli.ExitWithError("Failed to authenticate with flag-provided client credentials.", err)
@@ -217,7 +219,7 @@ func NewHandler(c *cli.Cli, hooks ...handlers.Hook) handlers.Handler {
 		cli.ExitWithError("Failed to get access token.", err)
 	}
 
-	opts := []handlers.HandlerOption{handlers.WithProfile(cp)}
+	opts := []handlers.HandlerOption{handlers.WithProfile(cp), handlers.WithSDKOpts(auth.InitializationSDKOptions(ctx)...)}
 	if len(hooks) > 0 {
 		opts = append(opts, handlers.WithHook(hooks...))
 	}

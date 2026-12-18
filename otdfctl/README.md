@@ -23,6 +23,15 @@ On Linux, persistent profiles require an available, unlocked Secret Service keyr
 
 Load up the platform (see its [README](https://github.com/opentdf/platform?tab=readme-ov-file#run) for instructions).
 
+Platform command startup shares a 45-second budget across credential validation
+and SDK construction. Health checks, platform configuration, and OIDC discovery
+use 15-second attempts and retry once for a transient transport failure. Failed
+attempts and successful recovery are logged with the `sdk_initialization` event.
+Authentication errors, invalid metadata, unhealthy service responses, and TLS
+certificate errors return without this retry. Token requests and resource
+operations retain their existing behavior. Resource requests use the command's
+original context after startup finishes.
+
 ## Development
 
 ### CLI

@@ -13,10 +13,15 @@ import (
 const ersConfigKey = "ers_inline_config"
 
 type ERSInlineConfig struct {
+	// Mode replaces the template's entityresolution section with an inline
+	// multi-strategy style configuration. When empty, the template's section
+	// (keycloak by default) is kept and only ChainTransformers are added to it.
 	Mode            string
 	FailureStrategy string
 	Providers       map[string]ERSProviderConfig
 	Strategies      []ERSMappingStrategyConfig
+	// ChainTransformers is written to services.entityresolution.chain_transformers.
+	ChainTransformers []interface{}
 }
 
 type ERSProviderConfig struct {
@@ -144,12 +149,16 @@ func buildEntityResolutionConfig(cfg *ERSInlineConfig, hostname string, ldapPort
 		strategies = append(strategies, strategy)
 	}
 
-	return map[string]interface{}{
+	section := map[string]interface{}{
 		"mode":               cfg.Mode,
 		"failure_strategy":   cfg.FailureStrategy,
 		"providers":          providers,
 		"mapping_strategies": strategies,
-	}, nil
+	}
+	if len(cfg.ChainTransformers) > 0 {
+		section["chain_transformers"] = cfg.ChainTransformers
+	}
+	return section, nil
 }
 
 func RegisterERSStepDefinitions(ctx *godog.ScenarioContext, x *PlatformTestSuiteContext) {
@@ -162,4 +171,5 @@ func RegisterERSStepDefinitions(ctx *godog.ScenarioContext, x *PlatformTestSuite
 	ctx.Step(`^an ERS provider "([^"]*)" of type "([^"]*)" connected to the LDAP directory$`, steps.anERSProviderConnectedToLDAP)
 	ctx.Step(`^an ERS mapping strategy "([^"]*)" using provider "([^"]*)"$`, steps.anERSMappingStrategy)
 	ctx.Step(`^a local platform with inline ERS configuration$`, steps.aLocalPlatformWithInlineERSConfiguration)
+	registerERSDelegationSteps(ctx, steps)
 }

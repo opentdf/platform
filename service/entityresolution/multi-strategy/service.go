@@ -4,11 +4,9 @@ import (
 	"context"
 	"log/slog"
 
-	"github.com/opentdf/platform/service/entityresolution/multi-strategy/providers/claims"
-	"github.com/opentdf/platform/service/entityresolution/multi-strategy/providers/ldap"
-	"github.com/opentdf/platform/service/entityresolution/multi-strategy/providers/sql"
 	"github.com/opentdf/platform/service/entityresolution/multi-strategy/types"
 	"github.com/opentdf/platform/service/logger"
+	pkgers "github.com/opentdf/platform/service/pkg/entityresolution"
 )
 
 // Service implements the multi-strategy entity resolution service
@@ -289,28 +287,8 @@ func (s *Service) executeStrategy(ctx context.Context, entityID string, jwtClaim
 // initializeProviders creates and registers providers based on configuration
 func initializeProviders(ctx context.Context, logger *logger.Logger, registry *ProviderRegistry, providerConfigs map[string]types.ProviderConfig) error {
 	for name, config := range providerConfigs {
-		var provider types.Provider
-		var err error
-
-		switch config.Type {
-		case "claims":
-			// Create claims provider
-			claimsConfig := claims.Config{
-				Description: "JWT claims provider: " + name,
-			}
-			provider, err = claims.NewProvider(name, claimsConfig)
-
-		case "sql":
-			// Parse SQL configuration
-			sqlConfig := parseSQLConfig(config.Connection)
-			provider, err = sql.NewProvider(ctx, name, sqlConfig)
-
-		case "ldap":
-			// Parse LDAP configuration
-			ldapConfig := parseLDAPConfig(config.Connection)
-			provider, err = ldap.NewProvider(ctx, name, ldapConfig)
-
-		default:
+		factory, ok := pkgers.LookupStrategyBackend(config.Type)
+		if !ok {
 			return types.NewConfigurationError(
 				"unknown provider type: "+config.Type,
 				map[string]interface{}{
@@ -320,6 +298,7 @@ func initializeProviders(ctx context.Context, logger *logger.Logger, registry *P
 			)
 		}
 
+		provider, err := factory(ctx, name, config.Connection)
 		if err != nil {
 			return types.WrapMultiStrategyError(
 				types.ErrorTypeProvider,
@@ -354,64 +333,4 @@ func initializeProviders(ctx context.Context, logger *logger.Logger, registry *P
 	}
 
 	return nil
-}
-
-// parseSQLConfig converts generic connection config to SQL-specific config
-func parseSQLConfig(connectionConfig map[string]interface{}) sql.Config {
-	config := sql.DefaultConfig()
-
-	// Parse required fields
-	if driver, ok := connectionConfig["driver"].(string); ok {
-		config.Driver = driver
-	}
-	if host, ok := connectionConfig["host"].(string); ok {
-		config.Host = host
-	}
-	if port, ok := connectionConfig["port"].(int); ok {
-		config.Port = port
-	}
-	if database, ok := connectionConfig["database"].(string); ok {
-		config.Database = database
-	}
-	if username, ok := connectionConfig["username"].(string); ok {
-		config.Username = username
-	}
-	if password, ok := connectionConfig["password"].(string); ok {
-		config.Password = password
-	}
-	if sslMode, ok := connectionConfig["ssl_mode"].(string); ok {
-		config.SSLMode = sslMode
-	}
-	if desc, ok := connectionConfig["description"].(string); ok {
-		config.Description = desc
-	}
-
-	return config
-}
-
-// parseLDAPConfig converts generic connection config to LDAP-specific config
-func parseLDAPConfig(connectionConfig map[string]interface{}) ldap.Config {
-	config := ldap.DefaultConfig()
-
-	// Parse required fields
-	if host, ok := connectionConfig["host"].(string); ok {
-		config.Host = host
-	}
-	if port, ok := connectionConfig["port"].(int); ok {
-		config.Port = port
-	}
-	if useTLS, ok := connectionConfig["use_tls"].(bool); ok {
-		config.UseTLS = useTLS
-	}
-	if bindDN, ok := connectionConfig["bind_dn"].(string); ok {
-		config.BindDN = bindDN
-	}
-	if bindPassword, ok := connectionConfig["bind_password"].(string); ok {
-		config.BindPassword = bindPassword
-	}
-	if desc, ok := connectionConfig["description"].(string); ok {
-		config.Description = desc
-	}
-
-	return config
 }

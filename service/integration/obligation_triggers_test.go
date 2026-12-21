@@ -158,6 +158,9 @@ func (s *ObligationTriggersSuite) TearDownTest() {
 }
 
 func TestObligationTriggersSuite(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping integration test in short mode")
+	}
 	suite.Run(t, new(ObligationTriggersSuite))
 }
 

@@ -2,6 +2,7 @@ package integration
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"log/slog"
 	"net"
@@ -43,11 +44,15 @@ const note = `
 ====================================================================================
 `
 
-func init() {
-	os.Stderr.Write([]byte(note))
-}
-
 func TestMain(m *testing.M) {
+	flag.Parse()
+	if testing.Short() {
+		m.Run()
+		return
+	}
+
+	os.Stderr.Write([]byte(note))
+
 	ctx := context.Background()
 	conf := Config
 

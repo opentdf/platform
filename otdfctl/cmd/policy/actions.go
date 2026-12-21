@@ -60,12 +60,12 @@ func policyListActions(cmd *cobra.Command, args []string) {
 	if err != nil {
 		cli.ExitWithError("Failed to list actions", err)
 	}
-	t := cli.NewTable(
+	cols := []table.Column{
 		cli.NewUUIDColumn(),
 		table.NewFlexColumn("name", "Name", cli.FlexColumnWidthFour),
 		table.NewFlexColumn("action_type", "Action Type", cli.FlexColumnWidthFour),
 		table.NewFlexColumn("namespace", "Namespace", cli.FlexColumnWidthFour),
-	)
+	}
 	rows := []table.Row{}
 	for _, a := range resp.GetActionsStandard() {
 		rows = append(rows, table.NewRow(table.RowData{
@@ -85,7 +85,7 @@ func policyListActions(cmd *cobra.Command, args []string) {
 		}))
 	}
 
-	t = t.WithRows(rows)
+	t := cli.NewTableWithRows(cols, rows)
 	t = cli.WithListPaginationFooter(t, resp.GetPagination())
 	common.HandleSuccess(cmd, "", t, resp)
 }

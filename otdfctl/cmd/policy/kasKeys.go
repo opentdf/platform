@@ -497,7 +497,7 @@ func policyListKasKeys(cmd *cobra.Command, args []string) {
 		cli.ExitWithError("Failed to list kas keys", err)
 	}
 
-	t := cli.NewTable(
+	cols := []table.Column{
 		// columns should be id, name, config, labels, created_at, updated_at
 		cli.NewUUIDColumn(),
 		table.NewFlexColumn("kasUri", "KAS URI", cli.FlexColumnWidthThree),
@@ -506,7 +506,7 @@ func policyListKasKeys(cmd *cobra.Command, args []string) {
 		table.NewFlexColumn("keyStatus", "Key Status", cli.FlexColumnWidthOne),
 		table.NewFlexColumn("keyMode", "Key Mode", cli.FlexColumnWidthOne),
 		table.NewFlexColumn("legacy", "Legacy", cli.FlexColumnWidthOne),
-	)
+	}
 	rows := []table.Row{}
 	for _, kasKey := range resp.GetKasKeys() {
 		key := kasKey.GetKey()
@@ -533,7 +533,7 @@ func policyListKasKeys(cmd *cobra.Command, args []string) {
 			"legacy":       strconv.FormatBool(key.GetLegacy()),
 		}))
 	}
-	t = t.WithRows(rows)
+	t := cli.NewTableWithRows(cols, rows)
 	t = cli.WithListPaginationFooter(t, resp.GetPagination())
 	common.HandleSuccess(cmd, "", t, resp)
 }
@@ -581,13 +581,13 @@ func policyListKeyMappings(cmd *cobra.Command, args []string) {
 	}
 
 	rows := getKeyMappingsTableRows(resp.GetKeyMappings())
-	t := cli.NewTable(
+	t := cli.NewTableWithRows([]table.Column{
 		table.NewFlexColumn("kas_uri", "KAS URI", cli.FlexColumnWidthOne),
 		table.NewFlexColumn("key_id", "Key ID", cli.FlexColumnWidthOne),
 		table.NewFlexColumn("namespace_mappings", "Namespaces", cli.FlexColumnWidthThree),
 		table.NewFlexColumn("attribute_mappings", "Attributes", cli.FlexColumnWidthThree),
 		table.NewFlexColumn("value_mappings", "Values", cli.FlexColumnWidthThree),
-	).WithRows(rows)
+	}, rows)
 	t = cli.WithListPaginationFooter(t, resp.GetPagination())
 
 	common.HandleSuccess(cmd, "", t, resp)

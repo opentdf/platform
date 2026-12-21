@@ -52,14 +52,14 @@ func listAttributeNamespaces(cmd *cobra.Command, args []string) {
 	if err != nil {
 		cli.ExitWithError("Failed to list namespaces", err)
 	}
-	t := cli.NewTable(
+	cols := []table.Column{
 		cli.NewUUIDColumn(),
 		table.NewFlexColumn("name", "Name", cli.FlexColumnWidthFour),
 		table.NewFlexColumn("active", "Active", cli.FlexColumnWidthThree),
 		table.NewFlexColumn("labels", "Labels", cli.FlexColumnWidthOne),
 		table.NewFlexColumn("created_at", "Created At", cli.FlexColumnWidthOne),
 		table.NewFlexColumn("updated_at", "Updated At", cli.FlexColumnWidthOne),
-	)
+	}
 	rows := []table.Row{}
 	for _, ns := range resp.GetNamespaces() {
 		metadata := cli.ConstructMetadata(ns.GetMetadata())
@@ -75,7 +75,7 @@ func listAttributeNamespaces(cmd *cobra.Command, args []string) {
 			}),
 		)
 	}
-	t = t.WithRows(rows)
+	t := cli.NewTableWithRows(cols, rows)
 	t = cli.WithListPaginationFooter(t, resp.GetPagination())
 	common.HandleSuccess(cmd, "", t, resp)
 }

@@ -74,7 +74,7 @@ func policyListSubjectMappings(cmd *cobra.Command, args []string) {
 	if err != nil {
 		cli.ExitWithError("Failed to get subject mappings", err)
 	}
-	t := cli.NewTable(
+	cols := []table.Column{
 		cli.NewUUIDColumn(),
 		table.NewFlexColumn("namespace", "Namespace", cli.FlexColumnWidthFour),
 		table.NewFlexColumn("value_id", "Attribute Value Id", cli.FlexColumnWidthFour),
@@ -82,7 +82,7 @@ func policyListSubjectMappings(cmd *cobra.Command, args []string) {
 		table.NewFlexColumn("actions", "Actions", cli.FlexColumnWidthTwo),
 		table.NewFlexColumn("subject_condition_set_id", "Subject Condition Set: Id", cli.FlexColumnWidthFour),
 		table.NewFlexColumn("subject_condition_set", "Subject Condition Set", cli.FlexColumnWidthThree),
-	)
+	}
 	rows := []table.Row{}
 	for _, sm := range resp.GetSubjectMappings() {
 		var actionsJSON []byte
@@ -105,7 +105,7 @@ func policyListSubjectMappings(cmd *cobra.Command, args []string) {
 			"subject_condition_set":    string(subjectSetsJSON),
 		}))
 	}
-	t = t.WithRows(rows)
+	t := cli.NewTableWithRows(cols, rows)
 	t = cli.WithListPaginationFooter(t, resp.GetPagination())
 	common.HandleSuccess(cmd, "", t, resp)
 }
@@ -290,14 +290,14 @@ func policyMatchSubjectMappings(cmd *cobra.Command, args []string) {
 		cli.ExitWithError(fmt.Sprintf("Failed to match subject mappings with selectors %v", selectors), err)
 	}
 
-	t := cli.NewTable(
+	cols := []table.Column{
 		cli.NewUUIDColumn(),
 		table.NewFlexColumn("subject_attrval_id", "Subject AttrVal: Id", cli.FlexColumnWidthFour),
 		table.NewFlexColumn("subject_attrval_value", "Subject AttrVal: Value", cli.FlexColumnWidthThree),
 		table.NewFlexColumn("actions", "Actions", cli.FlexColumnWidthTwo),
 		table.NewFlexColumn("subject_condition_set_id", "Subject Condition Set: Id", cli.FlexColumnWidthFour),
 		table.NewFlexColumn("subject_condition_set", "Subject Condition Set", cli.FlexColumnWidthThree),
-	)
+	}
 	rows := []table.Row{}
 	for _, sm := range matched {
 		var actionsJSON []byte
@@ -323,7 +323,7 @@ func policyMatchSubjectMappings(cmd *cobra.Command, args []string) {
 			"updated_at":               metadata["Updated At"],
 		}))
 	}
-	t = t.WithRows(rows)
+	t := cli.NewTableWithRows(cols, rows)
 	common.HandleSuccess(cmd, "", t, matched)
 }
 

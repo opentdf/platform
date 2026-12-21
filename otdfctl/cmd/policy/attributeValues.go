@@ -122,14 +122,14 @@ func listAttributeValue(cmd *cobra.Command, args []string) {
 		return
 	}
 
-	t := cli.NewTable(
+	cols := []table.Column{
 		cli.NewUUIDColumn(),
 		table.NewFlexColumn("fqn", "Fqn", cli.FlexColumnWidthFour),
 		table.NewFlexColumn("active", "Active", cli.FlexColumnWidthThree),
 		table.NewFlexColumn("labels", "Labels", cli.FlexColumnWidthOne),
 		table.NewFlexColumn("created_at", "Created At", cli.FlexColumnWidthOne),
 		table.NewFlexColumn("updated_at", "Updated At", cli.FlexColumnWidthOne),
-	)
+	}
 	rows := []table.Row{}
 	for _, val := range paged {
 		v := cli.GetSimpleAttributeValue(val)
@@ -142,7 +142,7 @@ func listAttributeValue(cmd *cobra.Command, args []string) {
 			"updated_at": v.Metadata["Updated At"],
 		}))
 	}
-	t = t.WithRows(rows)
+	t := cli.NewTableWithRows(cols, rows)
 	t = cli.WithListPaginationFooter(t, pagination)
 
 	resp := &attributes.ListAttributeValuesResponse{

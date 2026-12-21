@@ -33,22 +33,25 @@ func printDSComponent(title string, component string) {
 }
 
 func renderDSTable() string {
-	tbl := cli.NewTable(
-		table.NewFlexColumn("one", "One", cli.FlexColumnWidthOne),
-		table.NewFlexColumn("two", "Two", cli.FlexColumnWidthOne),
-		table.NewFlexColumn("three", "Three", cli.FlexColumnWidthOne),
-	).WithRows([]table.Row{
-		table.NewRow(table.RowData{
-			"one":   "1",
-			"two":   "2",
-			"three": "3",
-		}),
-		table.NewRow(table.RowData{
-			"one":   "4",
-			"two":   "5",
-			"three": "6",
-		}),
-	})
+	tbl := cli.NewTableWithRows(
+		[]table.Column{
+			table.NewFlexColumn("one", "One", cli.FlexColumnWidthOne),
+			table.NewFlexColumn("two", "Two", cli.FlexColumnWidthOne),
+			table.NewFlexColumn("three", "Three", cli.FlexColumnWidthOne),
+		},
+		[]table.Row{
+			table.NewRow(table.RowData{
+				"one":   "1",
+				"two":   "2",
+				"three": "3",
+			}),
+			table.NewRow(table.RowData{
+				"one":   "4",
+				"two":   "5",
+				"three": "6",
+			}),
+		},
+	)
 	return tbl.View()
 }
 

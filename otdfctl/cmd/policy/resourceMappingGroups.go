@@ -78,14 +78,14 @@ func policyListResourceMappingGroups(cmd *cobra.Command, args []string) {
 		return
 	}
 
-	t := cli.NewTable(
+	cols := []table.Column{
 		cli.NewUUIDColumn(),
-		table.NewFlexColumn("ns_id", "Namespace ID", cli.FlexColumnWidthFour),
 		table.NewFlexColumn("name", "Name", cli.FlexColumnWidthFour),
+		table.NewFlexColumn("ns_id", "Namespace ID", cli.FlexColumnWidthFour),
 		table.NewFlexColumn("labels", "Labels", cli.FlexColumnWidthOne),
 		table.NewFlexColumn("created_at", "Created At", cli.FlexColumnWidthOne),
 		table.NewFlexColumn("updated_at", "Updated At", cli.FlexColumnWidthOne),
-	)
+	}
 	rows := []table.Row{}
 	for _, rmg := range resp.GetResourceMappingGroups() {
 		metadata := cli.ConstructMetadata(rmg.GetMetadata())
@@ -98,7 +98,7 @@ func policyListResourceMappingGroups(cmd *cobra.Command, args []string) {
 			"updated_at": metadata["Updated At"],
 		}))
 	}
-	t = t.WithRows(rows)
+	t := cli.NewTableWithRows(cols, rows)
 	t = cli.WithListPaginationFooter(t, resp.GetPagination())
 	common.HandleSuccess(cmd, "", t, resp)
 }

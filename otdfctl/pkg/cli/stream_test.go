@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/x/ansi"
+	"github.com/opentdf/platform/otdfctl/pkg/config"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -197,4 +199,56 @@ func TestStreamListTableWriteError(t *testing.T) {
 	row := func(v any) []string { s, _ := v.([]string); return s }
 	w := &failingWriter{okWrites: 0}
 	assert.Error(t, c.StreamList(w, []string{"ID"}, row, seqOf([]string{"1"})))
+}
+
+func TestStreamListTableTruncatesColumns(t *testing.T) {
+	t.Setenv(config.TestTerminalWidth, "65")
+	c := New(&cobra.Command{Use: "test"}, nil)
+
+	var buf bytes.Buffer
+	items := seqOf(
+		[]string{"12345678-1234-1234-1234-1234567890ab", "opentdf.io", "env=prod", "2026-01-15T10:20:30Z"},
+	)
+	row := func(v any) []string { s, _ := v.([]string); return s }
+	require.NoError(t, c.StreamList(&buf, []string{"ID", "Name", "Labels", "Created At"}, row, items))
+
+	out := buf.String()
+	assert.Contains(t, out, "12345678-1234-1234-1234-1234567890ab")
+	assert.Contains(t, out, "opentdf.io")
+	assert.NotContains(t, out, "Created At")
+	assert.Contains(t, out, "...")
+}
+
+func TestStreamListTableWrapsOversizedFirstColumn(t *testing.T) {
+	const id = "12345678-1234-1234-1234-1234567890ab"
+	for _, tc := range []struct {
+		name    string
+		headers []string
+		values  []string
+	}{
+		{name: "trailing columns", headers: []string{"ID", "Name"}, values: []string{id, "opentdf.io"}},
+		{name: "single column", headers: []string{"ID"}, values: []string{id}},
+		{name: "no headers", values: []string{id}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(config.TestTerminalWidth, "30")
+			c := New(&cobra.Command{Use: "test"}, nil)
+			var buf bytes.Buffer
+			row := func(v any) []string { s, _ := v.([]string); return s }
+			require.NoError(t, c.StreamList(&buf, tc.headers, row, seqOf(tc.values)))
+			assertLinesWithinWidth(t, buf.String(), 30)
+
+			var value strings.Builder
+			for _, line := range strings.Split(ansi.Strip(buf.String()), "\n") {
+				cells := strings.Split(line, "│")
+				if len(cells) > 1 {
+					cell := strings.TrimSpace(cells[1])
+					if cell != "ID" {
+						value.WriteString(cell)
+					}
+				}
+			}
+			assert.Equal(t, id, value.String())
+		})
+	}
 }

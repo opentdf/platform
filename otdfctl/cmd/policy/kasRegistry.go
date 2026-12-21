@@ -73,12 +73,12 @@ func listKeyAccessRegistries(cmd *cobra.Command, args []string) {
 		return
 	}
 
-	t := cli.NewTable(
+	cols := []table.Column{
 		cli.NewUUIDColumn(),
 		table.NewFlexColumn("uri", "URI", cli.FlexColumnWidthFour),
 		table.NewFlexColumn("name", "Name", cli.FlexColumnWidthThree),
 		table.NewFlexColumn("pk", "PublicKey", cli.FlexColumnWidthFour),
-	)
+	}
 	rows := []table.Row{}
 	for _, kas := range resp.GetKeyAccessServers() {
 		// TODO: Remove in next release
@@ -94,7 +94,7 @@ func listKeyAccessRegistries(cmd *cobra.Command, args []string) {
 			"pk":   kas.GetPublicKey().String(),
 		}))
 	}
-	t = t.WithRows(rows)
+	t := cli.NewTableWithRows(cols, rows)
 	t = cli.WithListPaginationFooter(t, resp.GetPagination())
 	common.HandleSuccess(cmd, "", t, resp)
 }

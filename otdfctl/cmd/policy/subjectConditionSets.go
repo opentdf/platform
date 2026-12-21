@@ -162,14 +162,14 @@ func listSubjectConditionSets(cmd *cobra.Command, args []string) {
 		return
 	}
 
-	t := cli.NewTable(
+	cols := []table.Column{
 		cli.NewUUIDColumn(),
 		table.NewFlexColumn("namespace", "Namespace", cli.FlexColumnWidthFour),
 		table.NewFlexColumn("subject_sets", "SubjectSets", cli.FlexColumnWidthFour),
 		table.NewFlexColumn("labels", "Labels", cli.FlexColumnWidthOne),
 		table.NewFlexColumn("created_at", "Created At", cli.FlexColumnWidthOne),
 		table.NewFlexColumn("updated_at", "Updated At", cli.FlexColumnWidthOne),
-	)
+	}
 	rows := []table.Row{}
 	for _, scs := range resp.GetSubjectConditionSets() {
 		subjectSetsJSON, err := marshalSubjectSetsProto(scs.GetSubjectSets())
@@ -186,7 +186,7 @@ func listSubjectConditionSets(cmd *cobra.Command, args []string) {
 			"updated_at":   metadata["Updated At"],
 		}))
 	}
-	t = t.WithRows(rows)
+	t := cli.NewTableWithRows(cols, rows)
 	t = cli.WithListPaginationFooter(t, resp.GetPagination())
 	common.HandleSuccess(cmd, "", t, resp)
 }
@@ -319,10 +319,10 @@ func pruneSubjectConditionSet(cmd *cobra.Command, args []string) {
 		}))
 	}
 
-	t := cli.NewTable(
-		cli.NewUUIDColumn(),
+	t := cli.NewTableWithRows(
+		[]table.Column{cli.NewUUIDColumn()},
+		rows,
 	)
-	t = t.WithRows(rows)
 	common.HandleSuccess(cmd, "", t, pruned)
 }
 

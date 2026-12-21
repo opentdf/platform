@@ -115,12 +115,12 @@ func policyListRegisteredResources(cmd *cobra.Command, args []string) {
 		return
 	}
 
-	t := cli.NewTable(
+	cols := []table.Column{
 		cli.NewUUIDColumn(),
 		table.NewFlexColumn("name", "Name", cli.FlexColumnWidthFour),
 		table.NewFlexColumn("namespace", "Namespace", cli.FlexColumnWidthFour),
 		table.NewFlexColumn("values", "Values", cli.FlexColumnWidthTwo),
-	)
+	}
 	rows := []table.Row{}
 	for _, r := range resp.GetResources() {
 		simpleRegResValues := cli.GetSimpleRegisteredResourceValues(r.GetValues())
@@ -131,7 +131,7 @@ func policyListRegisteredResources(cmd *cobra.Command, args []string) {
 			"values":    cli.CommaSeparated(simpleRegResValues),
 		}))
 	}
-	t = t.WithRows(rows)
+	t := cli.NewTableWithRows(cols, rows)
 	t = cli.WithListPaginationFooter(t, resp.GetPagination())
 	common.HandleSuccess(cmd, "", t, resp)
 }
@@ -323,11 +323,11 @@ func policyListRegisteredResourceValues(cmd *cobra.Command, args []string) {
 		return
 	}
 
-	t := cli.NewTable(
+	cols := []table.Column{
 		cli.NewUUIDColumn(),
 		table.NewFlexColumn("value", "Value", cli.FlexColumnWidthFour),
 		table.NewFlexColumn("action-attribute-values", "Action Attribute Values", cli.FlexColumnWidthFour),
-	)
+	}
 	rows := []table.Row{}
 	for _, v := range resp.GetValues() {
 		simpleActionAttributeValues := cli.GetSimpleRegisteredResourceActionAttributeValues(v.GetActionAttributeValues())
@@ -339,7 +339,7 @@ func policyListRegisteredResourceValues(cmd *cobra.Command, args []string) {
 		}))
 	}
 
-	t = t.WithRows(rows)
+	t := cli.NewTableWithRows(cols, rows)
 	t = cli.WithListPaginationFooter(t, resp.GetPagination())
 	common.HandleSuccess(cmd, "", t, resp)
 }

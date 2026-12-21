@@ -97,7 +97,7 @@ func listResourceMappings(cmd *cobra.Command, args []string) {
 		return
 	}
 
-	t := cli.NewTable(
+	cols := []table.Column{
 		cli.NewUUIDColumn(),
 		table.NewFlexColumn("attr_value_id", "Attribute Value Id", cli.FlexColumnWidthFive),
 		table.NewFlexColumn("attr_value", "Attribute Value", cli.FlexColumnWidthTwo),
@@ -107,7 +107,7 @@ func listResourceMappings(cmd *cobra.Command, args []string) {
 		table.NewFlexColumn("labels", "Labels", cli.FlexColumnWidthOne),
 		table.NewFlexColumn("created_at", "Created At", cli.FlexColumnWidthOne),
 		table.NewFlexColumn("updated_at", "Updated At", cli.FlexColumnWidthOne),
-	)
+	}
 	rows := []table.Row{}
 	for _, resourceMapping := range resp.GetResourceMappings() {
 		metadata := cli.ConstructMetadata(resourceMapping.GetMetadata())
@@ -123,7 +123,7 @@ func listResourceMappings(cmd *cobra.Command, args []string) {
 			"updated_at":    metadata["Updated At"],
 		}))
 	}
-	t = t.WithRows(rows)
+	t := cli.NewTableWithRows(cols, rows)
 	t = cli.WithListPaginationFooter(t, resp.GetPagination())
 	common.HandleSuccess(cmd, "", t, resp)
 }

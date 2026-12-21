@@ -124,7 +124,7 @@ func listProviderConfig(cmd *cobra.Command, args []string) {
 		return
 	}
 
-	t := cli.NewTable(
+	cols := []table.Column{
 		// columns should be id, name, config, labels, created_at, updated_at
 		table.NewFlexColumn("id", "Provider Config ID", cli.FlexColumnWidthThree),
 		table.NewFlexColumn("name", "Provider Config Name", cli.FlexColumnWidthTwo),
@@ -133,7 +133,7 @@ func listProviderConfig(cmd *cobra.Command, args []string) {
 		table.NewFlexColumn("labels", "Labels", cli.FlexColumnWidthOne),
 		table.NewFlexColumn("created_at", "Created At", cli.FlexColumnWidthOne),
 		table.NewFlexColumn("updated_at", "Updated At", cli.FlexColumnWidthOne),
-	)
+	}
 	rows := []table.Row{}
 	for _, pc := range resp.GetProviderConfigs() {
 		metadata := cli.ConstructMetadata(pc.GetMetadata())
@@ -147,7 +147,7 @@ func listProviderConfig(cmd *cobra.Command, args []string) {
 			"manager":    pc.GetManager(),
 		}))
 	}
-	t = t.WithRows(rows)
+	t := cli.NewTableWithRows(cols, rows)
 	t = cli.WithListPaginationFooter(t, resp.GetPagination())
 	common.HandleSuccess(cmd, "", t, resp)
 }

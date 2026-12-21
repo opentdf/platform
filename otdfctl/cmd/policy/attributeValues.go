@@ -118,6 +118,10 @@ func listAttributeValue(cmd *cobra.Command, args []string) {
 	filtered := filterValuesByState(values, state)
 	paged, pagination := paginateValues(filtered, limit, offset)
 
+	if common.HandleListJSON(c, "values", paged, pagination, nil) {
+		return
+	}
+
 	cols := []table.Column{
 		cli.NewUUIDColumn(),
 		table.NewFlexColumn("fqn", "Fqn", cli.FlexColumnWidthFour),

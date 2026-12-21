@@ -107,6 +107,10 @@ func policyListObligations(cmd *cobra.Command, args []string) {
 		cli.ExitWithError("Failed to list obligations", err)
 	}
 
+	if common.HandleListJSON(c, "obligations", resp.GetObligations(), resp.GetPagination(), nil) {
+		return
+	}
+
 	cols := []table.Column{
 		cli.NewUUIDColumn(),
 		table.NewFlexColumn("name", "Name", cli.FlexColumnWidthFour),
@@ -415,6 +419,10 @@ func policyListObligationTriggers(cmd *cobra.Command, args []string) {
 	resp, err := h.ListObligationTriggers(cmd.Context(), namespace, limit, offset)
 	if err != nil {
 		cli.ExitWithError("Failed to list obligation triggers", err)
+	}
+
+	if common.HandleListJSON(c, "triggers", resp.GetTriggers(), resp.GetPagination(), nil) {
+		return
 	}
 
 	cols := []table.Column{

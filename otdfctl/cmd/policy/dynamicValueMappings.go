@@ -114,6 +114,10 @@ func policyListDynamicValueMappings(cmd *cobra.Command, args []string) {
 		cli.ExitWithError("Failed to list dynamic value mappings", err)
 	}
 
+	if common.HandleListJSON(c, "dynamic_value_mappings", resp.GetDynamicValueMappings(), resp.GetPagination(), nil) {
+		return
+	}
+
 	cols := []table.Column{
 		cli.NewUUIDColumn(),
 		table.NewFlexColumn("namespace", "Namespace", cli.FlexColumnWidthFour),

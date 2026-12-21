@@ -93,6 +93,10 @@ func listResourceMappings(cmd *cobra.Command, args []string) {
 		cli.ExitWithError("Failed to list resource mappings", err)
 	}
 
+	if common.HandleListJSON(c, "resource_mappings", resp.GetResourceMappings(), resp.GetPagination(), nil) {
+		return
+	}
+
 	cols := []table.Column{
 		cli.NewUUIDColumn(),
 		table.NewFlexColumn("attr_value_id", "Attribute Value Id", cli.FlexColumnWidthFive),

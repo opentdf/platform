@@ -52,6 +52,10 @@ func listAttributeNamespaces(cmd *cobra.Command, args []string) {
 	if err != nil {
 		cli.ExitWithError("Failed to list namespaces", err)
 	}
+
+	if common.HandleListJSON(c, "namespaces", resp.GetNamespaces(), resp.GetPagination(), nil) {
+		return
+	}
 	cols := []table.Column{
 		cli.NewUUIDColumn(),
 		table.NewFlexColumn("name", "Name", cli.FlexColumnWidthFour),

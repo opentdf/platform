@@ -136,6 +136,22 @@ var profileListCmd = &cobra.Command{
 
 		globalCfg := osprofiles.GetGlobalConfig(profiler)
 		defaultProfile := globalCfg.GetDefaultProfile()
+		profileNames := osprofiles.ListProfiles(profiler)
+		if c.IsJSONOutput() {
+			items := func(yield func(any, error) bool) {
+				for _, name := range profileNames {
+					if !yield(profileSummary{Name: name, IsDefault: name == defaultProfile}, nil) {
+						return
+					}
+				}
+			}
+			if err := c.StreamListWithOptions(cmd.OutOrStdout(), nil, nil, items, cli.StreamListOptions{
+				JSONField: "profiles", JSONFields: map[string]any{"store": string(driverType)},
+			}); err != nil {
+				c.ExitWithError("Failed to stream profiles", err)
+			}
+			return
+		}
 
 		var sb strings.Builder
 		fmt.Fprintf(&sb, "Listing profiles from %s\n", driverType)
@@ -144,7 +160,7 @@ var profileListCmd = &cobra.Command{
 			Store:    string(driverType),
 			Profiles: []profileSummary{},
 		}
-		for _, p := range osprofiles.ListProfiles(profiler) {
+		for _, p := range profileNames {
 			isDefault := p == defaultProfile
 			out.Profiles = append(out.Profiles, profileSummary{
 				Name:      p,

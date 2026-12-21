@@ -60,6 +60,12 @@ func policyListActions(cmd *cobra.Command, args []string) {
 	if err != nil {
 		cli.ExitWithError("Failed to list actions", err)
 	}
+
+	if common.HandleListJSON(c, "actions_custom", resp.GetActionsCustom(), resp.GetPagination(), nil, cli.StreamListField{
+		Name: "actions_standard", Items: common.ListItems(resp.GetActionsStandard()), EmptyList: cli.EmptyListOmit,
+	}) {
+		return
+	}
 	cols := []table.Column{
 		cli.NewUUIDColumn(),
 		table.NewFlexColumn("name", "Name", cli.FlexColumnWidthFour),

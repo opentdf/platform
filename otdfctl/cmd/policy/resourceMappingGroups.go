@@ -74,6 +74,10 @@ func policyListResourceMappingGroups(cmd *cobra.Command, args []string) {
 		cli.ExitWithError("Failed to list resource mapping groups", err)
 	}
 
+	if common.HandleListJSON(c, "resource_mapping_groups", resp.GetResourceMappingGroups(), resp.GetPagination(), nil) {
+		return
+	}
+
 	cols := []table.Column{
 		cli.NewUUIDColumn(),
 		table.NewFlexColumn("name", "Name", cli.FlexColumnWidthFour),

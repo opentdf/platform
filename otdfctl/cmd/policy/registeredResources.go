@@ -111,6 +111,10 @@ func policyListRegisteredResources(cmd *cobra.Command, args []string) {
 		cli.ExitWithError("Failed to list registered resources", err)
 	}
 
+	if common.HandleListJSON(c, "resources", resp.GetResources(), resp.GetPagination(), nil) {
+		return
+	}
+
 	cols := []table.Column{
 		cli.NewUUIDColumn(),
 		table.NewFlexColumn("name", "Name", cli.FlexColumnWidthFour),
@@ -313,6 +317,10 @@ func policyListRegisteredResourceValues(cmd *cobra.Command, args []string) {
 	resp, err := h.ListRegisteredResourceValues(ctx, resourceID, limit, offset)
 	if err != nil {
 		cli.ExitWithError("Failed to list registered resource values", err)
+	}
+
+	if common.HandleListJSON(c, "values", resp.GetValues(), resp.GetPagination(), nil) {
+		return
 	}
 
 	cols := []table.Column{

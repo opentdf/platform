@@ -61,6 +61,11 @@ func (c *Cli) SetJSONOutput(enabled bool) {
 	c.printer.setJSON(enabled)
 }
 
+// IsJSONOutput reports whether the CLI is configured to print JSON.
+func (c *Cli) IsJSONOutput() bool {
+	return c.printer != nil && c.printer.json
+}
+
 func defaultPrinter() *Printer {
 	json := defaultJSONOutput.Load()
 	return &Printer{

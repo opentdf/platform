@@ -98,6 +98,10 @@ func listAttributes(cmd *cobra.Command, args []string) {
 		cli.ExitWithError("Failed to list attributes", err)
 	}
 
+	if common.HandleListJSON(c, "attributes", resp.GetAttributes(), resp.GetPagination(), nil) {
+		return
+	}
+
 	cols := []table.Column{
 		cli.NewUUIDColumn(),
 		table.NewFlexColumn("namespace", "Namespace", cli.FlexColumnWidthFour),

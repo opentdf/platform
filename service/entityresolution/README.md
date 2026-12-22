@@ -192,6 +192,22 @@ The contract testing framework makes it easy to add new backends:
 
 See [`./integration/README_ADAPTER_PATTERN.md`](./integration/README_ADAPTER_PATTERN.md) for detailed guidance.
 
+### Extension Points (v2)
+
+`service/pkg/entityresolution` holds registries for code that embeds the platform:
+
+- `RegisterProvider` adds a named v2 ERS provider selected with `mode`. Use
+  `server.WithEntityResolutionProviders` to scope a provider to one server
+  instance instead. An unrecognized `mode` logs a warning and falls back to `keycloak`.
+- `RegisterStrategyBackend` adds a multi-strategy backend `type`. The built-in
+  `claims`, `sql` and `ldap` backends are registered by the `multi-strategy` package.
+- `RegisterChainTransformer` adds a transformer that can be listed under
+  `chain_transformers`. `server.WithEntityChainTransformers` adds transformers in code.
+
+The built-in `delegation` transformer expands RFC 8693 `act` claims into actor
+entities. It is off by default; see the "Delegation chain transformer" section of
+[`docs/Configuring.md`](../../docs/Configuring.md).
+
 ### Running Tests
 
 **Quick tests** (no Docker required):

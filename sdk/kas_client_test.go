@@ -250,6 +250,12 @@ func TestParseBaseUrl(t *testing.T) {
 			expectError: false,
 		},
 		{
+			name:        "Path prefix is dropped by default",
+			input:       "https://example.com/gateway/kas",
+			expected:    "https://example.com",
+			expectError: false,
+		},
+		{
 			name:        "Valid URL with default port",
 			input:       "http://example.com",
 			expected:    "http://example.com",

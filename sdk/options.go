@@ -62,6 +62,7 @@ type config struct {
 	entityResolutionConn               *ConnectRPCConnection
 	shouldValidatePlatformConnectivity bool
 	fulfillableObligationFQNs          []string
+	kasPathPrefixPreservation          bool
 	logger                             *slog.Logger
 }
 
@@ -81,6 +82,24 @@ func WithInsecureSkipVerifyConn() Option {
 			InsecureSkipVerify: true, // #nosec G402
 		} // used by http client
 		c.httpClient = httputil.SafeHTTPClientWithTLSConfig(tlsConfig)
+	}
+}
+
+// WithKASPathPrefixPreservation makes the SDK keep the path of a KAS URL when
+// dialing it, so a KAS mounted under a path prefix is reached at that prefix:
+// "https://gw.example/gateway/kas" is dialed at "https://gw.example/gateway".
+// A trailing "/kas" segment is still stripped. This applies to public key
+// lookups during encrypt and to rewrap during decrypt, including bulk decrypt.
+//
+// With this option the KAS allowlist is matched on path as well as host (see
+// AllowList), and KAS URLs with "." or ".." segments, empty segments, or
+// percent-encoded "/", "\" or "." are rejected.
+//
+// Without this option only scheme://host[:port] of a KAS URL is dialed, which
+// is the long-standing behavior.
+func WithKASPathPrefixPreservation() Option {
+	return func(c *config) {
+		c.kasPathPrefixPreservation = true
 	}
 }
 

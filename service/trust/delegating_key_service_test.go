@@ -3,6 +3,7 @@ package trust
 import (
 	"context"
 	"crypto/elliptic"
+	"errors"
 	"log/slog"
 	"sync/atomic"
 	"testing"
@@ -288,6 +289,71 @@ func (suite *DelegatingKeyServiceTestSuite) TestDecrypt() {
 	protectedKey, err := suite.service.Decrypt(suite.T().Context(), KeyIdentifier("key1"), []byte("ciphertext"), []byte("ephemeralKey"))
 	suite.Require().NoError(err)
 	suite.NotNil(protectedKey)
+}
+
+func (suite *DelegatingKeyServiceTestSuite) TestDecryptWithKeyDetails() {
+	suite.Run("returns key details on success", func() {
+		mockKeyDetails := &MockKeyDetails{}
+		mockKeyDetails.On("ProviderConfig").Return(&policy.KeyProviderConfig{Manager: "mockManager", Name: "mock-01"})
+		mockKeyDetails.On("Algorithm").Return(string(ocrypto.RSA4096Key))
+		suite.mockIndex.On("FindKeyByID", mock.Anything, KeyIdentifier("key-ok")).Return(mockKeyDetails, nil)
+
+		mockProtectedKey := &MockProtectedKey{}
+		suite.mockManagerA.On("Decrypt", mock.Anything, mockKeyDetails, []byte("ciphertext"), []byte(nil)).Return(mockProtectedKey, nil)
+
+		suite.service.RegisterKeyManagerCtx("mockManager", func(_ context.Context, _ *KeyManagerFactoryOptions) (KeyManager, error) {
+			return suite.mockManagerA, nil
+		})
+
+		protectedKey, details, err := suite.service.DecryptWithKeyDetails(suite.T().Context(), KeyIdentifier("key-ok"), []byte("ciphertext"), nil)
+		suite.Require().NoError(err)
+		suite.NotNil(protectedKey)
+		suite.Require().NotNil(details)
+		suite.Equal(ocrypto.RSA4096Key, details.Algorithm())
+	})
+
+	suite.Run("returns key details when decrypt fails", func() {
+		mockKeyDetails := &MockKeyDetails{}
+		mockKeyDetails.On("ProviderConfig").Return(&policy.KeyProviderConfig{Manager: "mockManager", Name: "mock-01"})
+		mockKeyDetails.On("Algorithm").Return(string(ocrypto.MLKEM768Key))
+		suite.mockIndex.On("FindKeyByID", mock.Anything, KeyIdentifier("key-dec-fail")).Return(mockKeyDetails, nil)
+
+		decryptErr := errors.New("decrypt failed")
+		suite.mockManagerA.On("Decrypt", mock.Anything, mockKeyDetails, []byte("bad"), []byte(nil)).Return(nil, decryptErr)
+
+		suite.service.RegisterKeyManagerCtx("mockManager", func(_ context.Context, _ *KeyManagerFactoryOptions) (KeyManager, error) {
+			return suite.mockManagerA, nil
+		})
+
+		protectedKey, details, err := suite.service.DecryptWithKeyDetails(suite.T().Context(), KeyIdentifier("key-dec-fail"), []byte("bad"), nil)
+		suite.Require().ErrorIs(err, decryptErr)
+		suite.Nil(protectedKey)
+		suite.Require().NotNil(details)
+		suite.Equal(ocrypto.MLKEM768Key, details.Algorithm())
+	})
+
+	suite.Run("returns key details when manager unavailable", func() {
+		mockKeyDetails := &MockKeyDetails{}
+		mockKeyDetails.On("ProviderConfig").Return(&policy.KeyProviderConfig{Manager: "missingManager", Name: "mock-01"})
+		mockKeyDetails.On("Algorithm").Return(string(ocrypto.HybridXWingKey))
+		suite.mockIndex.On("FindKeyByID", mock.Anything, KeyIdentifier("key-mgr-fail")).Return(mockKeyDetails, nil)
+
+		protectedKey, details, err := suite.service.DecryptWithKeyDetails(suite.T().Context(), KeyIdentifier("key-mgr-fail"), []byte("ciphertext"), nil)
+		suite.Require().ErrorIs(err, ErrKeyManagerUnavailable)
+		suite.Nil(protectedKey)
+		suite.Require().NotNil(details)
+		suite.Equal(ocrypto.HybridXWingKey, details.Algorithm())
+	})
+
+	suite.Run("returns nil details when key lookup fails", func() {
+		lookupErr := errors.New("not found")
+		suite.mockIndex.On("FindKeyByID", mock.Anything, KeyIdentifier("key-missing")).Return(nil, lookupErr)
+
+		protectedKey, details, err := suite.service.DecryptWithKeyDetails(suite.T().Context(), KeyIdentifier("key-missing"), []byte("ciphertext"), nil)
+		suite.Require().ErrorIs(err, ErrKeyLookup)
+		suite.Nil(protectedKey)
+		suite.Nil(details)
+	})
 }
 
 func (suite *DelegatingKeyServiceTestSuite) TestDeriveKey() {

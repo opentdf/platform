@@ -17,11 +17,11 @@ import (
 	"github.com/Nerzal/gocloak/v13"
 	"github.com/creasty/defaults"
 	"github.com/go-viper/mapstructure/v2"
-
-	"github.com/lestrrat-go/jwx/v2/jwt"
+	"github.com/lestrrat-go/jwx/v3/jwt"
 	"github.com/opentdf/platform/protocol/go/authorization"
 	"github.com/opentdf/platform/protocol/go/entityresolution"
 	"github.com/opentdf/platform/service/entity"
+	"github.com/opentdf/platform/service/internal/jwtclaims"
 	"github.com/opentdf/platform/service/logger"
 	"github.com/opentdf/platform/service/pkg/cache"
 	"github.com/opentdf/platform/service/pkg/config"
@@ -388,14 +388,11 @@ func expandGroup(ctx context.Context, groupID string, kcConnector *KeyCloakConne
 }
 
 func getEntitiesFromToken(ctx context.Context, kcConfig KeycloakConfig, jwtString string, connector *KeyCloakConnector, logger *logger.Logger) ([]*authorization.Entity, error) {
-	token, err := jwt.ParseString(jwtString, jwt.WithVerify(false), jwt.WithValidate(false))
+	token, err := jwt.ParseInsecure([]byte(jwtString))
 	if err != nil {
 		return nil, errors.New("error parsing jwt " + err.Error())
 	}
-	claims, err := token.AsMap(context.Background()) ///nolint:contextcheck // Do not want to include keys from context in map
-	if err != nil {
-		return nil, errors.New("error getting claims from jwt")
-	}
+	claims := jwtclaims.Map(token)
 	entities := []*authorization.Entity{}
 	entityID := 0
 

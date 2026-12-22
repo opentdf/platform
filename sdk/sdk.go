@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
-	"github.com/lestrrat-go/jwx/v2/jwk"
+	"github.com/lestrrat-go/jwx/v3/jwk"
 	"github.com/opentdf/platform/lib/ocrypto"
 	"github.com/opentdf/platform/protocol/go/policy"
 	"github.com/opentdf/platform/protocol/go/wellknownconfiguration"
@@ -25,6 +25,7 @@ import (
 	"github.com/opentdf/platform/sdk/audit"
 	"github.com/opentdf/platform/sdk/auth"
 	"github.com/opentdf/platform/sdk/httputil"
+	"github.com/opentdf/platform/sdk/internal/signing"
 	"github.com/opentdf/platform/sdk/internal/zipstream"
 	"github.com/opentdf/platform/sdk/sdkconnect"
 	"github.com/xeipuuv/gojsonschema"
@@ -217,7 +218,7 @@ func New(platformEndpoint string, opts ...Option) (*SDK, error) {
 	httpClient := cfg.httpClient
 	dpopHandledByTransport := false
 	if accessTokenSource != nil && dpopKey != nil {
-		httpClient, err = auth.NewDPoPHTTPClient(cfg.httpClient, dpopKey, accessTokenSource, cfg.tokenEndpoint)
+		httpClient, err = auth.NewDPoPHTTPClientWithSigner(cfg.httpClient, dpopKey.Signer, dpopKey.Algorithm.String(), credentialSource(accessTokenSource), cfg.tokenEndpoint)
 		if err != nil {
 			return nil, err
 		}
@@ -312,28 +313,28 @@ func NewDPoPValidationHTTPClient(base *http.Client, opts ...Option) (*http.Clien
 	for _, o := range opts {
 		o(c)
 	}
-	key, err := resolveDPoPKey(c)
+	key, err := resolveDPoPSigner(c)
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve DPoP key: %w", err)
 	}
 	if key == nil {
-		key, err = generateDPoPKeyForAlg(ES256)
+		key, err = defaultDPoPSigner()
 		if err != nil {
 			return nil, fmt.Errorf("failed to generate default DPoP key: %w", err)
 		}
 	}
-	return auth.NewDPoPHTTPClient(base, key, nil, "")
+	return auth.NewDPoPHTTPClientWithSigner(base, key.Signer, key.Algorithm.String(), nil, "")
 }
 
 // buildIDPTokenSource builds the access token source and resolves the DPoP key
 // once, returning it so the caller can give the DPoP transport the same key the
 // token source binds to. The returned key is nil when DPoP is not in effect
 // (no credentials, or no key configured for a custom token source).
-func buildIDPTokenSource(c *config) (auth.AccessTokenSource, jwk.Key, error) {
+func buildIDPTokenSource(c *config) (auth.AccessTokenSource, *signing.Key, error) {
 	if c.customAccessTokenSource != nil {
 		// A custom token source manages its own credentials, but a configured DPoP
 		// key still drives the resource-request transport.
-		dpopKey, err := resolveDPoPKey(c)
+		dpopKey, err := resolveDPoPSigner(c)
 		if err != nil {
 			return nil, nil, fmt.Errorf("failed to resolve DPoP key: %w", err)
 		}
@@ -353,20 +354,20 @@ func buildIDPTokenSource(c *config) (auth.AccessTokenSource, jwk.Key, error) {
 		// explicitly configured a DPoP key but supplied no credentials, fail loudly
 		// rather than silently returning an unbound client and downgrading the
 		// caller's expected security posture.
-		if c.dpopJWK != nil || len(c.dpopKeyPEM) > 0 || c.dpopAlgorithm != "" || c.dpopKey != nil {
+		if c.dpopSigner != nil || c.dpopSignerAlgorithm != "" || c.dpopKeyError != nil || c.dpopJWK != nil || len(c.dpopKeyPEM) > 0 || c.dpopAlgorithm != "" || c.dpopKey != nil {
 			return nil, nil, errors.New("DPoP configured (WithDPoP*) but no client credentials or OAuth token source supplied")
 		}
 		return nil, nil, nil
 	}
 
-	dpopKey, err := resolveDPoPKey(c)
+	dpopKey, err := resolveDPoPSigner(c)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to resolve DPoP key: %w", err)
 	}
 
 	// No DPoP key configured: auto-generate a default ephemeral ES256/P-256 key.
 	if dpopKey == nil {
-		dpopKey, err = generateDPoPKeyForAlg(ES256)
+		dpopKey, err = defaultDPoPSigner()
 		if err != nil {
 			return nil, nil, fmt.Errorf("failed to generate default DPoP key: %w", err)
 		}
@@ -379,7 +380,7 @@ func buildIDPTokenSource(c *config) (auth.AccessTokenSource, jwk.Key, error) {
 	return ts, dpopKey, nil
 }
 
-func buildIDPTokenSourceFromJWK(c *config, key jwk.Key) (auth.AccessTokenSource, error) {
+func buildIDPTokenSourceFromJWK(c *config, key *signing.Key) (auth.AccessTokenSource, error) {
 	switch {
 	case c.oauthAccessTokenSource != nil:
 		return newOAuthAccessTokenSourceFromJWK(c.oauthAccessTokenSource, c.scopes, key), nil
@@ -643,4 +644,22 @@ func (s *SDK) StoreKASKeys(url string, keys *policy.KasPublicKeySet) error {
 		})
 	}
 	return nil
+}
+
+// credentialSource preserves the legacy default scheme for custom sources.
+func credentialSource(source auth.AccessTokenSource) auth.AccessTokenCredentialSource {
+	if source == nil {
+		return nil
+	}
+	if current, ok := source.(auth.AccessTokenCredentialSource); ok {
+		return current
+	}
+	return legacyCredentialSource{source}
+}
+
+type legacyCredentialSource struct{ auth.AccessTokenSource }
+
+func (s legacyCredentialSource) AccessTokenCredential(ctx context.Context, client *http.Client) (auth.AccessTokenCredential, error) {
+	token, err := s.AccessToken(ctx, client)
+	return auth.AccessTokenCredential{Token: token, Type: auth.TokenTypeDPoP}, err
 }

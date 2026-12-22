@@ -14,15 +14,14 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
-	"google.golang.org/protobuf/encoding/protojson"
-	"google.golang.org/protobuf/types/known/structpb"
-
 	"github.com/lestrrat-go/jwx/v2/jwk"
-	"github.com/lestrrat-go/jwx/v2/jwt"
 	"github.com/opentdf/platform/lib/ocrypto"
 	"github.com/opentdf/platform/protocol/go/kas"
 	"github.com/opentdf/platform/protocol/go/kas/kasconnect"
 	"github.com/opentdf/platform/sdk/auth"
+	"github.com/opentdf/platform/sdk/internal/signing"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/types/known/structpb"
 )
 
 const (
@@ -353,24 +352,19 @@ func (k *KASClient) getRewrapRequest(reqs []*kas.UnsignedRewrapRequest_WithPolic
 		return nil, fmt.Errorf("error marshaling request body: %w", err)
 	}
 
-	now := time.Now()
-	tok, err := jwt.NewBuilder().
-		Claim("requestBody", string(requestBodyJSON)).
-		IssuedAt(now).
-		Expiration(now.Add(secondsPerMinute * time.Second)).
-		Build()
-	if err != nil {
-		return nil, fmt.Errorf("failed to create jwt: %w", err)
+	var signedToken []byte
+	if source, ok := k.accessTokenSource.(interface{ SignRequest([]byte) ([]byte, error) }); ok {
+		signedToken, err = source.SignRequest(requestBodyJSON)
+	} else {
+		signedToken, err = k.accessTokenSource.MakeToken(func(key jwk.Key) ([]byte, error) {
+			resolved, err := signing.FromLegacy(key)
+			if err != nil {
+				return nil, err
+			}
+			return resolved.SignRequest(requestBodyJSON)
+		})
 	}
 
-	signedToken, err := k.accessTokenSource.MakeToken(func(key jwk.Key) ([]byte, error) {
-		signed, err := jwt.Sign(tok, jwt.WithKey(key.Algorithm(), key))
-		if err != nil {
-			return nil, fmt.Errorf("error signing DPoP token: %w", err)
-		}
-
-		return signed, nil
-	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to sign the token: %w", err)
 	}

@@ -7,8 +7,10 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/opentdf/platform/service/internal/authcontext"
+
 	"connectrpc.com/connect"
-	"github.com/lestrrat-go/jwx/v2/jwt"
+	"github.com/lestrrat-go/jwx/v3/jwt"
 	"github.com/opentdf/platform/protocol/go/kas"
 	"github.com/opentdf/platform/protocol/go/kas/kasconnect"
 	"github.com/opentdf/platform/service/internal/server/memhttp"
@@ -129,7 +131,7 @@ func (s *AuthSuite) Test_ConnectAuthNInterceptor_SkipsAuthenticationAfterGate() 
 	checks := 0
 	s.auth._testCheckTokenFunc = func(ctx context.Context, _ []string, _ receiverInfo, _ []string) (jwt.Token, context.Context, error) {
 		checks++
-		return tok, ctxAuth.ContextWithAuthNInfo(ctx, nil, tok, "raw-token"), nil
+		return tok, authcontext.ContextWithAuthNInfo(ctx, nil, tok, "raw-token"), nil
 	}
 	s.T().Cleanup(func() { s.auth._testCheckTokenFunc = nil })
 

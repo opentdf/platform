@@ -22,6 +22,7 @@ import (
 	"github.com/opentdf/platform/service/internal/auth/authz"
 	"github.com/opentdf/platform/service/internal/server"
 	"github.com/opentdf/platform/service/logger"
+	publicauth "github.com/opentdf/platform/service/pkg/auth"
 	"github.com/opentdf/platform/service/pkg/cache"
 	"github.com/opentdf/platform/service/pkg/config"
 	"github.com/opentdf/platform/service/pkg/db"
@@ -52,6 +53,8 @@ type RegistrationParams struct {
 	trace.Tracer
 	// AccessTokenVerifier validates request tokens using the platform's shared auth configuration.
 	AccessTokenVerifier authn.AccessTokenVerifier
+	// AccessTokenClaimsVerifier validates tokens without exposing a JWT library.
+	AccessTokenClaimsVerifier publicauth.ClaimsVerifier
 
 	// NewCacheClient is a function that can be used to create a new cache instance for the service
 	NewCacheClient func(cache.Options) (*cache.Cache, error)

@@ -17,11 +17,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/opentdf/platform/service/internal/authcontext"
+
 	"connectrpc.com/connect"
 	"github.com/creasty/defaults"
-	"github.com/lestrrat-go/jwx/v2/jwa"
-	"github.com/lestrrat-go/jwx/v2/jwk"
-	"github.com/lestrrat-go/jwx/v2/jwt"
+	"github.com/lestrrat-go/jwx/v3/jwa"
+	"github.com/lestrrat-go/jwx/v3/jwk"
+	"github.com/lestrrat-go/jwx/v3/jwt"
 	"github.com/opentdf/platform/protocol/go/kas"
 	"github.com/opentdf/platform/protocol/go/kas/kasconnect"
 	sdkauth "github.com/opentdf/platform/sdk/auth"
@@ -165,7 +167,7 @@ type kasRecord struct {
 // recordRewrap records a Rewrap call and reports whether the call should fail.
 func (r *kasRecord) recordRewrap(ctx context.Context) bool {
 	r.rewraps.Add(1)
-	r.dpopKey = ctxAuth.GetJWKFromContext(ctx, logger.CreateTestLogger())
+	r.dpopKey = authcontext.GetJWKFromContext(ctx, logger.CreateTestLogger())
 	inbound := true
 	r.clientID, _ = ctxAuth.GetClientIDFromContext(ctx, inbound)
 	r.authzClientID, _ = authz.ClientIDFromContext(ctx)
@@ -229,7 +231,7 @@ func (s *AuthSuite) standardRoleToken() jwt.Token {
 // authenticates as tok.
 func acceptAnyToken(auth *Authentication, tok jwt.Token) {
 	auth._testCheckTokenFunc = func(ctx context.Context, _ []string, _ receiverInfo, _ []string) (jwt.Token, context.Context, error) {
-		return tok, ctxAuth.ContextWithAuthNInfo(ctx, nil, tok, "raw-token"), nil
+		return tok, authcontext.ContextWithAuthNInfo(ctx, nil, tok, "raw-token"), nil
 	}
 }
 
@@ -431,16 +433,16 @@ func (s *AuthSuite) Test_ConnectAuthN_NonceOnUnaryResponses() {
 func (s *AuthSuite) Test_ConnectAuthN_DPoPEndToEnd() {
 	dpopKeyRaw, err := rsa.GenerateKey(rand.Reader, 2048)
 	s.Require().NoError(err)
-	dpopKey, err := jwk.FromRaw(dpopKeyRaw)
+	dpopKey, err := jwk.Import(dpopKeyRaw)
 	s.Require().NoError(err)
-	s.Require().NoError(dpopKey.Set(jwk.AlgorithmKey, jwa.RS256))
+	s.Require().NoError(dpopKey.Set(jwk.AlgorithmKey, jwa.RS256()))
 
 	tok := s.standardRoleToken()
 	thumbprint, err := dpopKey.Thumbprint(crypto.SHA256)
 	s.Require().NoError(err)
 	cnf := map[string]string{"jkt": base64.URLEncoding.WithPadding(base64.NoPadding).EncodeToString(thumbprint)}
 	s.Require().NoError(tok.Set("cnf", cnf))
-	signedTok, err := jwt.Sign(tok, jwt.WithKey(jwa.RS256, s.key))
+	signedTok, err := jwt.Sign(tok, jwt.WithKey(jwa.RS256(), s.key))
 	s.Require().NoError(err)
 
 	for _, stack := range s.connectStacks() {
@@ -542,7 +544,7 @@ func (s *AuthSuite) Test_ConnectAuthN_Streaming() {
 			var captured []string
 			auth._testCheckTokenFunc = func(ctx context.Context, _ []string, ri receiverInfo, _ []string) (jwt.Token, context.Context, error) {
 				captured = ri.m
-				return tok, ctxAuth.ContextWithAuthNInfo(ctx, nil, tok, "raw-token"), nil
+				return tok, authcontext.ContextWithAuthNInfo(ctx, nil, tok, "raw-token"), nil
 			}
 			var called atomic.Bool
 			server := stack.upload(auth, &called)

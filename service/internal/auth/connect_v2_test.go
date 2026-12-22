@@ -7,10 +7,12 @@ import (
 	"net/http"
 	"sync/atomic"
 
+	"github.com/opentdf/platform/service/internal/authcontext"
+
 	"connectrpc.com/connect"
 	connectv2 "connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
-	"github.com/lestrrat-go/jwx/v2/jwt"
+	"github.com/lestrrat-go/jwx/v3/jwt"
 	"github.com/opentdf/platform/protocol/go/kas"
 	"github.com/opentdf/platform/protocol/go/kas/kasconnect"
 	"github.com/opentdf/platform/protocol/go/kas/kasconnectv2"
@@ -152,7 +154,7 @@ func (s *AuthSuite) Test_IPCReusesParsedAccessToken() {
 			if err := stream.Receive(&emptypb.Empty{}); err != nil {
 				return err
 			}
-			received = ctxAuth.GetAccessTokenFromContext(ctx, auth.logger)
+			received = authcontext.GetAccessTokenFromContext(ctx, auth.logger)
 			return stream.Send(&emptypb.Empty{})
 		},
 	})
@@ -164,7 +166,7 @@ func (s *AuthSuite) Test_IPCReusesParsedAccessToken() {
 	s.Require().NoError(err)
 	raw, err := jwt.Sign(parsed, jwt.WithInsecureNoSignature())
 	s.Require().NoError(err)
-	ctx := ctxAuth.ContextWithAuthNInfo(s.T().Context(), nil, parsed, string(raw))
+	ctx := authcontext.ContextWithAuthNInfo(s.T().Context(), nil, parsed, string(raw))
 	_, err = client.CallUnary(ctx, connect.NewRequest(&emptypb.Empty{}))
 	s.Require().NoError(err)
 	s.Same(parsed, received, "the IPC handler should reuse the authenticated token")
@@ -175,7 +177,9 @@ func (s *AuthSuite) Test_IPCReusesParsedAccessToken() {
 	_, err = legacy.CallUnary(s.T().Context(), req)
 	s.Require().NoError(err)
 	s.Require().NotNil(received)
-	s.Equal("ipc-user", received.Subject(), "metadata-only callers can still recover their auth context")
+	subject, ok := received.Subject()
+	s.True(ok)
+	s.Equal("ipc-user", subject, "metadata-only callers can still recover their auth context")
 	s.NotSame(parsed, received)
 
 	// A handoff cannot substitute for authentication on an IPC reauth route.

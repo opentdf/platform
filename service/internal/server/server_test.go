@@ -3,6 +3,10 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"encoding/json"
 	"fmt"
 	"mime/multipart"
 	"net/http"
@@ -17,6 +21,7 @@ import (
 	connectv2 "connectrpc.com/connect/v2"
 	"github.com/creasty/defaults"
 	"github.com/go-chi/cors"
+	"github.com/lestrrat-go/jwx/v3/jwk"
 	"github.com/opentdf/platform/service/internal/auth"
 	"github.com/opentdf/platform/service/internal/auth/authz"
 	"github.com/opentdf/platform/service/logger"
@@ -952,10 +957,17 @@ func TestExternalConnectRequestGates(t *testing.T) {
 	assert.Len(t, externalConnectRequestGates(enabled, &auth.Authentication{}), 1)
 }
 
-// newTestOIDCServer serves OIDC discovery and an empty key set, enough for
-// auth.NewAuthenticator to start.
+// newTestOIDCServer serves OIDC discovery and a signing public key.
 func newTestOIDCServer(t *testing.T) *httptest.Server {
 	t.Helper()
+	private, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	public, err := jwk.Import(&private.PublicKey)
+	require.NoError(t, err)
+	keys := jwk.NewSet()
+	require.NoError(t, keys.AddKey(public))
+	payload, err := json.Marshal(keys)
+	require.NoError(t, err)
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -963,7 +975,7 @@ func newTestOIDCServer(t *testing.T) *httptest.Server {
 		case "/.well-known/openid-configuration":
 			_, _ = fmt.Fprintf(w, `{"issuer":%q,"jwks_uri":%q}`, srv.URL, srv.URL+"/jwks")
 		case "/jwks":
-			_, _ = w.Write([]byte(`{"keys":[]}`))
+			_, _ = w.Write(payload)
 		default:
 			http.NotFound(w, r)
 		}

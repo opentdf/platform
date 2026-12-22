@@ -260,7 +260,7 @@ func policyImportKasKey(cmd *cobra.Command, args []string) {
 	wrappingKeyID := c.Flags.GetRequiredString("wrapping-key-id")
 	publicKeyPem := c.Flags.GetRequiredString("public-key-pem")
 	keyIdentifier := c.Flags.GetRequiredString("key-id")
-	algorithm := c.Flags.GetRequiredString("algorithm")
+	algorithm := c.Flags.GetOptionalString("algorithm")
 	kasIdentifier := c.Flags.GetRequiredString("kas")
 	metadataLabels = c.Flags.GetStringSlice("label", metadataLabels, cli.FlagsStringSliceOptions{Min: 0})
 
@@ -273,10 +273,13 @@ func policyImportKasKey(cmd *cobra.Command, args []string) {
 		*legacy = false
 	}
 
-	// Parse algorithm early for validation
-	alg, err := cli.KeyAlgToEnum(algorithm)
-	if err != nil {
-		cli.ExitWithError("Invalid algorithm", err)
+	// Parse algorithm when provided; otherwise let the platform auto-detect from public-key-pem
+	alg := policy.Algorithm_ALGORITHM_UNSPECIFIED
+	if algorithm != "" {
+		alg, err = cli.KeyAlgToEnum(algorithm)
+		if err != nil {
+			cli.ExitWithError("Invalid algorithm", err)
+		}
 	}
 
 	decodedPub, err := base64.StdEncoding.DecodeString(publicKeyPem)
@@ -712,16 +715,22 @@ func resolveKasIdentifier(ident string) (handlers.KasIdentifier, error) {
 // prepareKeyParams parses and validates the common key parameters used by both create and rotate operations.
 // It returns the algorithm, mode, wrapping key ID, and any error that occurred.
 func prepareKeyParams(c *cli.Cli) (policy.Algorithm, policy.KeyMode, string, error) {
-	// Parse algorithm
-	alg, err := cli.KeyAlgToEnum(c.Flags.GetRequiredString("algorithm"))
-	if err != nil {
-		return alg, 0, "", err
-	}
-
-	// Parse mode
+	// Parse mode first so we know whether algorithm is required (local mode generates a key pair)
 	mode, err := modeToEnum(c.Flags.GetRequiredString("mode"))
 	if err != nil {
-		return alg, mode, "", err
+		return policy.Algorithm_ALGORITHM_UNSPECIFIED, mode, "", err
+	}
+
+	// Parse optional algorithm; required only for local mode where otdfctl generates the key pair
+	alg := policy.Algorithm_ALGORITHM_UNSPECIFIED
+	if algArg := c.Flags.GetOptionalString("algorithm"); algArg != "" {
+		alg, err = cli.KeyAlgToEnum(algArg)
+		if err != nil {
+			return alg, mode, "", err
+		}
+	} else if mode == policy.KeyMode_KEY_MODE_CONFIG_ROOT_KEY {
+		formattedMode, _ := enumToMode(mode)
+		return alg, mode, "", fmt.Errorf("algorithm is required for mode %s", formattedMode)
 	}
 
 	// Get wrapping key ID and validate based on mode
@@ -836,7 +845,12 @@ func prepareKeyContexts(
 }
 
 // validatePublicKey validates the PEM public key against the expected algorithm.
+// When alg is ALGORITHM_UNSPECIFIED, validation is deferred to the platform
+// so it can auto-detect the algorithm from the public key PEM.
 func validatePublicKey(pemDecoded []byte, alg policy.Algorithm) error {
+	if alg == policy.Algorithm_ALGORITHM_UNSPECIFIED {
+		return nil
+	}
 	err := utils.ValidatePublicKeyPEM(pemDecoded, alg)
 	if err != nil {
 		return fmt.Errorf("invalid public key pem: %w", err)

@@ -428,7 +428,7 @@ OpenTDF uses Casbin to manage authorization policies. This document provides an 
 
 #### Key Aspects of Authorization Configuration
 
-2. **Username Claim**: The claim in the OIDC token that should be used to extract a username.
+2. **Username Claim**: Use a unique, administrator-controlled claim for direct user permissions. The enforcer ignores usernames that start with `role:` or `client:` or match either side of a grouping rule (`g`). This includes role map entries even when `username_claim` is `client_id`. Before upgrading, move role assignments that rely on usernames in grouping rules to your identity provider.
 3. **Group Claim**: The claim in the OIDC token that should be used to find the group claims.
 4. **Map (Deprecated)**: Mapping between policy roles and IdP roles.
 4. **Extension**: Policy that will extend the builtin policy

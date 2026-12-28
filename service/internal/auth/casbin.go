@@ -175,8 +175,29 @@ func (e *Enforcer) buildSubjectFromToken(t jwt.Token) casbinSubject {
 		}
 	}
 	info = append(info, roles...)
-	info = append(info, subject)
+	if !e.reservedUsername(subject) {
+		info = append(info, subject)
+	}
 	return info
+}
+
+func (e *Enforcer) reservedUsername(subject string) bool {
+	if strings.HasPrefix(subject, rolePrefix) || strings.HasPrefix(subject, "client:") {
+		return true
+	}
+	// The embedded enforcer can reload policies. Check both ends of the
+	// current grouping rules, excluding any domain columns.
+	const subjectColumns = 2
+	for _, assertion := range e.GetModel()["g"] {
+		for _, rule := range assertion.Policy {
+			for _, name := range rule[:min(subjectColumns, len(rule))] {
+				if name == subject {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func (e *Enforcer) extractRolesFromToken(t jwt.Token) []string {

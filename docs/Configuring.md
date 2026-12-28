@@ -458,12 +458,12 @@ server:
       username_claim: "email"
 
       ## Dot notation is used to access the groups claim
-      group_claim: "realm_access.roles"
+      groups_claim: "realm_access.roles"
 
       # Dot notation is used to access the claim the represents the idP client ID 
       client_id_claim: # azp
       
-      ## Deprecated: Use standard casbin policy groupings (g, <user/group>, <role>)
+      ## Deprecated: Use Casbin grouping rules (g, <IdP group>, <role>)
       ## Maps the external role to the OpenTDF role
       ## Note: left side is used in the policy, right side is the external role
       map:
@@ -476,7 +476,7 @@ server:
         p, role:standard, policy:attributes, read, allow
         p, role:standard, policy:subject-mappings, read, allow
         g, opentdf-admin, role:admin
-        g, alice@opentdf.io, role:standard
+        g, opentdf-standard, role:standard
 
       ## Custom policy (see examples https://github.com/casbin/casbin/tree/master/examples)
       ## This will overwrite the builtin policy. Use with caution. 

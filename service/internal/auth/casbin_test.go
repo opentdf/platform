@@ -48,6 +48,30 @@ func TestUsernameDoesNotGrantGroupAccess(t *testing.T) {
 	}
 }
 
+func TestResourceGroupingReservesBothNamesForUsernames(t *testing.T) {
+	modelText, _, _ := strings.Cut(defaultModel, "[matchers]")
+	modelText = strings.Replace(modelText, "[role_definition]", "[role_definition]\ng2 = _, _", 1)
+	modelText += "[matchers]\nm = g(r.sub, p.sub) && g2(r.res, p.res) && r.act == p.act"
+	cfg := PolicyConfig{
+		Model: modelText, UserNameClaim: "preferred_username",
+		Csv: "g2, report, documents\np, report, documents, read, allow\np, documents, documents, read, allow\np, alice, documents, read, allow",
+	}
+	e, err := NewCasbinEnforcer(CasbinConfig{PolicyConfig: cfg}, logger.CreateTestLogger())
+	require.NoError(t, err)
+	for _, username := range []string{"alice", "report", "documents"} {
+		token := jwt.New()
+		require.NoError(t, token.Set("preferred_username", username))
+		allowed, err := e.Enforce(token, "report", "read")
+		if username == "alice" {
+			require.NoError(t, err)
+			require.True(t, allowed)
+			continue
+		}
+		require.EqualError(t, err, "permission denied", username)
+		require.False(t, allowed, username)
+	}
+}
+
 func TestAuthnCasbinSuite(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping attributes integration tests")

@@ -19,6 +19,7 @@ The platform leverages [viper](https://github.com/spf13/viper) to help load conf
     - [Policy](#policy)
     - [Casbin Endpoint Authorization](#casbin-endpoint-authorization)
       - [Key Aspects of Authorization Configuration](#key-aspects-of-authorization-configuration)
+      - [Username policies in Casbin v1](#username-policies-in-casbin-v1)
       - [Configuration in opentdf-example.yaml](#configuration-in-opentdf-exampleyaml)
       - [Role Permissions](#role-permissions)
       - [Managing Authorization Policy](#managing-authorization-policy)
@@ -428,12 +429,25 @@ OpenTDF uses Casbin to manage authorization policies. This document provides an 
 
 #### Key Aspects of Authorization Configuration
 
-2. **Username Claim**: Use a unique, administrator-controlled claim for direct user permissions. The enforcer ignores usernames that start with `role:` or `client:` or match either side of a grouping rule (`g`). This includes role map entries even when `username_claim` is `client_id`. Before upgrading, move role assignments that rely on usernames in grouping rules to your identity provider.
+2. **Username Claim**: The claim used to identify a user for direct permissions.
 3. **Group Claim**: The claim in the OIDC token that should be used to find the group claims.
 4. **Map (Deprecated)**: Mapping between policy roles and IdP roles.
 4. **Extension**: Policy that will extend the builtin policy
 4. **CSV**: The authorization policy in CSV format. This will override the builtin policy.
 5. **Model**: The Casbin policy model. This should only be set if you have a deep understanding of how casbin works.
+
+#### Username policies in Casbin v1
+
+**Breaking change:** Casbin v1 ignores a username if it starts with `role:` or `client:` or matches either of the first two fields after the rule name in any grouping rule. This includes legacy role maps and custom resource groupings. For example, `g2, report, documents` disables direct username grants for both `report` and `documents`, even if `g2` only groups resources. Group claims and default permissions still apply.
+
+Before upgrading:
+
+1. Check direct user policies against all grouping rules, including mappings that use `client_id` as `username_claim`. Rename conflicting resource labels and update their policy references.
+2. Move user and client role assignments to identity provider groups. Include the group in `groups_claim` and map it to a role in your policy. For example, `g, editors, role:standard` gives members of `editors` the permissions of `role:standard`.
+3. Use a unique, administrator-controlled username claim. Keep all provider group identifiers distinct from direct user names in `p` rules. V1 evaluates group names unchanged, so a group named `alice` also receives permissions granted directly to `alice`.
+4. Test expected grants and denials with and without group membership before rollout.
+
+Service v0.11 uses the v1 model. Migrating to Casbin v2 requires a newer service release and conversion to RPC and dimension policies. Review custom grouping rules for bare names that could still match usernames.
 
 #### Configuration in opentdf-example.yaml
 

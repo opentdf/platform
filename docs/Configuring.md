@@ -35,6 +35,7 @@ The platform leverages [viper](https://github.com/spf13/viper) to help load conf
     - [Policy](#policy)
     - [Casbin Endpoint Authorization](#casbin-endpoint-authorization)
       - [Key Aspects of Authorization Configuration](#key-aspects-of-authorization-configuration)
+      - [Username policies in Casbin v1](#username-policies-in-casbin-v1)
       - [Configuration in opentdf-example.yaml](#configuration-in-opentdf-exampleyaml)
       - [Role Permissions](#role-permissions)
       - [Managing Authorization Policy](#managing-authorization-policy)
@@ -676,9 +677,16 @@ OpenTDF uses Casbin to manage authorization policies. This document provides an 
 
 #### Username policies in Casbin v1
 
-Use a unique, administrator-controlled claim for direct user permissions. Casbin v1 ignores usernames that start with `role:` or `client:` or match either side of a grouping rule (`g`). This includes rules from the deprecated role map, even when `username_claim` is `client_id`. Group memberships from the role provider still apply.
+**Breaking change:** Casbin v1 ignores a username if it starts with `role:` or `client:` or matches either of the first two fields after the rule name in any grouping rule. This includes legacy role maps and custom resource groupings. For example, `g2, report, documents` disables direct username grants for both `report` and `documents`, even if `g2` only groups resources. Provider groups and default permissions still apply.
 
-Before upgrading, move any role assignments that rely on usernames or client IDs in `g` rules to your identity provider. Use `role:` for role permissions and reserve bare names in `p` rules for individual users.
+Before upgrading:
+
+1. Check direct user policies against all grouping rules, including mappings that use `client_id` as `username_claim`. Rename conflicting resource labels and update their policy references.
+2. Move user and client role assignments to identity provider groups. Include the group in `groups_claim` and map it to a role in your policy. For example, `g, editors, role:standard` gives members of `editors` the permissions of `role:standard`.
+3. Use a unique, administrator-controlled username claim. Keep all provider group identifiers distinct from direct user names in `p` rules. V1 evaluates group names unchanged, so a group named `alice` also receives permissions granted directly to `alice`.
+4. Test expected grants and denials with and without group membership before rollout.
+
+For a longer-term migration, evaluate Casbin v2. It prefixes roles and clients and uses RPC methods and dimensions. Convert v1 policies and review custom grouping rules for bare names that could still match usernames before enabling v2.
 
 #### Client ID Claim Extraction
 

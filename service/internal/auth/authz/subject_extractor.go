@@ -51,10 +51,9 @@ func NewSubjectExtractor(userNameClaim, clientIDClaim string, roleProvider platf
 	}, nil
 }
 
-// BuildV1SubjectsFromToken preserves legacy subjects: claims.Groups plus
-// claims.Subject as-is, including empty values. It does not emit an independent
-// client ID subject or filter reserved role:/client: username prefixes.
-func (e SubjectExtractor) BuildV1SubjectsFromToken(ctx context.Context, token jwt.Token, req platformauthz.RoleRequest) ([]string, []string, error) {
+// BuildV1SubjectsFromToken keeps provider groups intact and excludes usernames
+// that Casbin could interpret as a role, client, or group.
+func (e SubjectExtractor) BuildV1SubjectsFromToken(ctx context.Context, token jwt.Token, req platformauthz.RoleRequest, groupSubjects map[string]struct{}) ([]string, []string, error) {
 	subjects := []string{}
 
 	e.logger.Debug("building v1 subjects from token")
@@ -65,7 +64,10 @@ func (e SubjectExtractor) BuildV1SubjectsFromToken(ctx context.Context, token jw
 	}
 
 	subjects = append(subjects, claims.Groups...)
-	subjects = append(subjects, claims.Subject)
+	_, grouped := groupSubjects[claims.Subject]
+	if !grouped && !e.usernameHasReservedPrefix(claims.Subject) {
+		subjects = append(subjects, claims.Subject)
+	}
 
 	return subjects, append([]string(nil), claims.Groups...), nil
 }

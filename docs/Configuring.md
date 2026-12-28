@@ -674,6 +674,12 @@ OpenTDF uses Casbin to manage authorization policies. This document provides an 
 6. **CSV**: The authorization policy in CSV format. This will override the builtin policy.
 7. **Model**: The Casbin policy model. This should only be set if you have a deep understanding of how casbin works.
 
+#### Username policies in Casbin v1
+
+Use a unique, administrator-controlled claim for direct user permissions. Casbin v1 ignores usernames that start with `role:` or `client:` or match either side of a grouping rule (`g`). This includes rules from the deprecated role map, even when `username_claim` is `client_id`. Group memberships from the role provider still apply.
+
+Before upgrading, move any role assignments that rely on usernames or client IDs in `g` rules to your identity provider. Use `role:` for role permissions and reserve bare names in `p` rules for individual users.
+
 #### Client ID Claim Extraction
 
 `server.auth.policy.client_id_claim` (default `azp`) supports dot notation and accepts a string or a single-element string array (e.g. single-valued `aud`). Empty, multi-element, or non-string values are rejected: normal requests still authenticate without a client ID (warning logged), while paths requiring a client ID (such as in-process KAS reauth and authorization v2 decisions) fail. For distinct per-client IDs (e.g. Casbin v2 `client:<id>` rules), use a dedicated client claim rather than a shared `aud`.

@@ -38,6 +38,7 @@ type Enforcer struct {
 	Policy           string
 	logger           *logger.Logger
 	subjectExtractor internalauthz.SubjectExtractor
+	groupSubjects    map[string]struct{}
 }
 
 type casbinSubject []string
@@ -135,7 +136,20 @@ func newCasbinEnforcer(c casbinConfig, logger *logger.Logger) (*Enforcer, error)
 		return nil, fmt.Errorf("failed to create subject extractor: %w", err)
 	}
 
+	// Both ends of a grouping rule can confer permissions. Use the loaded
+	// policy so adapter-backed rules and built-in mappings are treated alike.
+	const subjectColumns = 2 // Additional columns specify domains.
+	groupSubjects := make(map[string]struct{})
+	for _, assertion := range e.GetModel()["g"] {
+		for _, rule := range assertion.Policy {
+			for _, subject := range rule[:min(subjectColumns, len(rule))] {
+				groupSubjects[subject] = struct{}{}
+			}
+		}
+	}
+
 	return &Enforcer{
+		groupSubjects:    groupSubjects,
 		casbinEnforcer:   e,
 		Config:           c,
 		Policy:           c.Csv,
@@ -191,7 +205,7 @@ func (e *Enforcer) enforce(ctx context.Context, token jwt.Token, req platformaut
 }
 
 func (e *Enforcer) buildSubjectFromToken(ctx context.Context, t jwt.Token, req platformauthz.RoleRequest) (casbinSubject, []string, error) {
-	subjects, roles, err := e.subjectExtractor.BuildV1SubjectsFromToken(ctx, t, req)
+	subjects, roles, err := e.subjectExtractor.BuildV1SubjectsFromToken(ctx, t, req, e.groupSubjects)
 	if err != nil {
 		return nil, nil, err
 	}

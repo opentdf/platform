@@ -52,7 +52,7 @@ func TestSubjectExtractorGroupsClaimSupportsStringSlices(t *testing.T) {
 	extractor, err := NewSubjectExtractor("preferred_username", "azp", NewJWTClaimsRoleProvider("realm_access.roles", log), log)
 	require.NoError(t, err)
 
-	subjects, roles, err := extractor.BuildV1SubjectsFromToken(t.Context(), token, platformauthz.RoleRequest{})
+	subjects, roles, err := extractor.BuildV1SubjectsFromToken(t.Context(), token, platformauthz.RoleRequest{}, nil)
 	require.NoError(t, err)
 	require.Equal(t, []string{"opentdf-admin", "opentdf-standard", "alice"}, subjects)
 	require.Equal(t, []string{"opentdf-admin", "opentdf-standard"}, roles)
@@ -65,7 +65,7 @@ func TestSubjectExtractorDoesNotAppendClientIDForV1(t *testing.T) {
 
 	extractor := newTestSubjectExtractor(t, "preferred_username", "azp", staticRoleProvider{roles: []string{"admin"}})
 
-	subjects, roles, err := extractor.BuildV1SubjectsFromToken(t.Context(), token, platformauthz.RoleRequest{})
+	subjects, roles, err := extractor.BuildV1SubjectsFromToken(t.Context(), token, platformauthz.RoleRequest{}, nil)
 	require.NoError(t, err)
 	require.Equal(t, []string{"admin", "alice"}, subjects)
 	require.Equal(t, []string{"admin"}, roles)
@@ -91,7 +91,7 @@ func TestSubjectExtractorPreservesEmptyRolesForV1(t *testing.T) {
 
 	extractor := newTestSubjectExtractor(t, "preferred_username", "", staticRoleProvider{roles: []string{"admin", "", "viewer"}})
 
-	subjects, roles, err := extractor.BuildV1SubjectsFromToken(t.Context(), token, platformauthz.RoleRequest{})
+	subjects, roles, err := extractor.BuildV1SubjectsFromToken(t.Context(), token, platformauthz.RoleRequest{}, nil)
 	require.NoError(t, err)
 	require.Equal(t, []string{"admin", "", "viewer", "alice"}, subjects)
 	require.Equal(t, []string{"admin", "", "viewer"}, roles)
@@ -234,33 +234,33 @@ func TestSubjectExtractorPreservesEmptyUsernameForV1(t *testing.T) {
 
 	extractor := newTestSubjectExtractor(t, "preferred_username", "", staticRoleProvider{roles: []string{"role:admin"}})
 
-	subjects, roles, err := extractor.BuildV1SubjectsFromToken(t.Context(), token, platformauthz.RoleRequest{})
+	subjects, roles, err := extractor.BuildV1SubjectsFromToken(t.Context(), token, platformauthz.RoleRequest{}, nil)
 	require.NoError(t, err)
 	require.Equal(t, []string{"role:admin", ""}, subjects)
 	require.Equal(t, []string{"role:admin"}, roles)
 }
 
-func TestSubjectExtractorPreservesRolePrefixedUsernameForV1(t *testing.T) {
+func TestSubjectExtractorSkipsRolePrefixedUsernameForV1(t *testing.T) {
 	token := jwt.New()
 	require.NoError(t, token.Set("preferred_username", "role:admin"))
 
 	extractor := newTestSubjectExtractor(t, "preferred_username", "", staticRoleProvider{roles: []string{"viewer"}})
 
-	subjects, roles, err := extractor.BuildV1SubjectsFromToken(t.Context(), token, platformauthz.RoleRequest{})
+	subjects, roles, err := extractor.BuildV1SubjectsFromToken(t.Context(), token, platformauthz.RoleRequest{}, nil)
 	require.NoError(t, err)
-	require.Equal(t, []string{"viewer", "role:admin"}, subjects)
+	require.Equal(t, []string{"viewer"}, subjects)
 	require.Equal(t, []string{"viewer"}, roles)
 }
 
-func TestSubjectExtractorPreservesClientPrefixedUsernameForV1(t *testing.T) {
+func TestSubjectExtractorSkipsClientPrefixedUsernameForV1(t *testing.T) {
 	token := jwt.New()
 	require.NoError(t, token.Set("preferred_username", "client:kas-a"))
 
 	extractor := newTestSubjectExtractor(t, "preferred_username", "", staticRoleProvider{roles: []string{"admin"}})
 
-	subjects, roles, err := extractor.BuildV1SubjectsFromToken(t.Context(), token, platformauthz.RoleRequest{})
+	subjects, roles, err := extractor.BuildV1SubjectsFromToken(t.Context(), token, platformauthz.RoleRequest{}, nil)
 	require.NoError(t, err)
-	require.Equal(t, []string{"admin", "client:kas-a"}, subjects)
+	require.Equal(t, []string{"admin"}, subjects)
 	require.Equal(t, []string{"admin"}, roles)
 }
 

@@ -13,8 +13,37 @@ import (
 	internalauthz "github.com/opentdf/platform/service/internal/auth/authz"
 	"github.com/opentdf/platform/service/logger"
 	"github.com/opentdf/platform/service/pkg/authz"
+	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 )
+
+func TestUsernameDoesNotGrantGroupAccess(t *testing.T) {
+	const extension = "g, team, editor\np, editor, report, write, allow"
+	for _, tc := range []struct {
+		name, username, extension string
+		groups                    []string
+		allowed                   bool
+	}{
+		{name: "role", username: "role:admin"},
+		{name: "builtin group", username: "opentdf-admin"},
+		{name: "custom group", username: "team", extension: extension},
+		{name: "custom role", username: "editor", extension: extension},
+		{name: "trusted group", username: "team", extension: extension, groups: []string{"team"}, allowed: true},
+		{name: "direct user", username: "alice", extension: "p, alice, report, write, allow", allowed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := internalauthz.PolicyConfig{Extension: tc.extension}
+			require.NoError(t, defaults.Set(&cfg))
+			e, err := newCasbinEnforcer(casbinConfig{PolicyConfig: cfg, RoleProvider: staticProvider{roles: tc.groups}}, logger.CreateTestLogger())
+			require.NoError(t, err)
+			token := jwt.New()
+			require.NoError(t, token.Set("preferred_username", tc.username))
+			result, err := e.enforce(t.Context(), token, authz.RoleRequest{Resource: "report", Action: "write"})
+			require.NoError(t, err)
+			require.Equal(t, tc.allowed, result.Allowed)
+		})
+	}
+}
 
 func TestAuthnCasbinSuite(t *testing.T) {
 	if testing.Short() {
@@ -274,13 +303,8 @@ func (s *AuthnCasbinSuite) Test_Enforcement() {
 		s.Require().NoError(err, name)
 		_, tok = s.newTokenWithClientID()
 		allowed, err = s.enforce(enforcer, tok, test.resource, test.action)
-		if !test.allowed {
-			s.Require().NoError(err, name)
-			s.False(allowed, name)
-		} else {
-			s.Require().NoError(err, name)
-			s.True(allowed, name)
-		}
+		s.Require().NoError(err, name)
+		s.False(allowed, "client_id used as a username must not inherit mapped roles for %s %s", test.action, test.resource)
 	}
 }
 

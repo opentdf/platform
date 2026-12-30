@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.46.0](https://github.com/opentdf/platform/compare/protocol/go/v0.45.0...protocol/go/v0.46.0) (2026-12-30)
+
+
+### Features
+
+* **policy:** add ALGORITHM_RSA_3072 to the Algorithm enum ([#4345](https://github.com/opentdf/platform/issues/4345)) ([66df64e](https://github.com/opentdf/platform/commit/66df64e6dc99dc030934014abcf2324895f3decb))
+* **policy:** make key_algorithm optional on CreateKey/RotateKey and auto-detect from public key PEM ([#4467](https://github.com/opentdf/platform/issues/4467)) ([cea7f65](https://github.com/opentdf/platform/commit/cea7f6557496535fd215b350c1fe96ba3ed5e1ea))
+
+
+### Bug Fixes
+
+* **deps:** bump buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go from 1.36.11-20260825204119-511051f7f437.1 to 1.36.11-20261204210525-474a40234d2e.1 in /protocol/go ([#4411](https://github.com/opentdf/platform/issues/4411)) ([ac2af85](https://github.com/opentdf/platform/commit/ac2af850541ddd2290daa9b40854ec183f86b861))
+
 ## [0.45.0](https://github.com/opentdf/platform/compare/protocol/go/v0.44.0...protocol/go/v0.45.0) (2026-12-07)
 
 

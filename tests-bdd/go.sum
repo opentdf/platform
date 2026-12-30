@@ -479,8 +479,8 @@ github.com/opencontainers/selinux v1.13.1 h1:A8nNeceYngH9Ow++M+VVEwJVpdFmrlxsN22
 github.com/opencontainers/selinux v1.13.1/go.mod h1:S10WXZ/osk2kWOYKy1x2f/eXF5ZHJoUs8UU/2caNRbg=
 github.com/opentdf/platform/lib/fixtures v0.7.0 h1:AJHsWQ3SNTjwv/bvHeC92SmIkKeNipWR95GXwy5AnfA=
 github.com/opentdf/platform/lib/fixtures v0.7.0/go.mod h1:9d/NipaZquWk3gVswnddsAidCybL2fOSOMopJuBbkqk=
-github.com/opentdf/platform/lib/flattening v0.1.3 h1:IuOm/wJVXNrzOV676Ticgr0wyBkL+lVjsoSfh+WSkNo=
-github.com/opentdf/platform/lib/flattening v0.1.3/go.mod h1:Gs/T+6FGZKk9OAdz2Jf1R8CTGeNRYrq1lZGDeYT3hrY=
+github.com/opentdf/platform/lib/flattening v0.3.0 h1:o64x7nhfJe8v15i7A4cCW7g4JVg+qWOLd0prK3Vud0o=
+github.com/opentdf/platform/lib/flattening v0.3.0/go.mod h1:S1ZyjHHYw2vpipY/RzJRB37zVjBXoc1CJYPU0EL8XmM=
 github.com/opentdf/platform/lib/identifier v0.5.0 h1:OlhAdj91w+/QuBX5QZJLSekHBwuaOQEqki1lcaHxsVs=
 github.com/opentdf/platform/lib/identifier v0.5.0/go.mod h1:HPZBcsQNnOo7D7kECXvNnYbe3FpwS++qYdNSHpxfAoI=
 github.com/opentdf/platform/lib/ocrypto v0.15.0 h1:Mwcocso23Qk3U2NX2R6TmO6I/vz94XbuSsxz8i+KKNU=
@@ -489,8 +489,8 @@ github.com/opentdf/platform/protocol/go v0.45.0 h1:BsCUqXNqwS3bjiZRm9mOK6gkOj7kk
 github.com/opentdf/platform/protocol/go v0.45.0/go.mod h1:R29UMbPd5fGl+b157/4rYLDFkZkPzNIfphw2SOBGBbE=
 github.com/opentdf/platform/sdk v0.37.0 h1:9RlVFow31BYOk6COuPNJzBRuh0O8r+WYsmiWZQCD1Jk=
 github.com/opentdf/platform/sdk v0.37.0/go.mod h1:SJlCLD75IbmA4Cv9nIO3jEzS78U2XOADwV/JIeJC2yM=
-github.com/opentdf/platform/service v0.31.0 h1:qafCGf/TEAvVP91qhc3hOnwxp6pjpBFt2KO7U519DEQ=
-github.com/opentdf/platform/service v0.31.0/go.mod h1:eh2kHIZ5bFRoP1qWW01yJAn80xPiqul8MXprYI/pcfE=
+github.com/opentdf/platform/service v0.32.0 h1:5K/BjOpXSaNHhPM0b0uzZ/G5BzIDzaA0GE8nzqkroaA=
+github.com/opentdf/platform/service v0.32.0/go.mod h1:MZdmtOOp3jXvsVl4+q8Y5gcWZTzyskhrWO80Pw1KB+Y=
 github.com/opentracing/opentracing-go v1.2.0 h1:uEJPy/1a5RIPAJ0Ov+OIO8OxWu77jEv+1B0VhjKrZUs=
 github.com/opentracing/opentracing-go v1.2.0/go.mod h1:GxEUsuufX4nBwe+T+Wl9TAgYrxe9dPLANfrWvHYVTgc=
 github.com/package-url/packageurl-go v0.1.1 h1:KTRE0bK3sKbFKAk3yy63DpeskU7Cvs/x/Da5l+RtzyU=

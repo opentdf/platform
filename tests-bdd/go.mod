@@ -14,7 +14,7 @@ require (
 	github.com/opentdf/platform/lib/ocrypto v0.15.0
 	github.com/opentdf/platform/protocol/go v0.45.0
 	github.com/opentdf/platform/sdk v0.37.0
-	github.com/opentdf/platform/service v0.31.0
+	github.com/opentdf/platform/service v0.32.0
 	github.com/spf13/pflag v1.0.10
 	github.com/stretchr/testify v1.12.1
 	github.com/testcontainers/testcontainers-go v0.42.0
@@ -171,7 +171,7 @@ require (
 	github.com/open-policy-agent/opa v1.10.1 // indirect
 	github.com/opencontainers/go-digest v1.0.0 // indirect
 	github.com/opencontainers/image-spec v1.1.1 // indirect
-	github.com/opentdf/platform/lib/flattening v0.1.3 // indirect
+	github.com/opentdf/platform/lib/flattening v0.3.0 // indirect
 	github.com/opentracing/opentracing-go v1.2.0 // indirect
 	github.com/pelletier/go-toml/v2 v2.2.4 // indirect
 	github.com/pkg/errors v0.9.1 // indirect

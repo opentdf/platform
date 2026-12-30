@@ -236,7 +236,10 @@ func (ns NamespacesService) RemoveKeyAccessServerFromNamespace(ctx context.Conte
 		ObjectID:   fmt.Sprintf("%s-%s", grant.GetNamespaceId(), grant.GetKeyAccessServerId()),
 	}
 
-	namespaceKas, err := ns.dbClient.RemoveKeyAccessServerFromNamespace(ctx, grant)
+	//nolint:staticcheck // Keep the existing deprecated grant response type.
+	namespaceKas, err := policydb.AuditedMutation(ctx, &ns.dbClient, &auditParams, grant.GetNamespaceId(), func(tx *policydb.PolicyDBClient) (*namespaces.NamespaceKeyAccessServer, error) {
+		return tx.RemoveKeyAccessServerFromNamespace(ctx, grant)
+	})
 	if err != nil {
 		ns.logger.LogPolicyCRUDFailure(ctx, auditParams)
 		return nil, db.StatusifyError(ctx, ns.logger, err, db.ErrTextDeletionFailed, slog.String("namespace_kas", grant.String()))
@@ -258,7 +261,9 @@ func (ns NamespacesService) AssignPublicKeyToNamespace(ctx context.Context, r *c
 		ObjectID:   fmt.Sprintf("%s:%s", key.GetNamespaceId(), key.GetKeyId()),
 	}
 
-	namespaceKey, err := ns.dbClient.AssignPublicKeyToNamespace(ctx, key)
+	namespaceKey, err := policydb.AuditedMutation(ctx, &ns.dbClient, &auditParams, key.GetNamespaceId(), func(tx *policydb.PolicyDBClient) (*namespaces.NamespaceKey, error) {
+		return tx.AssignPublicKeyToNamespace(ctx, key)
+	})
 	if err != nil {
 		ns.logger.LogPolicyCRUDFailure(ctx, auditParams)
 		return nil, db.StatusifyError(ctx, ns.logger, err, db.ErrTextCreationFailed, slog.String("namespace_key", key.String()))
@@ -280,7 +285,9 @@ func (ns NamespacesService) RemovePublicKeyFromNamespace(ctx context.Context, r 
 		ObjectID:   fmt.Sprintf("%s:%s", key.GetNamespaceId(), key.GetKeyId()),
 	}
 
-	_, err := ns.dbClient.RemovePublicKeyFromNamespace(ctx, key)
+	_, err := policydb.AuditedMutation(ctx, &ns.dbClient, &auditParams, key.GetNamespaceId(), func(tx *policydb.PolicyDBClient) (*namespaces.NamespaceKey, error) {
+		return tx.RemovePublicKeyFromNamespace(ctx, key)
+	})
 	if err != nil {
 		ns.logger.LogPolicyCRUDFailure(ctx, auditParams)
 		return nil, db.StatusifyError(ctx, ns.logger, err, db.ErrTextDeletionFailed, slog.String("namespace_key", key.String()))

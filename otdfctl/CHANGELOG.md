@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.43.0](https://github.com/opentdf/platform/compare/otdfctl/v0.42.0...otdfctl/v0.43.0) (2026-12-30)
+
+
+### Features
+
+* **cli:** support decrypt --offset/--length ([#4362](https://github.com/opentdf/platform/issues/4362)) ([dd27c8b](https://github.com/opentdf/platform/commit/dd27c8bc80fde95df300eca20f44a807ef168901))
+* **cli:** truncate trailing table columns on narrow terminals ([#4390](https://github.com/opentdf/platform/issues/4390)) ([cd260db](https://github.com/opentdf/platform/commit/cd260db4376524625b5e27a167d4f889297144e4))
+* **policy:** add ALGORITHM_RSA_3072 to the Algorithm enum ([#4345](https://github.com/opentdf/platform/issues/4345)) ([66df64e](https://github.com/opentdf/platform/commit/66df64e6dc99dc030934014abcf2324895f3decb))
+
 ## [0.42.0](https://github.com/opentdf/platform/compare/otdfctl/v0.41.0...otdfctl/v0.42.0) (2026-12-09)
 
 

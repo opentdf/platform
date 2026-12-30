@@ -349,11 +349,17 @@ func (c PolicyDBClient) UpdateObligation(ctx context.Context, r *obligations.Upd
 }
 
 func (c PolicyDBClient) DeleteObligation(ctx context.Context, r *obligations.DeleteObligationRequest) (*policy.Obligation, error) {
-	deleted, _, err := c.DeleteObligationWithAudit(ctx, r)
+	deleted, _, err := c.deleteObligationWithOwnership(ctx, r)
 	return deleted, err
 }
 
 func (c PolicyDBClient) DeleteObligationWithAudit(ctx context.Context, r *obligations.DeleteObligationRequest) (*policy.Obligation, []string, error) {
+	return runAuditMutation(ctx, &c, func(tx *PolicyDBClient) (*policy.Obligation, []string, error) {
+		return tx.deleteObligationWithOwnership(ctx, r)
+	})
+}
+
+func (c PolicyDBClient) deleteObligationWithOwnership(ctx context.Context, r *obligations.DeleteObligationRequest) (*policy.Obligation, []string, error) {
 	if id := r.GetId(); id != "" && !pgtypeUUID(id).Valid {
 		return nil, nil, db.ErrUUIDInvalid
 	}
@@ -657,11 +663,17 @@ func (c PolicyDBClient) UpdateObligationValue(ctx context.Context, r *obligation
 }
 
 func (c PolicyDBClient) DeleteObligationValue(ctx context.Context, r *obligations.DeleteObligationValueRequest) (*policy.ObligationValue, error) {
-	deleted, _, err := c.DeleteObligationValueWithAudit(ctx, r)
+	deleted, _, err := c.deleteObligationValueWithOwnership(ctx, r)
 	return deleted, err
 }
 
 func (c PolicyDBClient) DeleteObligationValueWithAudit(ctx context.Context, r *obligations.DeleteObligationValueRequest) (*policy.ObligationValue, []string, error) {
+	return runAuditMutation(ctx, &c, func(tx *PolicyDBClient) (*policy.ObligationValue, []string, error) {
+		return tx.deleteObligationValueWithOwnership(ctx, r)
+	})
+}
+
+func (c PolicyDBClient) deleteObligationValueWithOwnership(ctx context.Context, r *obligations.DeleteObligationValueRequest) (*policy.ObligationValue, []string, error) {
 	if id := r.GetId(); id != "" && !pgtypeUUID(id).Valid {
 		return nil, nil, db.ErrUUIDInvalid
 	}

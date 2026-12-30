@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/jackc/pgerrcode"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/opentdf/platform/lib/identifier"
 	"github.com/opentdf/platform/service/logger/audit"
 	policydb "github.com/opentdf/platform/service/pkg/db"
@@ -16,26 +18,57 @@ import (
 // include the key ID. Only a committed write can attach the captured evidence.
 func AuditedMutation[T any](ctx context.Context, client *PolicyDBClient, params *audit.PolicyEventParams, resourceID string, mutate func(*PolicyDBClient) (T, error)) (T, error) {
 	params.ResourceFQNs = nil
-	var result T
-	var fqns []string
-	err := client.RunInTx(ctx, func(tx *PolicyDBClient) error {
-		var err error
+	result, fqns, err := runAuditMutation(ctx, client, func(tx *PolicyDBClient) (T, []string, error) {
+		var zero T
+		var fqns []string
 		if pgtypeUUID(resourceID).Valid {
+			var err error
 			fqns, err = tx.lockAuditOwnership(ctx, params.ObjectType, resourceID)
 			// Let the mutation determine its usual status for a missing target.
 			if errors.Is(err, pgx.ErrNoRows) {
 				fqns = nil
 			} else if err != nil {
-				return fmt.Errorf("read policy audit ownership: %w", err)
+				return zero, nil, fmt.Errorf("read policy audit ownership: %w", err)
 			}
 		}
-		result, err = mutate(tx)
-		return err
+		result, err := mutate(tx)
+		return result, fqns, err
 	})
 	if err == nil {
 		params.ResourceFQNs = fqns
 	}
 	return result, err
+}
+
+func runAuditMutation[T any](ctx context.Context, client *PolicyDBClient, mutate func(*PolicyDBClient) (T, []string, error)) (T, []string, error) {
+	var result T
+	var fqns []string
+	err := client.runAuditTransaction(ctx, func(tx *PolicyDBClient) error {
+		var err error
+		result, fqns, err = mutate(tx)
+		return err
+	})
+	if err != nil {
+		var zero T
+		return zero, nil, err
+	}
+	return result, fqns, nil
+}
+
+// Ownership reads can contend with writes that acquire locks through a
+// foreign key cascade. A PostgreSQL deadlock aborts the whole transaction.
+// Retry only that error after a successful rollback so each attempt reads
+// fresh ownership and only the committed attempt reaches the recorder.
+func (c *PolicyDBClient) runAuditTransaction(ctx context.Context, mutate func(*PolicyDBClient) error) error {
+	const maxAttempts = 3
+	for attempt := 1; ; attempt++ {
+		err := c.RunInTx(ctx, mutate)
+		var pgErr *pgconn.PgError
+		if attempt == maxAttempts || ctx.Err() != nil || errors.Is(err, policydb.ErrTxRollbackFailed) ||
+			!errors.As(err, &pgErr) || pgErr.Code != pgerrcode.DeadlockDetected {
+			return err
+		}
+	}
 }
 
 func (c *PolicyDBClient) lockAuditOwnership(ctx context.Context, objectType audit.ObjectType, id string) ([]string, error) {
@@ -182,8 +215,9 @@ func namespaceAuditFQN(name string) string {
 // were actually pruned, keyed by the ID used in each audit event.
 func (c *PolicyDBClient) DeleteUnmappedConditionSetsWithAudit(ctx context.Context) ([]string, map[string][]string, error) {
 	var ids []string
-	owners := make(map[string][]string)
-	err := c.RunInTx(ctx, func(tx *PolicyDBClient) error {
+	var owners map[string][]string
+	err := c.runAuditTransaction(ctx, func(tx *PolicyDBClient) error {
+		owners = make(map[string][]string)
 		candidates, err := tx.queries.lockUnmappedConditionSetsForAudit(ctx)
 		if err != nil {
 			return policydb.WrapIfKnownInvalidQueryErr(err)

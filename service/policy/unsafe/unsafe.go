@@ -166,6 +166,7 @@ func (s *UnsafeService) UnsafeDeleteNamespace(ctx context.Context, req *connect.
 
 	errText := db.ErrTextDeletionFailed
 	_, err := policydb.AuditedMutation(ctx, &s.dbClient, &auditParams, id, func(tx *policydb.PolicyDBClient) (*policy.Namespace, error) {
+		errText = db.ErrTextDeletionFailed
 		existing, err := tx.GetNamespace(ctx, id)
 		if err != nil {
 			errText = db.ErrTextGetRetrievalFailed
@@ -279,6 +280,7 @@ func (s *UnsafeService) UnsafeDeleteAttribute(ctx context.Context, req *connect.
 
 	errText := db.ErrTextDeletionFailed
 	_, err := policydb.AuditedMutation(ctx, &s.dbClient, &auditParams, id, func(tx *policydb.PolicyDBClient) (*policy.Attribute, error) {
+		errText = db.ErrTextDeletionFailed
 		existing, err := tx.GetAttribute(ctx, id)
 		if err != nil {
 			errText = db.ErrTextGetRetrievalFailed
@@ -391,6 +393,7 @@ func (s *UnsafeService) UnsafeDeleteAttributeValue(ctx context.Context, req *con
 
 	errText := db.ErrTextDeletionFailed
 	_, err := policydb.AuditedMutation(ctx, &s.dbClient, &auditParams, id, func(tx *policydb.PolicyDBClient) (*policy.Value, error) {
+		errText = db.ErrTextDeletionFailed
 		existing, err := tx.GetAttributeValue(ctx, id)
 		if err != nil {
 			errText = db.ErrTextGetRetrievalFailed

@@ -200,7 +200,9 @@ func (s SubjectMappingService) DeleteSubjectMapping(ctx context.Context,
 		ObjectID:   subjectMappingID,
 	}
 
-	_, err := s.dbClient.DeleteSubjectMapping(ctx, subjectMappingID)
+	_, err := policydb.AuditedMutation(ctx, &s.dbClient, &auditParams, subjectMappingID, func(tx *policydb.PolicyDBClient) (*policy.SubjectMapping, error) {
+		return tx.DeleteSubjectMapping(ctx, subjectMappingID)
+	})
 	if err != nil {
 		s.logger.LogPolicyCRUDFailure(ctx, auditParams)
 		return nil, db.StatusifyError(ctx, s.logger, err, db.ErrTextDeletionFailed, slog.String("id", subjectMappingID))
@@ -357,7 +359,9 @@ func (s SubjectMappingService) DeleteSubjectConditionSet(ctx context.Context,
 		ObjectID:   conditionSetID,
 	}
 
-	_, err := s.dbClient.DeleteSubjectConditionSet(ctx, conditionSetID)
+	_, err := policydb.AuditedMutation(ctx, &s.dbClient, &auditParams, conditionSetID, func(tx *policydb.PolicyDBClient) (*policy.SubjectConditionSet, error) {
+		return tx.DeleteSubjectConditionSet(ctx, conditionSetID)
+	})
 	if err != nil {
 		s.logger.LogPolicyCRUDFailure(ctx, auditParams)
 		return nil, db.StatusifyError(ctx, s.logger, err, db.ErrTextDeletionFailed, slog.String("id", conditionSetID))
@@ -382,18 +386,20 @@ func (s SubjectMappingService) DeleteAllUnmappedSubjectConditionSets(ctx context
 		ObjectType: audit.ObjectTypeConditionSet,
 	}
 
-	deleted, err := s.dbClient.DeleteAllUnmappedSubjectConditionSets(ctx)
+	ids, owners, err := s.dbClient.DeleteUnmappedConditionSetsWithAudit(ctx)
 	if err != nil {
 		s.logger.LogPolicyCRUDFailure(ctx, auditParams)
 		return nil, db.StatusifyError(ctx, s.logger, err, db.ErrTextDeletionFailed)
 	}
 
 	// Log each pruned subject condition set to audit
-	for _, scs := range deleted {
-		auditParams.ObjectID = scs.GetId()
+	rsp.SubjectConditionSets = make([]*policy.SubjectConditionSet, 0, len(ids))
+	for _, id := range ids {
+		auditParams.ObjectID = id
+		auditParams.ResourceFQNs = owners[id]
+		rsp.SubjectConditionSets = append(rsp.SubjectConditionSets, &policy.SubjectConditionSet{Id: id})
 		s.logger.LogPolicyCRUDSuccess(ctx, auditParams)
 	}
 
-	rsp.SubjectConditionSets = deleted
 	return rsp, nil
 }

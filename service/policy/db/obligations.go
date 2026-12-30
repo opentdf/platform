@@ -348,6 +348,14 @@ func (c PolicyDBClient) UpdateObligation(ctx context.Context, r *obligations.Upd
 }
 
 func (c PolicyDBClient) DeleteObligation(ctx context.Context, r *obligations.DeleteObligationRequest) (*policy.Obligation, error) {
+	deleted, _, err := c.DeleteObligationWithAudit(ctx, r)
+	return deleted, err
+}
+
+func (c PolicyDBClient) DeleteObligationWithAudit(ctx context.Context, r *obligations.DeleteObligationRequest) (*policy.Obligation, []string, error) {
+	if id := r.GetId(); id != "" && !pgtypeUUID(id).Valid {
+		return nil, nil, db.ErrUUIDInvalid
+	}
 	nsFQN, oblName := identifier.BreakOblFQN(r.GetFqn())
 	queryParams := deleteObligationParams{
 		ID:           pgtypeText(r.GetId()),
@@ -355,17 +363,17 @@ func (c PolicyDBClient) DeleteObligation(ctx context.Context, r *obligations.Del
 		Name:         pgtypeText(oblName),
 	}
 
-	id, err := c.queries.deleteObligation(ctx, queryParams)
+	row, err := c.queries.deleteObligation(ctx, queryParams)
 	if err != nil {
-		return nil, db.WrapIfKnownInvalidQueryErr(err)
+		return nil, nil, db.WrapIfKnownInvalidQueryErr(err)
 	}
-	if id == "" {
-		return nil, db.ErrNotFound
+	if row.ID == "" {
+		return nil, nil, db.ErrNotFound
 	}
 
 	return &policy.Obligation{
-		Id: id,
-	}, nil
+		Id: row.ID,
+	}, []string{namespaceAuditFQN(row.NamespaceName)}, nil
 }
 
 ///
@@ -648,6 +656,14 @@ func (c PolicyDBClient) UpdateObligationValue(ctx context.Context, r *obligation
 }
 
 func (c PolicyDBClient) DeleteObligationValue(ctx context.Context, r *obligations.DeleteObligationValueRequest) (*policy.ObligationValue, error) {
+	deleted, _, err := c.DeleteObligationValueWithAudit(ctx, r)
+	return deleted, err
+}
+
+func (c PolicyDBClient) DeleteObligationValueWithAudit(ctx context.Context, r *obligations.DeleteObligationValueRequest) (*policy.ObligationValue, []string, error) {
+	if id := r.GetId(); id != "" && !pgtypeUUID(id).Valid {
+		return nil, nil, db.ErrUUIDInvalid
+	}
 	nsFQN, oblName, valName := identifier.BreakOblValFQN(r.GetFqn())
 	queryParams := deleteObligationValueParams{
 		ID:           pgtypeText(r.GetId()),
@@ -656,17 +672,17 @@ func (c PolicyDBClient) DeleteObligationValue(ctx context.Context, r *obligation
 		Value:        pgtypeText(valName),
 	}
 
-	id, err := c.queries.deleteObligationValue(ctx, queryParams)
+	row, err := c.queries.deleteObligationValue(ctx, queryParams)
 	if err != nil {
-		return nil, db.WrapIfKnownInvalidQueryErr(err)
+		return nil, nil, db.WrapIfKnownInvalidQueryErr(err)
 	}
-	if id == "" {
-		return nil, db.ErrNotFound
+	if row.ID == "" {
+		return nil, nil, db.ErrNotFound
 	}
 
 	return &policy.ObligationValue{
-		Id: id,
-	}, nil
+		Id: row.ID,
+	}, []string{namespaceAuditFQN(row.NamespaceName)}, nil
 }
 
 // ********************************************

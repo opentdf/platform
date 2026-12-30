@@ -206,7 +206,9 @@ func (s *RegisteredResourcesService) DeleteRegisteredResource(ctx context.Contex
 
 	s.logger.DebugContext(ctx, "deleting registered resource", slog.String("id", resourceID))
 
-	deleted, err := s.dbClient.DeleteRegisteredResource(ctx, resourceID)
+	deleted, err := policydb.AuditedMutation(ctx, &s.dbClient, &auditParams, resourceID, func(tx *policydb.PolicyDBClient) (*policy.RegisteredResource, error) {
+		return tx.DeleteRegisteredResource(ctx, resourceID)
+	})
 	if err != nil {
 		s.logger.LogPolicyCRUDFailure(ctx, auditParams)
 		return nil, db.StatusifyError(ctx, s.logger, err, db.ErrTextDeletionFailed, slog.String("registered_resource", req.String()))
@@ -350,11 +352,8 @@ func (s *RegisteredResourcesService) DeleteRegisteredResourceValue(ctx context.C
 
 	s.logger.DebugContext(ctx, "deleting registered resource value", slog.String("id", valueID))
 
-	var deleted *policy.RegisteredResourceValue
-	err := s.dbClient.RunInTx(ctx, func(txClient *policydb.PolicyDBClient) error {
-		var err error
-		deleted, err = txClient.DeleteRegisteredResourceValue(ctx, valueID)
-		return err
+	deleted, err := policydb.AuditedMutation(ctx, &s.dbClient, &auditParams, valueID, func(tx *policydb.PolicyDBClient) (*policy.RegisteredResourceValue, error) {
+		return tx.DeleteRegisteredResourceValue(ctx, valueID)
 	})
 	if err != nil {
 		s.logger.LogPolicyCRUDFailure(ctx, auditParams)

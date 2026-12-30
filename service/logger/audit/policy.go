@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"slices"
 	"time"
 
 	"google.golang.org/protobuf/encoding/protojson"
@@ -15,6 +16,10 @@ type PolicyEventParams struct {
 	ActionType ActionType
 	ObjectID   string
 	ObjectType ObjectType
+
+	// ResourceFQNs contains ownership evidence read in the mutation transaction.
+	// Nil means unavailable. An empty slice marks a stored resource without a namespace.
+	ResourceFQNs []string
 
 	Original proto.Message
 	Updated  proto.Message
@@ -36,6 +41,7 @@ func CreatePolicyEvent(ctx context.Context, isSuccess bool, params PolicyEventPa
 	}
 
 	auditEvent := &EventObject{
+		PolicyResourceFQNs: slices.Clone(params.ResourceFQNs),
 		Object: auditEventObject{
 			Type: params.ObjectType,
 			ID:   params.ObjectID,

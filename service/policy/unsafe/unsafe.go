@@ -163,16 +163,18 @@ func (s *UnsafeService) UnsafeDeleteNamespace(ctx context.Context, req *unsafe.U
 		ObjectID:   id,
 	}
 
-	existing, err := s.dbClient.GetNamespace(ctx, id)
+	errText := db.ErrTextDeletionFailed
+	_, err := policydb.AuditedMutation(ctx, &s.dbClient, &auditParams, id, func(tx *policydb.PolicyDBClient) (*policy.Namespace, error) {
+		existing, err := tx.GetNamespace(ctx, id)
+		if err != nil {
+			errText = db.ErrTextGetRetrievalFailed
+			return nil, err
+		}
+		return tx.UnsafeDeleteNamespace(ctx, existing, req.GetFqn())
+	})
 	if err != nil {
 		s.logger.LogPolicyCRUDFailure(ctx, auditParams)
-		return nil, db.StatusifyError(ctx, s.logger, err, db.ErrTextGetRetrievalFailed, slog.String("id", id))
-	}
-
-	_, err = s.dbClient.UnsafeDeleteNamespace(ctx, existing, req.GetFqn())
-	if err != nil {
-		s.logger.LogPolicyCRUDFailure(ctx, auditParams)
-		return nil, db.StatusifyError(ctx, s.logger, err, db.ErrTextDeletionFailed, slog.String("id", id))
+		return nil, db.StatusifyError(ctx, s.logger, err, errText, slog.String("id", id))
 	}
 
 	s.logger.LogPolicyCRUDSuccess(ctx, auditParams)
@@ -274,16 +276,18 @@ func (s *UnsafeService) UnsafeDeleteAttribute(ctx context.Context, req *unsafe.U
 		ObjectID:   id,
 	}
 
-	existing, err := s.dbClient.GetAttribute(ctx, id)
+	errText := db.ErrTextDeletionFailed
+	_, err := policydb.AuditedMutation(ctx, &s.dbClient, &auditParams, id, func(tx *policydb.PolicyDBClient) (*policy.Attribute, error) {
+		existing, err := tx.GetAttribute(ctx, id)
+		if err != nil {
+			errText = db.ErrTextGetRetrievalFailed
+			return nil, err
+		}
+		return tx.UnsafeDeleteAttribute(ctx, existing, req.GetFqn())
+	})
 	if err != nil {
 		s.logger.LogPolicyCRUDFailure(ctx, auditParams)
-		return nil, db.StatusifyError(ctx, s.logger, err, db.ErrTextGetRetrievalFailed, slog.String("id", id))
-	}
-
-	_, err = s.dbClient.UnsafeDeleteAttribute(ctx, existing, req.GetFqn())
-	if err != nil {
-		s.logger.LogPolicyCRUDFailure(ctx, auditParams)
-		return nil, db.StatusifyError(ctx, s.logger, err, db.ErrTextDeletionFailed, slog.String("id", id))
+		return nil, db.StatusifyError(ctx, s.logger, err, errText, slog.String("id", id))
 	}
 
 	s.logger.LogPolicyCRUDSuccess(ctx, auditParams)
@@ -384,16 +388,18 @@ func (s *UnsafeService) UnsafeDeleteAttributeValue(ctx context.Context, req *uns
 		ObjectID:   id,
 	}
 
-	existing, err := s.dbClient.GetAttributeValue(ctx, id)
+	errText := db.ErrTextDeletionFailed
+	_, err := policydb.AuditedMutation(ctx, &s.dbClient, &auditParams, id, func(tx *policydb.PolicyDBClient) (*policy.Value, error) {
+		existing, err := tx.GetAttributeValue(ctx, id)
+		if err != nil {
+			errText = db.ErrTextGetRetrievalFailed
+			return nil, err
+		}
+		return tx.UnsafeDeleteAttributeValue(ctx, existing, req)
+	})
 	if err != nil {
 		s.logger.LogPolicyCRUDFailure(ctx, auditParams)
-		return nil, db.StatusifyError(ctx, s.logger, err, db.ErrTextGetRetrievalFailed, slog.String("id", id))
-	}
-
-	_, err = s.dbClient.UnsafeDeleteAttributeValue(ctx, existing, req)
-	if err != nil {
-		s.logger.LogPolicyCRUDFailure(ctx, auditParams)
-		return nil, db.StatusifyError(ctx, s.logger, err, db.ErrTextDeletionFailed, slog.String("id", id))
+		return nil, db.StatusifyError(ctx, s.logger, err, errText, slog.String("id", id))
 	}
 
 	s.logger.LogPolicyCRUDSuccess(ctx, auditParams)

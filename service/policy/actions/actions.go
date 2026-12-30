@@ -7,6 +7,7 @@ import (
 	"log/slog"
 
 	"connectrpc.com/connect/v2"
+	"github.com/opentdf/platform/protocol/go/policy"
 	"github.com/opentdf/platform/protocol/go/policy/actions"
 	"github.com/opentdf/platform/protocol/go/policy/actions/actionsconnectv2"
 	"github.com/opentdf/platform/service/logger"
@@ -197,7 +198,9 @@ func (a *ActionService) DeleteAction(ctx context.Context, req *actions.DeleteAct
 	}
 	a.logger.DebugContext(ctx, "deleting action", slog.String("id", actionID))
 
-	deleted, err := a.dbClient.DeleteAction(ctx, req)
+	deleted, err := policydb.AuditedMutation(ctx, &a.dbClient, &auditParams, actionID, func(tx *policydb.PolicyDBClient) (*policy.Action, error) {
+		return tx.DeleteAction(ctx, req)
+	})
 	if err != nil {
 		a.logger.LogPolicyCRUDFailure(ctx, auditParams)
 		return nil, db.StatusifyError(ctx, a.logger, err, db.ErrTextDeletionFailed, slog.String("action", req.String()))

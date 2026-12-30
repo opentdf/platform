@@ -224,11 +224,10 @@ SET
 WHERE id = @id;
 
 -- name: deleteObligation :one
-DELETE FROM obligation_definitions 
-WHERE id IN (
-    SELECT od.id
+WITH target AS (
+    SELECT od.id, n.name AS namespace_name
     FROM obligation_definitions od
-    LEFT JOIN attribute_namespaces n ON od.namespace_id = n.id
+    JOIN attribute_namespaces n ON od.namespace_id = n.id
     LEFT JOIN attribute_fqns fqns ON fqns.namespace_id = n.id AND fqns.attribute_id IS NULL AND fqns.value_id IS NULL
     WHERE
         -- lookup by obligation id OR by namespace fqn + obligation name
@@ -238,10 +237,19 @@ WHERE id IN (
             OR
             -- lookup by namespace fqn + obligation name
             (sqlc.narg('namespace_fqn')::text IS NOT NULL AND sqlc.narg('name')::text IS NOT NULL 
-             AND fqns.fqn = sqlc.narg('namespace_fqn')::text AND od.name = sqlc.narg('name')::text)
+             AND fqns.fqn = sqlc.narg('namespace_fqn')::text
+             AND CONCAT('https://', n.name) = sqlc.narg('namespace_fqn')::text AND od.name = sqlc.narg('name')::text)
         )
+    FOR UPDATE OF od
+    FOR SHARE OF n
+), deleted AS (
+    DELETE FROM obligation_definitions AS selected
+    USING target
+    WHERE selected.id = target.id
+    RETURNING selected.id
 )
-RETURNING id;
+SELECT deleted.id, target.namespace_name
+FROM deleted JOIN target ON deleted.id = target.id;
 
 -- name: getObligationsByFQNs :many
 WITH obligation_triggers_agg AS (
@@ -508,12 +516,11 @@ LEFT JOIN
     obligation_triggers_agg ota on ov.id = ota.obligation_value_id;
 
 -- name: deleteObligationValue :one
-DELETE FROM obligation_values_standard
-WHERE id IN (
-    SELECT ov.id
+WITH target AS (
+    SELECT ov.id, n.name AS namespace_name
     FROM obligation_values_standard ov
     JOIN obligation_definitions od ON ov.obligation_definition_id = od.id
-    LEFT JOIN attribute_namespaces n ON od.namespace_id = n.id
+    JOIN attribute_namespaces n ON od.namespace_id = n.id
     LEFT JOIN attribute_fqns fqns ON fqns.namespace_id = n.id AND fqns.attribute_id IS NULL AND fqns.value_id IS NULL
     WHERE
         -- lookup by value id OR by namespace fqn + obligation name + value name
@@ -523,10 +530,19 @@ WHERE id IN (
             OR
             -- lookup by namespace fqn + obligation name + value
             (sqlc.narg('namespace_fqn')::text IS NOT NULL AND sqlc.narg('name')::text IS NOT NULL AND sqlc.narg('value')::text IS NOT NULL
-             AND fqns.fqn = sqlc.narg('namespace_fqn')::text AND od.name = sqlc.narg('name')::text AND ov.value = sqlc.narg('value')::text)
+             AND fqns.fqn = sqlc.narg('namespace_fqn')::text
+             AND CONCAT('https://', n.name) = sqlc.narg('namespace_fqn')::text AND od.name = sqlc.narg('name')::text AND ov.value = sqlc.narg('value')::text)
         )
+    FOR UPDATE OF ov
+    FOR SHARE OF od, n
+), deleted AS (
+    DELETE FROM obligation_values_standard AS selected
+    USING target
+    WHERE selected.id = target.id
+    RETURNING selected.id
 )
-RETURNING id;
+SELECT deleted.id, target.namespace_name
+FROM deleted JOIN target ON deleted.id = target.id;
 
 ----------------------------------------------------------------
 -- OBLIGATION TRIGGERS

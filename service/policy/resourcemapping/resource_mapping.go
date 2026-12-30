@@ -187,15 +187,8 @@ func (s ResourceMappingService) DeleteResourceMappingGroup(ctx context.Context, 
 		ObjectID:   id,
 	}
 
-	var deletedRmGroup *policy.ResourceMappingGroup
-	err := s.dbClient.RunInTx(ctx, func(txClient *policydb.PolicyDBClient) error {
-		var err error
-		deletedRmGroup, err = txClient.DeleteResourceMappingGroup(ctx, id)
-		if err != nil {
-			return err
-		}
-
-		return nil
+	deletedRmGroup, err := policydb.AuditedMutation(ctx, &s.dbClient, &auditParams, id, func(tx *policydb.PolicyDBClient) (*policy.ResourceMappingGroup, error) {
+		return tx.DeleteResourceMappingGroup(ctx, id)
 	})
 	if err != nil {
 		s.logger.LogPolicyCRUDFailure(ctx, auditParams)
@@ -356,7 +349,9 @@ func (s ResourceMappingService) DeleteResourceMapping(ctx context.Context,
 		ObjectID:   resourceMappingID,
 	}
 
-	_, err := s.dbClient.DeleteResourceMapping(ctx, resourceMappingID)
+	_, err := policydb.AuditedMutation(ctx, &s.dbClient, &auditParams, resourceMappingID, func(tx *policydb.PolicyDBClient) (*policy.ResourceMapping, error) {
+		return tx.DeleteResourceMapping(ctx, resourceMappingID)
+	})
 	if err != nil {
 		s.logger.LogPolicyCRUDFailure(ctx, auditParams)
 		return nil, db.StatusifyError(ctx, s.logger, err, db.ErrTextDeletionFailed, slog.String("id", resourceMappingID))

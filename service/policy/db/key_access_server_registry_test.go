@@ -229,10 +229,10 @@ func TestResolveKeyAlgorithm(t *testing.T) {
 			want:      policy.Algorithm_ALGORITHM_EC_P256,
 		},
 		{
-			name:      "auto-detect unsupported RSA-3072 fails",
+			name:      "auto-detect RSA-3072",
 			requested: policy.Algorithm_ALGORITHM_UNSPECIFIED,
 			pemB64:    rsa3072PEM,
-			wantErr:   servicedb.ErrInvalidPublicKeyPEM,
+			want:      policy.Algorithm_ALGORITHM_RSA_3072,
 		},
 		{
 			name:      "auto-detect non-PEM base64 fails",

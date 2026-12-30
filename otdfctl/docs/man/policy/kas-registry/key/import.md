@@ -75,6 +75,7 @@ otdfctl policy kas-registry key import --key-id "imported-key" --algorithm "rsa:
     | Key Algorithm  |
     | -------------- |
     | `rsa:2048`     |
+    | `rsa:3072`     |
     | `rsa:4096`     |
     | `ec:secp256r1` |
     | `ec:secp384r1` |

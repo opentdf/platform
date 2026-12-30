@@ -465,6 +465,7 @@ enum KasPublicKeyAlgEnum {
   KAS_PUBLIC_KEY_ALG_ENUM_HPQT_SECP384R1_MLKEM1024 = 12;
   KAS_PUBLIC_KEY_ALG_ENUM_MLKEM_768 = 20;
   KAS_PUBLIC_KEY_ALG_ENUM_MLKEM_1024 = 21;
+  KAS_PUBLIC_KEY_ALG_ENUM_RSA_3072 = 22;
 }
 
 // Deprecated
@@ -638,9 +639,7 @@ enum Algorithm {
   ALGORITHM_HPQT_XWING = 6;
   ALGORITHM_HPQT_SECP256R1_MLKEM768 = 7;
   ALGORITHM_HPQT_SECP384R1_MLKEM1024 = 8;
-  // RSA with a 3072-bit modulus. Policy can use it to describe RSA-3072 keys
-  // and certificates. KAS keys do not accept it: CreateKey, RotateKey and the
-  // ListKeys filter in kas-registry refuse it, and SDK key-type mapping rejects it.
+  // RSA with a 3072-bit modulus.
   ALGORITHM_RSA_3072 = 9;
   ALGORITHM_MLKEM_768 = 20;
   ALGORITHM_MLKEM_1024 = 21;

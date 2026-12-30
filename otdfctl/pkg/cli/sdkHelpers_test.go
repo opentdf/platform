@@ -13,6 +13,7 @@ func TestKeyAlgToEnum_RoundTrip(t *testing.T) {
 		enum policy.Algorithm
 	}{
 		{"rsa:2048", policy.Algorithm_ALGORITHM_RSA_2048},
+		{"rsa:3072", policy.Algorithm_ALGORITHM_RSA_3072},
 		{"rsa:4096", policy.Algorithm_ALGORITHM_RSA_4096},
 		{"ec:secp256r1", policy.Algorithm_ALGORITHM_EC_P256},
 		{"ec:secp384r1", policy.Algorithm_ALGORITHM_EC_P384},

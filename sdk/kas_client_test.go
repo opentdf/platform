@@ -572,7 +572,7 @@ func Test_retrieveObligationsFromMetadata_EmptyList(t *testing.T) {
 func Test_processAsymResponse(t *testing.T) {
 	// RSA and ML-KEM session keys share the same response handling and differ
 	// only in how the client-side decryptor is derived from the session key.
-	for _, kt := range []ocrypto.KeyType{ocrypto.RSA2048Key, ocrypto.MLKEM768Key, ocrypto.MLKEM1024Key} {
+	for _, kt := range []ocrypto.KeyType{ocrypto.RSA2048Key, ocrypto.RSA3072Key, ocrypto.MLKEM768Key, ocrypto.MLKEM1024Key} {
 		t.Run(string(kt), func(t *testing.T) {
 			sessionKey, err := ocrypto.NewKeyPair(kt)
 			require.NoError(t, err)

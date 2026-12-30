@@ -22,6 +22,7 @@ const inProcessSystemName = "opentdf.io/in-process"
 // Keep in sync with the switch in Decrypt.
 var InProcessSupportedAlgorithms = []ocrypto.KeyType{
 	ocrypto.RSA2048Key,
+	ocrypto.RSA3072Key,
 	ocrypto.RSA4096Key,
 	ocrypto.EC256Key,
 	ocrypto.HybridXWingKey,
@@ -79,7 +80,7 @@ func (k *KeyDetailsAdapter) ExportPublicKey(_ context.Context, format trust.KeyT
 	switch format {
 	case trust.KeyTypeJWK:
 		// For JWK format (currently only supported for RSA)
-		if k.algorithm == AlgorithmRSA2048 || k.algorithm == AlgorithmRSA4096 {
+		if ocrypto.IsRSAKeyType(k.algorithm) {
 			return k.cryptoProvider.RSAPublicKeyAsJSON(kid)
 		}
 		// For EC keys, we return the public key in PEM format
@@ -253,9 +254,7 @@ func (a *InProcessProvider) Decrypt(ctx context.Context, keyDetails trust.KeyDet
 
 	var rawKey []byte
 	switch keyType {
-	case AlgorithmRSA2048:
-		fallthrough
-	case AlgorithmRSA4096:
+	case AlgorithmRSA2048, AlgorithmRSA3072, AlgorithmRSA4096:
 		if len(ephemeralPublicKey) > 0 {
 			return nil, errors.New("ephemeral public key should not be provided for RSA decryption")
 		}

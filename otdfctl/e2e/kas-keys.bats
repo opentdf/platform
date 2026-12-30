@@ -1588,3 +1588,25 @@ format_kas_name_as_uri() {
   assert_failure
   assert_output --partial 'required flag(s) "kas-uri" not set'
 }
+
+@test "kas-keys: rsa:3072 create, list, and rotate" {
+  local kid="rsa3072-$(generate_key_id)"
+  run_otdfctl_key create --kas "$KAS_REGISTRY_ID" --key-id "$kid" --algorithm rsa:3072 --mode local --wrapping-key-id wrapping-key-1 --wrapping-key "$WRAPPING_KEY" --json
+  assert_success
+  local key_id
+  key_id=$(echo "$output" | jq -r '.key.id')
+  assert_equal "$(echo "$output" | jq -r '.key.key_algorithm')" "22"
+  local public_key
+  public_key=$(echo "$output" | jq -r '.key.public_key_ctx.pem' | base64 -d)
+  run sh -c "printf '%s' '$public_key' | openssl pkey -pubin -text -noout"
+  assert_success
+  assert_output --partial "3072 bit"
+
+  run_otdfctl_key list --kas "$KAS_REGISTRY_ID" --algorithm rsa:3072 --json
+  assert_success
+  assert_equal "$(echo "$output" | jq --arg id "$key_id" '[.kas_keys[] | select(.key.id == $id)] | length')" "1"
+
+  run_otdfctl_key rotate --key "$key_id" --key-id "$kid-next" --algorithm rsa:3072 --mode local --wrapping-key-id wrapping-key-1 --wrapping-key "$WRAPPING_KEY" --json
+  assert_success
+  assert_equal "$(echo "$output" | jq -r '.kas_key.key.key_algorithm')" "22"
+}

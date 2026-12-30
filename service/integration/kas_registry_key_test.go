@@ -2766,6 +2766,40 @@ func (s *KasRegistryKeySuite) Test_ListKeys_SortOmitted() {
 	assertIDsInOrder(s.T(), list.GetKasKeys(), func(k *policy.KasKey) string { return k.GetKey().GetId() }, ids[2], ids[1], ids[0])
 }
 
+func (s *KasRegistryKeySuite) Test_RSA3072Lifecycle() {
+	created, err := s.db.PolicyClient.CreateKey(s.ctx, &kasregistry.CreateKeyRequest{
+		KasId:        s.kasKeys[0].KeyAccessServerID,
+		KeyId:        "rsa3072-lifecycle",
+		KeyAlgorithm: policy.Algorithm_ALGORITHM_RSA_3072,
+		KeyMode:      policy.KeyMode_KEY_MODE_PUBLIC_KEY_ONLY,
+		PublicKeyCtx: &policy.PublicKeyCtx{Pem: keyCtx},
+	})
+	s.Require().NoError(err)
+	key := created.GetKasKey()
+	s.Equal(policy.Algorithm_ALGORITHM_RSA_3072, key.GetKey().GetKeyAlgorithm())
+	ids := []string{key.GetKey().GetId()}
+	defer func() { s.cleanupKeys(ids, nil) }()
+	listed, err := s.db.PolicyClient.ListKeys(s.ctx, &kasregistry.ListKeysRequest{
+		KasFilter:    &kasregistry.ListKeysRequest_KasId{KasId: key.GetKasId()},
+		KeyAlgorithm: policy.Algorithm_ALGORITHM_RSA_3072,
+	})
+	s.Require().NoError(err)
+	s.Require().Len(listed.GetKasKeys(), 1)
+	s.Equal(key.GetKey().GetId(), listed.GetKasKeys()[0].GetKey().GetId())
+	rotated, err := s.db.PolicyClient.RotateKey(s.ctx, key, &kasregistry.RotateKeyRequest_NewKey{
+		KeyId:        "rsa3072-rotated",
+		Algorithm:    policy.Algorithm_ALGORITHM_RSA_3072,
+		KeyMode:      policy.KeyMode_KEY_MODE_PUBLIC_KEY_ONLY,
+		PublicKeyCtx: &policy.PublicKeyCtx{Pem: keyCtx},
+	})
+	s.Require().NoError(err)
+	ids = append(ids, rotated.GetKasKey().GetKey().GetId())
+	s.Equal(policy.Algorithm_ALGORITHM_RSA_3072, rotated.GetKasKey().GetKey().GetKeyAlgorithm())
+	old, err := s.db.PolicyClient.GetKey(s.ctx, &kasregistry.GetKeyRequest_Id{Id: key.GetKey().GetId()})
+	s.Require().NoError(err)
+	s.Equal(policy.KeyStatus_KEY_STATUS_ROTATED, old.GetKey().GetKeyStatus())
+}
+
 func (s *KasRegistryKeySuite) validateKeyMapping(mapping *kasregistry.KeyMapping, expectedKey *policy.KasKey, expectedNamespace []*policy.Namespace, expectedAttrDef []*policy.Attribute, expectedValue []*policy.Value) {
 	s.Equal(expectedKey.GetKey().GetKeyId(), mapping.GetKid())
 	s.Equal(expectedKey.GetKasUri(), mapping.GetKasUri())

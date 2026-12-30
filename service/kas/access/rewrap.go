@@ -1102,7 +1102,7 @@ func (p *Provider) listLegacyKeys(ctx context.Context) ([]trust.KeyIdentifier, e
 	if len(p.Keyring) > 0 {
 		// Using deprecated 'keyring' feature for lookup
 		for _, k := range p.Keyring {
-			if k.Algorithm == security.AlgorithmRSA2048 && k.Legacy {
+			if ocrypto.IsRSAKeyType(ocrypto.KeyType(k.Algorithm)) && k.Legacy {
 				kidsToCheck = append(kidsToCheck, trust.KeyIdentifier(k.KID))
 			}
 		}
@@ -1115,7 +1115,7 @@ func (p *Provider) listLegacyKeys(ctx context.Context) ([]trust.KeyIdentifier, e
 		return nil, err
 	}
 	for _, key := range k {
-		if key.Algorithm() == ocrypto.RSA2048Key && key.IsLegacy() {
+		if ocrypto.IsRSAKeyType(key.Algorithm()) && key.IsLegacy() {
 			kidsToCheck = append(kidsToCheck, key.ID())
 		}
 	}

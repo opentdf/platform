@@ -171,7 +171,7 @@ func TestListLegacyKeys_KeyringPopulated(t *testing.T) {
 			Keyring: []CurrentKeyFor{
 				{KID: "legacy1", Algorithm: "rsa:2048", Legacy: true},
 				{KID: "notlegacy", Algorithm: "rsa:2048", Legacy: false},
-				{KID: "legacy2", Algorithm: "rsa:2048", Legacy: true},
+				{KID: "legacy2", Algorithm: "rsa:3072", Legacy: true},
 				{KID: "legacy3", Algorithm: "ec:secp256r1", Legacy: true}, // not RSA
 			},
 		},
@@ -188,7 +188,7 @@ func TestListLegacyKeys_KeyIndexPopulated(t *testing.T) {
 		&fakeKeyDetails{id: "id1", algorithm: "rsa:2048", legacy: true},
 		&fakeKeyDetails{id: "id2", algorithm: "rsa:2048", legacy: false},
 		&fakeKeyDetails{id: "id3", algorithm: "ec:secp256r1", legacy: true},
-		&fakeKeyDetails{id: "id4", algorithm: "rsa:2048", legacy: true},
+		&fakeKeyDetails{id: "id4", algorithm: "rsa:3072", legacy: true},
 	}
 	delegator := trust.NewDelegatingKeyService(&fakeKeyIndex{
 		keys: fakeKeys,
@@ -566,6 +566,7 @@ func TestParseAndVerifyRequest(t *testing.T) {
 		{"no dpop token included", srt, true, false, false, Preview{}, false},
 		{"wrong dpop token included", srt, false, false, true, Preview{}, false},
 		{"ec client key", srtWithKey(ocrypto.EC256Key), true, false, true, Preview{}, false},
+		{"rsa:3072 client key", srtWithKey(ocrypto.RSA3072Key), true, false, true, Preview{}, false},
 		{"mlkem:768 client key", srtWithKey(ocrypto.MLKEM768Key), true, false, true, mlkemEnabled, false},
 		{"mlkem:1024 client key", srtWithKey(ocrypto.MLKEM1024Key), true, false, true, mlkemEnabled, false},
 		{"mlkem:768 client key w/ mlkem disabled", srtWithKey(ocrypto.MLKEM768Key), true, false, true, Preview{}, true},

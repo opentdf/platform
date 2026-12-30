@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"math/big"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"connectrpc.com/connect/v2"
@@ -25,6 +26,45 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/trace/noop"
 )
+
+func TestPublicKeyRSA3072(t *testing.T) {
+	pair, err := ocrypto.NewKeyPair(ocrypto.RSA3072Key)
+	require.NoError(t, err)
+	priv, err := pair.PrivateKeyInPemFormat()
+	require.NoError(t, err)
+	pub, err := pair.PublicKeyInPemFormat()
+	require.NoError(t, err)
+	dir := t.TempDir()
+	privatePath, publicPath := filepath.Join(dir, "private.pem"), filepath.Join(dir, "public.pem")
+	require.NoError(t, os.WriteFile(privatePath, []byte(priv), 0o600))
+	require.NoError(t, os.WriteFile(publicPath, []byte(pub), 0o600))
+	crypto, err := security.NewStandardCrypto(security.StandardConfig{Keys: []security.KeyPairInfo{{
+		KID: "rsa3072", Algorithm: security.AlgorithmRSA3072, Private: privatePath, Certificate: publicPath,
+	}}})
+	require.NoError(t, err)
+	provider := security.NewSecurityProviderAdapter(crypto, []string{"rsa3072"}, nil)
+	t.Cleanup(provider.Close)
+	kas := Provider{
+		KeyDelegator: trust.NewDelegatingKeyService(provider, logger.CreateTestLogger(), nil),
+		Logger:       logger.CreateTestLogger(),
+		Tracer:       noop.NewTracerProvider().Tracer(""),
+	}
+	for _, format := range []string{"", "pkcs8", "jwk"} {
+		t.Run(format, func(t *testing.T) {
+			response, err := kas.PublicKey(t.Context(), &kaspb.PublicKeyRequest{Algorithm: security.AlgorithmRSA3072, Fmt: format})
+			require.NoError(t, err)
+			require.Equal(t, "rsa3072", response.GetKid())
+			if format == "jwk" {
+				require.Contains(t, response.GetPublicKey(), `"RSA"`)
+			} else {
+				require.Equal(t, pub, response.GetPublicKey())
+			}
+		})
+	}
+	legacy, err := kas.LegacyPublicKey(t.Context(), &kaspb.LegacyPublicKeyRequest{Algorithm: security.AlgorithmRSA3072})
+	require.NoError(t, err)
+	require.Equal(t, pub, legacy.GetValue())
+}
 
 // MockKeyDetails is a test implementation of KeyDetails
 type MockKeyDetails struct {

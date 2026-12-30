@@ -38,6 +38,8 @@ func decryptRun(cmd *cobra.Command, args []string) {
 	switch sessionKeyAlgStr {
 	case string(ocrypto.RSA2048Key):
 		sessionKeyAlgorithm = ocrypto.RSA2048Key
+	case string(ocrypto.RSA3072Key):
+		sessionKeyAlgorithm = ocrypto.RSA3072Key
 	case string(ocrypto.EC256Key):
 		sessionKeyAlgorithm = ocrypto.EC256Key
 	case string(ocrypto.EC384Key):

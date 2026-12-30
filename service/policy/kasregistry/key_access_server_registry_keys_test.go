@@ -1622,9 +1622,8 @@ func Test_ListKeyMappings(t *testing.T) {
 	}
 }
 
-// ALGORITHM_RSA_3072 can be recorded in policy, but KAS keys deliberately do not
-// accept it: create, rotate and the list filter all refuse it.
-func Test_KasKeys_RSA3072_Refused(t *testing.T) {
+// RSA-3072 is accepted for create, rotate and list filters.
+func Test_KasKeys_RSA3072(t *testing.T) {
 	v := getValidator()
 
 	createReq := &kasregistry.CreateKeyRequest{
@@ -1636,8 +1635,7 @@ func Test_KasKeys_RSA3072_Refused(t *testing.T) {
 		PrivateKeyCtx: validPrivCtx,
 	}
 	err := v.Validate(createReq)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), errMessageKeyAlgo)
+	require.NoError(t, err)
 
 	createReq.KeyAlgorithm = policy.Algorithm_ALGORITHM_RSA_4096
 	require.NoError(t, v.Validate(createReq), "the same request with RSA 4096 must be valid")
@@ -1653,10 +1651,8 @@ func Test_KasKeys_RSA3072_Refused(t *testing.T) {
 		},
 	}
 	err = v.Validate(rotateReq)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), errMessageNewKeyAlgo)
+	require.NoError(t, err)
 
 	err = v.Validate(&kasregistry.ListKeysRequest{KeyAlgorithm: policy.Algorithm_ALGORITHM_RSA_3072})
-	require.Error(t, err)
-	require.Contains(t, err.Error(), errMessageKeyAlgo)
+	require.NoError(t, err)
 }

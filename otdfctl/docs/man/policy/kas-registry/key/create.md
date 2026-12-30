@@ -71,6 +71,7 @@ otdfctl policy kas-registry key create --key-id "aws-key" --algorithm "rsa:2048"
     | Key Algorithm  |
     | -------------- |
     | `rsa:2048`     |
+    | `rsa:3072`     |
     | `rsa:4096`     |
     | `ec:secp256r1` |
     | `ec:secp384r1` |

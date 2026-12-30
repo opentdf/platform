@@ -94,7 +94,7 @@ func generateKeyPair(alg policy.Algorithm) (ocrypto.KeyPair, error) {
 	case policy.Algorithm_ALGORITHM_MLKEM_1024:
 		key, err = ocrypto.NewKeyPair(ocrypto.MLKEM1024Key)
 	case policy.Algorithm_ALGORITHM_RSA_3072:
-		return nil, errors.New("unsupported algorithm: RSA 3072 is not a KAS key algorithm")
+		key, err = generateRSAKey(ocrypto.RSA3072Size)
 	case policy.Algorithm_ALGORITHM_UNSPECIFIED:
 		fallthrough
 	default:

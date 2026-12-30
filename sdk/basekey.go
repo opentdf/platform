@@ -33,7 +33,7 @@ func KeyTypeToPolicyAlgorithm(kt ocrypto.KeyType) (policy.Algorithm, error) {
 	case ocrypto.RSA2048Key:
 		return policy.Algorithm_ALGORITHM_RSA_2048, nil
 	case ocrypto.RSA3072Key:
-		return policy.Algorithm_ALGORITHM_UNSPECIFIED, fmt.Errorf("no policy algorithm for key type: %s", kt)
+		return policy.Algorithm_ALGORITHM_RSA_3072, nil
 	case ocrypto.RSA4096Key:
 		return policy.Algorithm_ALGORITHM_RSA_4096, nil
 	case ocrypto.EC256Key:
@@ -80,8 +80,7 @@ func PolicyAlgorithmToKeyType(alg policy.Algorithm) (ocrypto.KeyType, error) {
 	case policy.Algorithm_ALGORITHM_MLKEM_1024:
 		return ocrypto.MLKEM1024Key, nil
 	case policy.Algorithm_ALGORITHM_RSA_3072:
-		// Policy can record RSA-3072 (e.g. for certificates), but KAS keys do not use it.
-		return "", fmt.Errorf("unsupported algorithm: %s is not a KAS key algorithm", alg)
+		return ocrypto.RSA3072Key, nil
 	case policy.Algorithm_ALGORITHM_UNSPECIFIED:
 		fallthrough
 	default:

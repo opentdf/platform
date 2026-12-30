@@ -183,7 +183,7 @@ func loadKey(k KeyPairInfo) (any, error) {
 			publicKeyPem:  string(certPEM),
 			decryptor:     decryptor,
 		}, nil
-	case AlgorithmRSA2048, AlgorithmRSA4096:
+	case AlgorithmRSA2048, AlgorithmRSA3072, AlgorithmRSA4096:
 		decryptor, err := ocrypto.FromPrivatePEM(string(privatePEM))
 		if err != nil {
 			return nil, fmt.Errorf("ocrypto.FromPrivatePEM failed: %w", err)

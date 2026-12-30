@@ -117,6 +117,8 @@ func KeyAlgToEnum(alg string) (policy.Algorithm, error) {
 	switch strings.ToLower(alg) {
 	case "rsa:2048":
 		return policy.Algorithm_ALGORITHM_RSA_2048, nil
+	case "rsa:3072":
+		return policy.Algorithm_ALGORITHM_RSA_3072, nil
 	case "rsa:4096":
 		return policy.Algorithm_ALGORITHM_RSA_4096, nil
 	case "ec:secp256r1":
@@ -144,6 +146,8 @@ func KeyEnumToAlg(enum policy.Algorithm) (string, error) {
 	switch enum { //nolint:exhaustive // UNSPECIFIED is not needed here
 	case policy.Algorithm_ALGORITHM_RSA_2048:
 		return "rsa:2048", nil
+	case policy.Algorithm_ALGORITHM_RSA_3072:
+		return "rsa:3072", nil
 	case policy.Algorithm_ALGORITHM_RSA_4096:
 		return "rsa:4096", nil
 	case policy.Algorithm_ALGORITHM_EC_P256:

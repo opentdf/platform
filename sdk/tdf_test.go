@@ -490,6 +490,20 @@ func (s *TDFSuite) Test_SimpleTDF() {
 	// add opts ...TDFOption to  TestConfig
 	testConfigs := []TestConfig{
 		{
+			name: "metadata-rsa3072",
+			tdfOptions: []TDFOption{
+				WithKasInformation(KASInfo{URL: s.kasTestURLLookup["https://i.kas/"]}),
+				WithMetaData(string(metaData)),
+				WithDataAttributes(attributes...),
+				WithWrappingKeyAlg(ocrypto.RSA3072Key),
+			},
+			tdfReadOptions: []TDFReaderOption{
+				WithSessionKeyType(ocrypto.RSA3072Key),
+				WithKasAllowlist([]string{s.kasTestURLLookup["https://i.kas/"]}),
+			},
+			expectedSize: 2230,
+		},
+		{
 			name: "a",
 			tdfOptions: []TDFOption{
 				WithKasInformation(KASInfo{
@@ -3095,6 +3109,13 @@ func (s *TDFSuite) startBackend() {
 	fwk := &FakeWellKnown{s: s}
 	fa := &FakeAttributes{s: s}
 
+	rsa3072, err := ocrypto.NewKeyPair(ocrypto.RSA3072Key)
+	s.Require().NoError(err)
+	rsa3072Public, err := rsa3072.PublicKeyInPemFormat()
+	s.Require().NoError(err)
+	rsa3072Private, err := rsa3072.PrivateKeyInPemFormat()
+	s.Require().NoError(err)
+
 	kasesToMake := []struct {
 		url, private, public, kid, algorithm string
 	}{
@@ -3116,6 +3137,7 @@ func (s *TDFSuite) startBackend() {
 		{"https://f.kas/", mockHybridP256MLKEM768PrivateKey, mockHybridP256MLKEM768PublicKey, "h1", string(ocrypto.HybridSecp256r1MLKEM768Key)},
 		{"https://g.kas/", mockHybridP384MLKEM1024PrivateKey, mockHybridP384MLKEM1024PublicKey, "h2", string(ocrypto.HybridSecp384r1MLKEM1024Key)},
 		{"https://h.kas/", mockHybridXWingPrivateKey, mockHybridXWingPublicKey, "h3", string(ocrypto.HybridXWingKey)},
+		{"https://i.kas/", rsa3072Private, rsa3072Public, "r3072", string(ocrypto.RSA3072Key)},
 	}
 	fkar := &FakeKASRegistry{kases: kasesToMake, s: s}
 

@@ -31,6 +31,7 @@ const (
 // sync with the switch in Decrypt.
 var BasicManagerSupportedAlgorithms = []ocrypto.KeyType{
 	ocrypto.RSA2048Key,
+	ocrypto.RSA3072Key,
 	ocrypto.RSA4096Key,
 	ocrypto.EC256Key,
 	ocrypto.EC384Key,
@@ -86,7 +87,7 @@ func (b *BasicManager) Decrypt(ctx context.Context, keyDetails trust.KeyDetails,
 
 	alg := keyDetails.Algorithm()
 	switch alg { //nolint:exhaustive // KEM key types are handled by the IsKEMKeyType branch below
-	case ocrypto.RSA2048Key, ocrypto.RSA4096Key:
+	case ocrypto.RSA2048Key, ocrypto.RSA3072Key, ocrypto.RSA4096Key:
 		plaintext, err := decrypter.Decrypt(ciphertext)
 		if err != nil {
 			return nil, fmt.Errorf("failed to decrypt with RSA: %w", err)

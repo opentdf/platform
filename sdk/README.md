@@ -239,6 +239,10 @@ The platform may publish a base KAS public key in its well-known configuration. 
 baseKey, err := s.GetBaseKey(ctx)
 ```
 
+RSA-3072 is supported for KAS wrapping with `WithWrappingKeyAlg(ocrypto.RSA3072Key)`
+and client session keys with `WithSessionKeyType(ocrypto.RSA3072Key)`. The KAS wrapping
+key must be provisioned on the server.
+
 ## Development
 
 To test, run 

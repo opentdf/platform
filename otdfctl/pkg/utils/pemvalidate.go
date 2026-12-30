@@ -62,7 +62,9 @@ func ValidatePublicKeyPEM(pemBytes []byte, expected policy.Algorithm) error {
 			return errors.New("algorithm mismatch: expected ML-KEM-1024")
 		}
 	case policy.Algorithm_ALGORITHM_RSA_3072:
-		return errors.New("unsupported algorithm: RSA 3072 is not a KAS key algorithm")
+		if enc.KeyType() != ocrypto.RSA3072Key {
+			return errors.New("algorithm mismatch: expected RSA 3072")
+		}
 	case policy.Algorithm_ALGORITHM_UNSPECIFIED:
 		fallthrough
 	default:

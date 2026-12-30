@@ -254,6 +254,7 @@ func (p *KeyAdapter) ExportPublicKey(ctx context.Context, format trust.KeyType) 
 	case trust.KeyTypeJWK:
 		// For JWK format (currently only supported for RSA)
 		if p.key.GetKey().GetKeyAlgorithm() == policy.Algorithm_ALGORITHM_RSA_2048 ||
+			p.key.GetKey().GetKeyAlgorithm() == policy.Algorithm_ALGORITHM_RSA_3072 ||
 			p.key.GetKey().GetKeyAlgorithm() == policy.Algorithm_ALGORITHM_RSA_4096 {
 			return rsaPublicKeyAsJSON(ctx, string(decodedPubKey))
 		}

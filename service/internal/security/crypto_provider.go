@@ -10,6 +10,7 @@ const (
 
 	// Used for encryption with RSA of the KAO
 	AlgorithmRSA2048 = "rsa:2048"
+	AlgorithmRSA3072 = "rsa:3072"
 	AlgorithmRSA4096 = "rsa:4096"
 
 	// Used for hybrid X-Wing wrapping of the KAO

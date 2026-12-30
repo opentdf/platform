@@ -83,6 +83,7 @@ otdfctl policy kas-registry key rotate --key "public-key-old" --kas "Secondary K
     | Key Algorithm  |
     | -------------- |
     | `rsa:2048`     |
+    | `rsa:3072`     |
     | `rsa:4096`     |
     | `ec:secp256r1` |
     | `ec:secp384r1` |

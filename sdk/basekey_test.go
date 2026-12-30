@@ -108,6 +108,11 @@ func TestGetKasKeyAlg(t *testing.T) {
 			algStr:   string(ocrypto.HybridSecp384r1MLKEM1024Key),
 			expected: policy.Algorithm_ALGORITHM_HPQT_SECP384R1_MLKEM1024,
 		},
+		{
+			name:     "rsa 3072",
+			algStr:   string(ocrypto.RSA3072Key),
+			expected: policy.Algorithm_ALGORITHM_RSA_3072,
+		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			result, err := getKasKeyAlg(test.algStr)
@@ -120,10 +125,6 @@ func TestGetKasKeyAlg(t *testing.T) {
 		name   string
 		algStr string
 	}{
-		{
-			name:   "rsa 3072 has no policy algorithm",
-			algStr: string(ocrypto.RSA3072Key),
-		},
 		{
 			name:   "unsupported algorithm",
 			algStr: "unsupported",
@@ -197,11 +198,11 @@ func TestFormatAlg(t *testing.T) {
 			expectError: false,
 		},
 		{
-			// RSA-3072 can be recorded in policy but is not a KAS key type.
-			name:        "RSA 3072 is not a KAS key type",
+			// RSA-3072 is supported for KAS keys.
+			name:        "RSA 3072",
 			alg:         policy.Algorithm_ALGORITHM_RSA_3072,
-			expected:    "",
-			expectError: true,
+			expected:    string(ocrypto.RSA3072Key),
+			expectError: false,
 		},
 		{
 			name:        "Unspecified algorithm",
@@ -224,8 +225,8 @@ func TestFormatAlg(t *testing.T) {
 				require.Error(t, err)
 			} else {
 				require.NoError(t, err)
-				require.Equal(t, test.expected, result, "Algorithm string mismatch")
 			}
+			require.Equal(t, test.expected, result, "Algorithm string mismatch")
 		})
 	}
 }
@@ -418,9 +419,21 @@ func (s *BaseKeyTestSuite) TestGetBaseKeyInvalidPublicKey() {
 	s.Require().ErrorIs(err, ErrBaseKeyInvalidFormat)
 }
 
-// RSA-3072 is refused explicitly, not by falling through to the default case.
+// RSA-3072 converts in both directions without losing its size.
 func TestPolicyAlgorithmToKeyType_RSA3072(t *testing.T) {
 	kt, err := PolicyAlgorithmToKeyType(policy.Algorithm_ALGORITHM_RSA_3072)
-	require.ErrorContains(t, err, "not a KAS key algorithm")
-	require.Empty(t, kt)
+	require.NoError(t, err)
+	require.Equal(t, ocrypto.RSA3072Key, kt)
+	alg, err := KeyTypeToPolicyAlgorithm(kt)
+	require.NoError(t, err)
+	require.Equal(t, policy.Algorithm_ALGORITHM_RSA_3072, alg)
+}
+
+func TestRSA3072LegacyGrant(t *testing.T) {
+	alg := policy.KasPublicKeyAlgEnum_KAS_PUBLIC_KEY_ALG_ENUM_RSA_3072
+	require.Equal(t, policy.Algorithm_ALGORITHM_RSA_3072, convertAlgEnum2Simple(alg))
+	require.Equal(t, "rsa:3072", algProto2String(alg))
+	cfg := &TDFReaderConfig{}
+	require.NoError(t, WithSessionKeyType(ocrypto.RSA3072Key)(cfg))
+	require.Equal(t, ocrypto.RSA3072Key, cfg.kasSessionKey.GetKeyType())
 }

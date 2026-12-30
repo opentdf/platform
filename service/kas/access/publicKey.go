@@ -80,7 +80,7 @@ func (p *Provider) LegacyPublicKey(ctx context.Context, req *kaspb.LegacyPublicK
 			cause := errors.Join(ErrConfig, errors.New("configuration error"))
 			return nil, connect.NewError(connect.CodeInternal, cause.Error()).WithCause(cause)
 		}
-	case security.AlgorithmRSA2048, security.AlgorithmHPQTXWing,
+	case security.AlgorithmRSA2048, security.AlgorithmRSA3072, security.AlgorithmHPQTXWing,
 		security.AlgorithmHPQTSecp256r1MLKEM768, security.AlgorithmHPQTSecp384r1MLKEM1024,
 		security.AlgorithmMLKEM768, security.AlgorithmMLKEM1024, "":
 		// For RSA keys, return the public key in PKCS8 format
@@ -169,7 +169,7 @@ func (p *Provider) PublicKey(ctx context.Context, req *kaspb.PublicKeyRequest) (
 			publicKeyPEM, err := keyDetails.ExportPublicKey(ctx, trust.KeyTypePKCS8)
 			return r(publicKeyPEM, kid, err)
 		}
-	case security.AlgorithmRSA2048:
+	case security.AlgorithmRSA2048, security.AlgorithmRSA3072:
 		fallthrough
 	case "":
 		switch fmt {

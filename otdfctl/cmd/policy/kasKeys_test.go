@@ -42,9 +42,9 @@ func TestGenerateKeyPair_Unsupported(t *testing.T) {
 	require.Contains(t, err.Error(), "unsupported algorithm")
 }
 
-// RSA-3072 is not accepted for KAS keys, so otdfctl does not generate one.
-func TestGenerateKeyPair_RSA3072Unsupported(t *testing.T) {
-	_, err := generateKeyPair(policy.Algorithm_ALGORITHM_RSA_3072)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "not a KAS key algorithm")
+// RSA-3072 generation preserves the requested key size.
+func TestGenerateKeyPair_RSA3072(t *testing.T) {
+	key, err := generateKeyPair(policy.Algorithm_ALGORITHM_RSA_3072)
+	require.NoError(t, err)
+	require.Equal(t, ocrypto.RSA3072Key, key.GetKeyType())
 }

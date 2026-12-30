@@ -3,12 +3,14 @@ package integration
 import (
 	"errors"
 
+	"github.com/jackc/pgerrcode"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/opentdf/platform/protocol/go/policy"
 	"github.com/opentdf/platform/protocol/go/policy/namespaces"
 	"github.com/opentdf/platform/protocol/go/policy/resourcemapping"
 	"github.com/opentdf/platform/protocol/go/policy/subjectmapping"
 	"github.com/opentdf/platform/service/logger/audit"
+	"github.com/opentdf/platform/service/pkg/db"
 	policydb "github.com/opentdf/platform/service/policy/db"
 )
 
@@ -26,24 +28,36 @@ func (s *SubjectMappingsSuite) TestPolicyAuditOwnershipCommitsWithDelete() {
 		ObjectID:   mapping.GetId(),
 	}
 	rollback := errors.New("rollback audit mutation")
+	attempts := 0
 	_, err = policydb.AuditedMutation(s.ctx, &s.db.PolicyClient, &params, mapping.GetId(), func(tx *policydb.PolicyDBClient) (*policy.SubjectMapping, error) {
+		attempts++
 		_, err := tx.DeleteSubjectMapping(s.ctx, mapping.GetId())
 		s.Require().NoError(err)
 		return nil, rollback
 	})
 	s.Require().ErrorIs(err, rollback)
 	s.Nil(params.ResourceFQNs)
+	s.Equal(1, attempts)
 
+	attempts = 0
 	_, err = policydb.AuditedMutation(s.ctx, &s.db.PolicyClient, &params, mapping.GetId(), func(tx *policydb.PolicyDBClient) (*policy.SubjectMapping, error) {
+		attempts++
 		// A rename needs an exclusive lock on this namespace. The captured
 		// mapping value's namespace stays locked through the deletion.
 		_, err := s.db.Client.Pgx.Exec(s.ctx, "SELECT id FROM attribute_namespaces WHERE name = 'example.net' FOR UPDATE NOWAIT")
 		var pgErr *pgconn.PgError
 		s.Require().ErrorAs(err, &pgErr)
 		s.Equal("55P03", pgErr.Code)
-		return tx.DeleteSubjectMapping(s.ctx, mapping.GetId())
+		deleted, err := tx.DeleteSubjectMapping(s.ctx, mapping.GetId())
+		if err == nil && attempts == 1 {
+			// Exercise a new transaction after an aborted attempt that had
+			// already changed the row.
+			return nil, &pgconn.PgError{Code: pgerrcode.DeadlockDetected}
+		}
+		return deleted, err
 	})
 	s.Require().NoError(err)
+	s.Equal(2, attempts)
 	s.Equal([]string{"https://example.net/attr/attr1/value/value2"}, params.ResourceFQNs)
 }
 
@@ -66,6 +80,10 @@ func (s *SubjectMappingsSuite) TestPolicyAuditBulkPruneMatchesDeletedIDs() {
 	s.Contains(deleted, unowned.GetId())
 	s.Equal([]string{"https://audit-prune.example"}, owners[tenant.GetId()])
 	s.Equal([]string{}, owners[unowned.GetId()])
+	for _, id := range []string{tenant.GetId(), unowned.GetId()} {
+		_, err := s.db.PolicyClient.GetSubjectConditionSet(s.ctx, id)
+		s.Require().ErrorIs(err, db.ErrNotFound)
+	}
 	for _, id := range deleted {
 		s.Contains(owners, id)
 	}

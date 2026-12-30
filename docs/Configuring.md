@@ -35,6 +35,7 @@ The platform leverages [viper](https://github.com/spf13/viper) to help load conf
     - [Policy](#policy)
     - [Casbin Endpoint Authorization](#casbin-endpoint-authorization)
       - [Key Aspects of Authorization Configuration](#key-aspects-of-authorization-configuration)
+      - [Username policies in Casbin v1](#username-policies-in-casbin-v1)
       - [Configuration in opentdf-example.yaml](#configuration-in-opentdf-exampleyaml)
       - [Role Permissions](#role-permissions)
       - [Managing Authorization Policy](#managing-authorization-policy)
@@ -674,6 +675,19 @@ OpenTDF uses Casbin to manage authorization policies. This document provides an 
 6. **CSV**: The authorization policy in CSV format. This will override the builtin policy.
 7. **Model**: The Casbin policy model. This should only be set if you have a deep understanding of how casbin works.
 
+#### Username policies in Casbin v1
+
+**Breaking change:** Casbin v1 ignores a username if it starts with `role:` or `client:` or matches either of the first two fields after the rule name in any grouping rule. This includes legacy role maps and custom resource groupings. For example, `g2, report, documents` disables direct username grants for both `report` and `documents`, even if `g2` only groups resources. Provider groups and default permissions still apply.
+
+Before upgrading:
+
+1. Check direct user policies against all grouping rules, including mappings that use `client_id` as `username_claim`. Rename conflicting resource labels and update their policy references.
+2. Move user and client role assignments to identity provider groups. Include the group in `groups_claim` and map it to a role in your policy. For example, `g, editors, role:standard` gives members of `editors` the permissions of `role:standard`.
+3. Use a unique, administrator-controlled username claim. Keep all provider group identifiers distinct from direct user names in `p` rules. V1 evaluates group names unchanged, so a group named `alice` also receives permissions granted directly to `alice`.
+4. Test expected grants and denials with and without group membership before rollout.
+
+For a longer-term migration, evaluate Casbin v2. It prefixes roles and clients and uses RPC methods and dimensions. Convert v1 policies and review custom grouping rules for bare names that could still match usernames before enabling v2.
+
 #### Client ID Claim Extraction
 
 `server.auth.policy.client_id_claim` (default `azp`) supports dot notation and accepts a string or a single-element string array (e.g. single-valued `aud`). Empty, multi-element, or non-string values are rejected: normal requests still authenticate without a client ID (warning logged), while paths requiring a client ID (such as in-process KAS reauth and authorization v2 decisions) fail. For distinct per-client IDs (e.g. Casbin v2 `client:<id>` rules), use a dedicated client claim rather than a shared `aud`.
@@ -708,7 +722,7 @@ server:
       # Accepts a string or a single-element string array (for example, a single-valued aud claim).
       client_id_claim: # azp
       
-      ## Deprecated: Use standard casbin policy groupings (g, <user/group>, <role>)
+      ## Deprecated: Use Casbin grouping rules (g, <IdP group>, <role>)
       ## Maps the external role to the OpenTDF role
       ## Note: left side is used in the policy, right side is the external role
       map:
@@ -721,7 +735,7 @@ server:
         p, role:standard, policy:attributes, read, allow
         p, role:standard, policy:subject-mappings, read, allow
         g, opentdf-admin, role:admin
-        g, alice@opentdf.io, role:standard
+        g, opentdf-standard, role:standard
 
       ## Custom policy (see examples https://github.com/casbin/casbin/tree/master/examples)
       ## This will overwrite the builtin policy. Use with caution. 

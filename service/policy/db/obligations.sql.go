@@ -491,11 +491,10 @@ func (q *Queries) deleteAllObligationTriggersForValue(ctx context.Context, oblig
 }
 
 const deleteObligation = `-- name: deleteObligation :one
-DELETE FROM obligation_definitions 
-WHERE id IN (
-    SELECT od.id
+WITH target AS (
+    SELECT od.id, n.name AS namespace_name
     FROM obligation_definitions od
-    LEFT JOIN attribute_namespaces n ON od.namespace_id = n.id
+    JOIN attribute_namespaces n ON od.namespace_id = n.id
     LEFT JOIN attribute_fqns fqns ON fqns.namespace_id = n.id AND fqns.attribute_id IS NULL AND fqns.value_id IS NULL
     WHERE
         -- lookup by obligation id OR by namespace fqn + obligation name
@@ -505,10 +504,19 @@ WHERE id IN (
             OR
             -- lookup by namespace fqn + obligation name
             ($2::text IS NOT NULL AND $3::text IS NOT NULL 
-             AND fqns.fqn = $2::text AND od.name = $3::text)
+             AND fqns.fqn = $2::text
+             AND CONCAT('https://', n.name) = $2::text AND od.name = $3::text)
         )
+    FOR UPDATE OF od
+    FOR SHARE OF n
+), deleted AS (
+    DELETE FROM obligation_definitions AS selected
+    USING target
+    WHERE selected.id = target.id
+    RETURNING selected.id
 )
-RETURNING id
+SELECT deleted.id, target.namespace_name
+FROM deleted JOIN target ON deleted.id = target.id
 `
 
 type deleteObligationParams struct {
@@ -517,13 +525,17 @@ type deleteObligationParams struct {
 	Name         pgtype.Text `json:"name"`
 }
 
+type deleteObligationRow struct {
+	ID            string `json:"id"`
+	NamespaceName string `json:"namespace_name"`
+}
+
 // deleteObligation
 //
-//	DELETE FROM obligation_definitions
-//	WHERE id IN (
-//	    SELECT od.id
+//	WITH target AS (
+//	    SELECT od.id, n.name AS namespace_name
 //	    FROM obligation_definitions od
-//	    LEFT JOIN attribute_namespaces n ON od.namespace_id = n.id
+//	    JOIN attribute_namespaces n ON od.namespace_id = n.id
 //	    LEFT JOIN attribute_fqns fqns ON fqns.namespace_id = n.id AND fqns.attribute_id IS NULL AND fqns.value_id IS NULL
 //	    WHERE
 //	        -- lookup by obligation id OR by namespace fqn + obligation name
@@ -533,15 +545,24 @@ type deleteObligationParams struct {
 //	            OR
 //	            -- lookup by namespace fqn + obligation name
 //	            ($2::text IS NOT NULL AND $3::text IS NOT NULL
-//	             AND fqns.fqn = $2::text AND od.name = $3::text)
+//	             AND fqns.fqn = $2::text
+//	             AND CONCAT('https://', n.name) = $2::text AND od.name = $3::text)
 //	        )
+//	    FOR UPDATE OF od
+//	    FOR SHARE OF n
+//	), deleted AS (
+//	    DELETE FROM obligation_definitions AS selected
+//	    USING target
+//	    WHERE selected.id = target.id
+//	    RETURNING selected.id
 //	)
-//	RETURNING id
-func (q *Queries) deleteObligation(ctx context.Context, arg deleteObligationParams) (string, error) {
+//	SELECT deleted.id, target.namespace_name
+//	FROM deleted JOIN target ON deleted.id = target.id
+func (q *Queries) deleteObligation(ctx context.Context, arg deleteObligationParams) (deleteObligationRow, error) {
 	row := q.db.QueryRow(ctx, deleteObligation, arg.ID, arg.NamespaceFqn, arg.Name)
-	var id string
-	err := row.Scan(&id)
-	return id, err
+	var i deleteObligationRow
+	err := row.Scan(&i.ID, &i.NamespaceName)
+	return i, err
 }
 
 const deleteObligationTrigger = `-- name: deleteObligationTrigger :one
@@ -563,12 +584,11 @@ func (q *Queries) deleteObligationTrigger(ctx context.Context, id string) (strin
 }
 
 const deleteObligationValue = `-- name: deleteObligationValue :one
-DELETE FROM obligation_values_standard
-WHERE id IN (
-    SELECT ov.id
+WITH target AS (
+    SELECT ov.id, n.name AS namespace_name
     FROM obligation_values_standard ov
     JOIN obligation_definitions od ON ov.obligation_definition_id = od.id
-    LEFT JOIN attribute_namespaces n ON od.namespace_id = n.id
+    JOIN attribute_namespaces n ON od.namespace_id = n.id
     LEFT JOIN attribute_fqns fqns ON fqns.namespace_id = n.id AND fqns.attribute_id IS NULL AND fqns.value_id IS NULL
     WHERE
         -- lookup by value id OR by namespace fqn + obligation name + value name
@@ -578,10 +598,19 @@ WHERE id IN (
             OR
             -- lookup by namespace fqn + obligation name + value
             ($2::text IS NOT NULL AND $3::text IS NOT NULL AND $4::text IS NOT NULL
-             AND fqns.fqn = $2::text AND od.name = $3::text AND ov.value = $4::text)
+             AND fqns.fqn = $2::text
+             AND CONCAT('https://', n.name) = $2::text AND od.name = $3::text AND ov.value = $4::text)
         )
+    FOR UPDATE OF ov
+    FOR SHARE OF od, n
+), deleted AS (
+    DELETE FROM obligation_values_standard AS selected
+    USING target
+    WHERE selected.id = target.id
+    RETURNING selected.id
 )
-RETURNING id
+SELECT deleted.id, target.namespace_name
+FROM deleted JOIN target ON deleted.id = target.id
 `
 
 type deleteObligationValueParams struct {
@@ -591,14 +620,18 @@ type deleteObligationValueParams struct {
 	Value        pgtype.Text `json:"value"`
 }
 
+type deleteObligationValueRow struct {
+	ID            string `json:"id"`
+	NamespaceName string `json:"namespace_name"`
+}
+
 // deleteObligationValue
 //
-//	DELETE FROM obligation_values_standard
-//	WHERE id IN (
-//	    SELECT ov.id
+//	WITH target AS (
+//	    SELECT ov.id, n.name AS namespace_name
 //	    FROM obligation_values_standard ov
 //	    JOIN obligation_definitions od ON ov.obligation_definition_id = od.id
-//	    LEFT JOIN attribute_namespaces n ON od.namespace_id = n.id
+//	    JOIN attribute_namespaces n ON od.namespace_id = n.id
 //	    LEFT JOIN attribute_fqns fqns ON fqns.namespace_id = n.id AND fqns.attribute_id IS NULL AND fqns.value_id IS NULL
 //	    WHERE
 //	        -- lookup by value id OR by namespace fqn + obligation name + value name
@@ -608,20 +641,29 @@ type deleteObligationValueParams struct {
 //	            OR
 //	            -- lookup by namespace fqn + obligation name + value
 //	            ($2::text IS NOT NULL AND $3::text IS NOT NULL AND $4::text IS NOT NULL
-//	             AND fqns.fqn = $2::text AND od.name = $3::text AND ov.value = $4::text)
+//	             AND fqns.fqn = $2::text
+//	             AND CONCAT('https://', n.name) = $2::text AND od.name = $3::text AND ov.value = $4::text)
 //	        )
+//	    FOR UPDATE OF ov
+//	    FOR SHARE OF od, n
+//	), deleted AS (
+//	    DELETE FROM obligation_values_standard AS selected
+//	    USING target
+//	    WHERE selected.id = target.id
+//	    RETURNING selected.id
 //	)
-//	RETURNING id
-func (q *Queries) deleteObligationValue(ctx context.Context, arg deleteObligationValueParams) (string, error) {
+//	SELECT deleted.id, target.namespace_name
+//	FROM deleted JOIN target ON deleted.id = target.id
+func (q *Queries) deleteObligationValue(ctx context.Context, arg deleteObligationValueParams) (deleteObligationValueRow, error) {
 	row := q.db.QueryRow(ctx, deleteObligationValue,
 		arg.ID,
 		arg.NamespaceFqn,
 		arg.Name,
 		arg.Value,
 	)
-	var id string
-	err := row.Scan(&id)
-	return id, err
+	var i deleteObligationValueRow
+	err := row.Scan(&i.ID, &i.NamespaceName)
+	return i, err
 }
 
 const getObligation = `-- name: getObligation :one

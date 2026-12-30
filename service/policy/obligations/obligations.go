@@ -207,12 +207,16 @@ func (s *Service) DeleteObligation(ctx context.Context, req *connect.Request[obl
 
 	s.logger.DebugContext(ctx, "deleting obligation", slog.String("id", id))
 
-	deleted, err := s.dbClient.DeleteObligation(ctx, req.Msg)
+	deleted, fqns, err := s.dbClient.DeleteObligationWithAudit(ctx, req.Msg)
 	if err != nil {
 		s.logger.LogPolicyCRUDFailure(ctx, auditParams)
 		return nil, db.StatusifyError(ctx, s.logger, err, db.ErrTextDeletionFailed, slog.String("obligation", req.Msg.String()))
 	}
 
+	if id == "" {
+		auditParams.ObjectID = deleted.GetId()
+	}
+	auditParams.ResourceFQNs = fqns
 	s.logger.LogPolicyCRUDSuccess(ctx, auditParams)
 
 	rsp := &obligations.DeleteObligationResponse{Obligation: deleted}
@@ -327,12 +331,16 @@ func (s *Service) DeleteObligationValue(ctx context.Context, req *connect.Reques
 
 	s.logger.DebugContext(ctx, "deleting obligation value", slog.String("id", id))
 
-	deleted, err := s.dbClient.DeleteObligationValue(ctx, req.Msg)
+	deleted, fqns, err := s.dbClient.DeleteObligationValueWithAudit(ctx, req.Msg)
 	if err != nil {
 		s.logger.LogPolicyCRUDFailure(ctx, auditParams)
 		return nil, db.StatusifyError(ctx, s.logger, err, db.ErrTextDeletionFailed, slog.String("obligation_value", req.Msg.String()))
 	}
 
+	if id == "" {
+		auditParams.ObjectID = deleted.GetId()
+	}
+	auditParams.ResourceFQNs = fqns
 	s.logger.LogPolicyCRUDSuccess(ctx, auditParams)
 
 	rsp := &obligations.DeleteObligationValueResponse{Value: deleted}
@@ -416,7 +424,9 @@ func (s *Service) RemoveObligationTrigger(ctx context.Context, req *connect.Requ
 
 	s.logger.DebugContext(ctx, "removing obligation trigger", slog.String("id", id))
 
-	deleted, err := s.dbClient.DeleteObligationTrigger(ctx, req.Msg)
+	deleted, err := policydb.AuditedMutation(ctx, &s.dbClient, &auditParams, id, func(tx *policydb.PolicyDBClient) (*policy.ObligationTrigger, error) {
+		return tx.DeleteObligationTrigger(ctx, req.Msg)
+	})
 	if err != nil {
 		s.logger.LogPolicyCRUDFailure(ctx, auditParams)
 		return nil, db.StatusifyError(ctx, s.logger, err, db.ErrTextDeletionFailed, slog.String("obligation_trigger", req.Msg.String()))

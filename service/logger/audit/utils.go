@@ -62,6 +62,9 @@ type EventObjectParams struct {
 // Event is the canonical audit event passed to a Processor. Recorder metadata
 // is excluded from the existing OpenTDF log payload.
 type Event struct {
+	// PolicyResourceFQNs is available to the processor for policy mutations.
+	PolicyResourceFQNs []string `json:"-" audit:"-"`
+
 	Verb      Verb              `json:"-" audit:"-"`
 	ID        uuid.UUID         `json:"-" audit:"-"`
 	Principal ctxAuth.Principal `json:"-" audit:"-"`

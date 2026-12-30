@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.38.0](https://github.com/opentdf/platform/compare/sdk/v0.37.0...sdk/v0.38.0) (2026-12-30)
+
+
+### Features
+
+* **policy:** add ALGORITHM_RSA_3072 to the Algorithm enum ([#4345](https://github.com/opentdf/platform/issues/4345)) ([66df64e](https://github.com/opentdf/platform/commit/66df64e6dc99dc030934014abcf2324895f3decb))
+
+
+### Bug Fixes
+
+* **core:** DSPX-5816 return accurate KeyTypes for all supported mechanisms ([#4417](https://github.com/opentdf/platform/issues/4417)) ([7ee251d](https://github.com/opentdf/platform/commit/7ee251d6c8a47a86695c330657d2858294ea3e7a))
+* **deps:** bump buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go from 1.36.11-20260825204119-511051f7f437.1 to 1.36.11-20261204210525-474a40234d2e.1 in /sdk ([#4412](https://github.com/opentdf/platform/issues/4412)) ([ddb06a9](https://github.com/opentdf/platform/commit/ddb06a95ad97b8221d5d1287ff96b043652403b9))
+
 ## [0.37.0](https://github.com/opentdf/platform/compare/sdk/v0.36.0...sdk/v0.37.0) (2026-12-09)
 
 

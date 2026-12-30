@@ -5,6 +5,6 @@
   "lib/identifier": "0.5.0",
   "otdfctl": "0.42.0",
   "protocol/go": "0.45.0",
-  "sdk": "0.37.0",
+  "sdk": "0.38.0",
   "service": "0.32.0"
 }

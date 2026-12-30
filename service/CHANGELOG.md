@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.33.0](https://github.com/opentdf/platform/compare/service/v0.32.0...service/v0.33.0) (2026-12-30)
+
+
+### Features
+
+* **authz:** allow single-element string slices for client_id_claim ([#4443](https://github.com/opentdf/platform/issues/4443)) ([982b644](https://github.com/opentdf/platform/commit/982b64487ab114c720eb5ecc28fd86b86684fa61))
+* **policy:** add ALGORITHM_RSA_3072 to the Algorithm enum ([#4345](https://github.com/opentdf/platform/issues/4345)) ([66df64e](https://github.com/opentdf/platform/commit/66df64e6dc99dc030934014abcf2324895f3decb))
+* **policy:** make key_algorithm optional on CreateKey/RotateKey and auto-detect from public key PEM ([#4467](https://github.com/opentdf/platform/issues/4467)) ([cea7f65](https://github.com/opentdf/platform/commit/cea7f6557496535fd215b350c1fe96ba3ed5e1ea))
+
+
+### Bug Fixes
+
+* **ci:** pull standard Keycloak directly from Docker Hub ([#4477](https://github.com/opentdf/platform/issues/4477)) ([2c0469c](https://github.com/opentdf/platform/commit/2c0469c819cebc7e7fd7792b6a9ae4069557284b))
+* **deps:** bump buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go from 1.36.11-20260825204119-511051f7f437.1 to 1.36.11-20261204210525-474a40234d2e.1 in /service ([#4413](https://github.com/opentdf/platform/issues/4413)) ([0ba25a8](https://github.com/opentdf/platform/commit/0ba25a8ca349bae34adddaba8672c4260ccfc2a7))
+* **deps:** bump github.com/containerd/platforms from 1.0.0-rc.1 to 1.0.0-rc.5 in /service ([#4164](https://github.com/opentdf/platform/issues/4164)) ([954a75e](https://github.com/opentdf/platform/commit/954a75e6841403ce8a6caa107a1af8c7765bf42f))
+* **deps:** bump github.com/go-asn1-ber/asn1-ber from 1.5.8-0.20250403174932-29230038a667 to 1.5.8 in /service ([#4163](https://github.com/opentdf/platform/issues/4163)) ([9ad2fbd](https://github.com/opentdf/platform/commit/9ad2fbd1f797de255961cb9c90b763298d4c6ce1))
+* **deps:** bump OpenTelemetry packages to v1.48.0 and semconv to v1.45.0 ([#4501](https://github.com/opentdf/platform/issues/4501)) ([f645dd6](https://github.com/opentdf/platform/commit/f645dd6b02a51c4b8cf517c17d3383f0ca3fb74a))
+
 ## [0.32.0](https://github.com/opentdf/platform/compare/service/v0.31.0...service/v0.32.0) (2026-12-09)
 
 

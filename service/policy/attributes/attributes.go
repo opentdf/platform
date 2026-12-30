@@ -433,7 +433,10 @@ func (s *AttributesService) RemoveKeyAccessServerFromAttribute(ctx context.Conte
 		ObjectType: audit.ObjectTypeKasAttributeDefinitionAssignment,
 	}
 
-	attributeKas, err := s.dbClient.RemoveKeyAccessServerFromAttribute(ctx, req.GetAttributeKeyAccessServer())
+	//nolint:staticcheck // Keep the existing deprecated grant response type.
+	attributeKas, err := policydb.AuditedMutation(ctx, &s.dbClient, &auditParams, req.GetAttributeKeyAccessServer().GetAttributeId(), func(tx *policydb.PolicyDBClient) (*attributes.AttributeKeyAccessServer, error) {
+		return tx.RemoveKeyAccessServerFromAttribute(ctx, req.GetAttributeKeyAccessServer())
+	})
 	if err != nil {
 		s.logger.LogPolicyCRUDFailure(ctx, auditParams)
 		return nil, db.StatusifyError(ctx, s.logger, err, db.ErrTextUpdateFailed, slog.String("attribute_kas", req.GetAttributeKeyAccessServer().String()))
@@ -461,7 +464,10 @@ func (s *AttributesService) RemoveKeyAccessServerFromValue(ctx context.Context, 
 		ObjectType: audit.ObjectTypeKasAttributeValueAssignment,
 	}
 
-	valueKas, err := s.dbClient.RemoveKeyAccessServerFromValue(ctx, req.GetValueKeyAccessServer())
+	//nolint:staticcheck // Keep the existing deprecated grant response type.
+	valueKas, err := policydb.AuditedMutation(ctx, &s.dbClient, &auditParams, req.GetValueKeyAccessServer().GetValueId(), func(tx *policydb.PolicyDBClient) (*attributes.ValueKeyAccessServer, error) {
+		return tx.RemoveKeyAccessServerFromValue(ctx, req.GetValueKeyAccessServer())
+	})
 	if err != nil {
 		s.logger.LogPolicyCRUDFailure(ctx, auditParams)
 		return nil, db.StatusifyError(ctx, s.logger, err, db.ErrTextUpdateFailed, slog.String("attribute_value_kas", req.GetValueKeyAccessServer().String()))
@@ -484,7 +490,9 @@ func (s *AttributesService) AssignPublicKeyToAttribute(ctx context.Context, r *a
 		ObjectType: audit.ObjectTypeKasAttributeDefinitionKeyAssignment,
 	}
 
-	ak, err := s.dbClient.AssignPublicKeyToAttribute(ctx, r.GetAttributeKey())
+	ak, err := policydb.AuditedMutation(ctx, &s.dbClient, &auditParams, r.GetAttributeKey().GetAttributeId(), func(tx *policydb.PolicyDBClient) (*attributes.AttributeKey, error) {
+		return tx.AssignPublicKeyToAttribute(ctx, r.GetAttributeKey())
+	})
 	if err != nil {
 		s.logger.LogPolicyCRUDFailure(ctx, auditParams)
 		return nil, db.StatusifyError(ctx, s.logger, err, db.ErrTextCreationFailed, slog.String("attribute_key", r.GetAttributeKey().String()))
@@ -506,7 +514,9 @@ func (s *AttributesService) RemovePublicKeyFromAttribute(ctx context.Context, r 
 		ObjectType: audit.ObjectTypeKasAttributeDefinitionKeyAssignment,
 	}
 
-	ak, err := s.dbClient.RemovePublicKeyFromAttribute(ctx, r.GetAttributeKey())
+	ak, err := policydb.AuditedMutation(ctx, &s.dbClient, &auditParams, r.GetAttributeKey().GetAttributeId(), func(tx *policydb.PolicyDBClient) (*attributes.AttributeKey, error) {
+		return tx.RemovePublicKeyFromAttribute(ctx, r.GetAttributeKey())
+	})
 	if err != nil {
 		s.logger.LogPolicyCRUDFailure(ctx, auditParams)
 		return nil, db.StatusifyError(ctx, s.logger, err, db.ErrTextDeletionFailed, slog.String("attribute_key", r.GetAttributeKey().String()))
@@ -527,7 +537,9 @@ func (s *AttributesService) AssignPublicKeyToValue(ctx context.Context, r *attri
 		ObjectType: audit.ObjectTypeKasAttributeValueKeyAssignment,
 	}
 
-	vk, err := s.dbClient.AssignPublicKeyToValue(ctx, r.GetValueKey())
+	vk, err := policydb.AuditedMutation(ctx, &s.dbClient, &auditParams, r.GetValueKey().GetValueId(), func(tx *policydb.PolicyDBClient) (*attributes.ValueKey, error) {
+		return tx.AssignPublicKeyToValue(ctx, r.GetValueKey())
+	})
 	if err != nil {
 		s.logger.LogPolicyCRUDFailure(ctx, auditParams)
 		return nil, db.StatusifyError(ctx, s.logger, err, db.ErrTextCreationFailed, slog.String("value_key", r.GetValueKey().String()))
@@ -549,7 +561,9 @@ func (s *AttributesService) RemovePublicKeyFromValue(ctx context.Context, r *att
 		ObjectType: audit.ObjectTypeKasAttributeValueKeyAssignment,
 	}
 
-	vk, err := s.dbClient.RemovePublicKeyFromValue(ctx, r.GetValueKey())
+	vk, err := policydb.AuditedMutation(ctx, &s.dbClient, &auditParams, r.GetValueKey().GetValueId(), func(tx *policydb.PolicyDBClient) (*attributes.ValueKey, error) {
+		return tx.RemovePublicKeyFromValue(ctx, r.GetValueKey())
+	})
 	if err != nil {
 		s.logger.LogPolicyCRUDFailure(ctx, auditParams)
 		return nil, db.StatusifyError(ctx, s.logger, err, db.ErrTextDeletionFailed, slog.String("value_key", r.GetValueKey().String()))

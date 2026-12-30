@@ -491,57 +491,86 @@ func (q *Queries) deleteAllObligationTriggersForValue(ctx context.Context, oblig
 }
 
 const deleteObligation = `-- name: deleteObligation :one
-DELETE FROM obligation_definitions 
-WHERE id IN (
-    SELECT od.id
+WITH candidates AS MATERIALIZED (
+    SELECT od.id, od.namespace_id
     FROM obligation_definitions od
-    LEFT JOIN attribute_namespaces n ON od.namespace_id = n.id
-    LEFT JOIN attribute_fqns fqns ON fqns.namespace_id = n.id AND fqns.attribute_id IS NULL AND fqns.value_id IS NULL
-    WHERE
-        -- lookup by obligation id OR by namespace fqn + obligation name
-        (
-            -- lookup by obligation id
-            ($1::text IS NOT NULL AND od.id = $1::uuid)
-            OR
-            -- lookup by namespace fqn + obligation name
-            ($2::text IS NOT NULL AND $3::text IS NOT NULL 
-             AND fqns.fqn = $2::text AND od.name = $3::text)
-        )
+    LEFT JOIN attribute_fqns fqns ON fqns.namespace_id = od.namespace_id AND fqns.attribute_id IS NULL AND fqns.value_id IS NULL
+    WHERE od.id = $1::uuid
+       OR (fqns.fqn = $2::text AND od.name = $3::text)
+), locked_namespaces AS MATERIALIZED (
+    -- Match the lock order of namespace deletion and its cascades.
+    SELECT n.id, n.name
+    FROM attribute_namespaces n
+    WHERE n.id IN (SELECT candidates.namespace_id FROM candidates)
+    ORDER BY n.id
+    FOR SHARE OF n
+), target AS (
+    SELECT od.id, n.name AS namespace_name
+    FROM locked_namespaces n
+    JOIN obligation_definitions od ON od.namespace_id = n.id
+    JOIN candidates ON candidates.id = od.id
+    -- Recheck the selector after locking the parent.
+    WHERE od.id = $1::uuid
+       OR (CONCAT('https://', n.name) = $2::text AND od.name = $3::text)
+    FOR UPDATE OF od
+), deleted AS (
+    DELETE FROM obligation_definitions AS selected
+    USING target
+    WHERE selected.id = target.id
+    RETURNING selected.id
 )
-RETURNING id
+SELECT deleted.id, target.namespace_name
+FROM deleted JOIN target ON deleted.id = target.id
 `
 
 type deleteObligationParams struct {
-	ID           pgtype.Text `json:"id"`
+	ID           pgtype.UUID `json:"id"`
 	NamespaceFqn pgtype.Text `json:"namespace_fqn"`
 	Name         pgtype.Text `json:"name"`
 }
 
+type deleteObligationRow struct {
+	ID            string `json:"id"`
+	NamespaceName string `json:"namespace_name"`
+}
+
 // deleteObligation
 //
-//	DELETE FROM obligation_definitions
-//	WHERE id IN (
-//	    SELECT od.id
+//	WITH candidates AS MATERIALIZED (
+//	    SELECT od.id, od.namespace_id
 //	    FROM obligation_definitions od
-//	    LEFT JOIN attribute_namespaces n ON od.namespace_id = n.id
-//	    LEFT JOIN attribute_fqns fqns ON fqns.namespace_id = n.id AND fqns.attribute_id IS NULL AND fqns.value_id IS NULL
-//	    WHERE
-//	        -- lookup by obligation id OR by namespace fqn + obligation name
-//	        (
-//	            -- lookup by obligation id
-//	            ($1::text IS NOT NULL AND od.id = $1::uuid)
-//	            OR
-//	            -- lookup by namespace fqn + obligation name
-//	            ($2::text IS NOT NULL AND $3::text IS NOT NULL
-//	             AND fqns.fqn = $2::text AND od.name = $3::text)
-//	        )
+//	    LEFT JOIN attribute_fqns fqns ON fqns.namespace_id = od.namespace_id AND fqns.attribute_id IS NULL AND fqns.value_id IS NULL
+//	    WHERE od.id = $1::uuid
+//	       OR (fqns.fqn = $2::text AND od.name = $3::text)
+//	), locked_namespaces AS MATERIALIZED (
+//	    -- Match the lock order of namespace deletion and its cascades.
+//	    SELECT n.id, n.name
+//	    FROM attribute_namespaces n
+//	    WHERE n.id IN (SELECT candidates.namespace_id FROM candidates)
+//	    ORDER BY n.id
+//	    FOR SHARE OF n
+//	), target AS (
+//	    SELECT od.id, n.name AS namespace_name
+//	    FROM locked_namespaces n
+//	    JOIN obligation_definitions od ON od.namespace_id = n.id
+//	    JOIN candidates ON candidates.id = od.id
+//	    -- Recheck the selector after locking the parent.
+//	    WHERE od.id = $1::uuid
+//	       OR (CONCAT('https://', n.name) = $2::text AND od.name = $3::text)
+//	    FOR UPDATE OF od
+//	), deleted AS (
+//	    DELETE FROM obligation_definitions AS selected
+//	    USING target
+//	    WHERE selected.id = target.id
+//	    RETURNING selected.id
 //	)
-//	RETURNING id
-func (q *Queries) deleteObligation(ctx context.Context, arg deleteObligationParams) (string, error) {
+//	SELECT deleted.id, target.namespace_name
+//	FROM deleted JOIN target ON deleted.id = target.id
+func (q *Queries) deleteObligation(ctx context.Context, arg deleteObligationParams) (deleteObligationRow, error) {
 	row := q.db.QueryRow(ctx, deleteObligation, arg.ID, arg.NamespaceFqn, arg.Name)
-	var id string
-	err := row.Scan(&id)
-	return id, err
+	var i deleteObligationRow
+	err := row.Scan(&i.ID, &i.NamespaceName)
+	return i, err
 }
 
 const deleteObligationTrigger = `-- name: deleteObligationTrigger :one
@@ -563,65 +592,106 @@ func (q *Queries) deleteObligationTrigger(ctx context.Context, id string) (strin
 }
 
 const deleteObligationValue = `-- name: deleteObligationValue :one
-DELETE FROM obligation_values_standard
-WHERE id IN (
-    SELECT ov.id
+WITH candidates AS MATERIALIZED (
+    SELECT ov.id, ov.obligation_definition_id, od.namespace_id
     FROM obligation_values_standard ov
     JOIN obligation_definitions od ON ov.obligation_definition_id = od.id
-    LEFT JOIN attribute_namespaces n ON od.namespace_id = n.id
-    LEFT JOIN attribute_fqns fqns ON fqns.namespace_id = n.id AND fqns.attribute_id IS NULL AND fqns.value_id IS NULL
-    WHERE
-        -- lookup by value id OR by namespace fqn + obligation name + value name
-        (
-            -- lookup by value id
-            ($1::text IS NOT NULL AND ov.id = $1::uuid)
-            OR
-            -- lookup by namespace fqn + obligation name + value
-            ($2::text IS NOT NULL AND $3::text IS NOT NULL AND $4::text IS NOT NULL
-             AND fqns.fqn = $2::text AND od.name = $3::text AND ov.value = $4::text)
-        )
+    LEFT JOIN attribute_fqns fqns ON fqns.namespace_id = od.namespace_id AND fqns.attribute_id IS NULL AND fqns.value_id IS NULL
+    WHERE ov.id = $1::uuid
+       OR (fqns.fqn = $2::text AND od.name = $3::text AND ov.value = $4::text)
+), locked_namespaces AS MATERIALIZED (
+    SELECT n.id, n.name
+    FROM attribute_namespaces n
+    WHERE n.id IN (SELECT candidates.namespace_id FROM candidates)
+    ORDER BY n.id
+    FOR SHARE OF n
+), locked_definitions AS MATERIALIZED (
+    SELECT od.id, od.name, n.name AS namespace_name
+    FROM locked_namespaces n
+    JOIN obligation_definitions od ON od.namespace_id = n.id
+    WHERE od.id IN (SELECT candidates.obligation_definition_id FROM candidates)
+    ORDER BY od.id
+    FOR SHARE OF od
+), target AS (
+    SELECT ov.id, od.namespace_name
+    FROM locked_definitions od
+    JOIN obligation_values_standard ov ON ov.obligation_definition_id = od.id
+    JOIN candidates ON candidates.id = ov.id
+    -- Recheck the selector against the locked namespace and definition.
+    WHERE ov.id = $1::uuid
+       OR (CONCAT('https://', od.namespace_name) = $2::text AND od.name = $3::text AND ov.value = $4::text)
+    FOR UPDATE OF ov
+), deleted AS (
+    DELETE FROM obligation_values_standard AS selected
+    USING target
+    WHERE selected.id = target.id
+    RETURNING selected.id
 )
-RETURNING id
+SELECT deleted.id, target.namespace_name
+FROM deleted JOIN target ON deleted.id = target.id
 `
 
 type deleteObligationValueParams struct {
-	ID           pgtype.Text `json:"id"`
+	ID           pgtype.UUID `json:"id"`
 	NamespaceFqn pgtype.Text `json:"namespace_fqn"`
 	Name         pgtype.Text `json:"name"`
 	Value        pgtype.Text `json:"value"`
 }
 
+type deleteObligationValueRow struct {
+	ID            string `json:"id"`
+	NamespaceName string `json:"namespace_name"`
+}
+
 // deleteObligationValue
 //
-//	DELETE FROM obligation_values_standard
-//	WHERE id IN (
-//	    SELECT ov.id
+//	WITH candidates AS MATERIALIZED (
+//	    SELECT ov.id, ov.obligation_definition_id, od.namespace_id
 //	    FROM obligation_values_standard ov
 //	    JOIN obligation_definitions od ON ov.obligation_definition_id = od.id
-//	    LEFT JOIN attribute_namespaces n ON od.namespace_id = n.id
-//	    LEFT JOIN attribute_fqns fqns ON fqns.namespace_id = n.id AND fqns.attribute_id IS NULL AND fqns.value_id IS NULL
-//	    WHERE
-//	        -- lookup by value id OR by namespace fqn + obligation name + value name
-//	        (
-//	            -- lookup by value id
-//	            ($1::text IS NOT NULL AND ov.id = $1::uuid)
-//	            OR
-//	            -- lookup by namespace fqn + obligation name + value
-//	            ($2::text IS NOT NULL AND $3::text IS NOT NULL AND $4::text IS NOT NULL
-//	             AND fqns.fqn = $2::text AND od.name = $3::text AND ov.value = $4::text)
-//	        )
+//	    LEFT JOIN attribute_fqns fqns ON fqns.namespace_id = od.namespace_id AND fqns.attribute_id IS NULL AND fqns.value_id IS NULL
+//	    WHERE ov.id = $1::uuid
+//	       OR (fqns.fqn = $2::text AND od.name = $3::text AND ov.value = $4::text)
+//	), locked_namespaces AS MATERIALIZED (
+//	    SELECT n.id, n.name
+//	    FROM attribute_namespaces n
+//	    WHERE n.id IN (SELECT candidates.namespace_id FROM candidates)
+//	    ORDER BY n.id
+//	    FOR SHARE OF n
+//	), locked_definitions AS MATERIALIZED (
+//	    SELECT od.id, od.name, n.name AS namespace_name
+//	    FROM locked_namespaces n
+//	    JOIN obligation_definitions od ON od.namespace_id = n.id
+//	    WHERE od.id IN (SELECT candidates.obligation_definition_id FROM candidates)
+//	    ORDER BY od.id
+//	    FOR SHARE OF od
+//	), target AS (
+//	    SELECT ov.id, od.namespace_name
+//	    FROM locked_definitions od
+//	    JOIN obligation_values_standard ov ON ov.obligation_definition_id = od.id
+//	    JOIN candidates ON candidates.id = ov.id
+//	    -- Recheck the selector against the locked namespace and definition.
+//	    WHERE ov.id = $1::uuid
+//	       OR (CONCAT('https://', od.namespace_name) = $2::text AND od.name = $3::text AND ov.value = $4::text)
+//	    FOR UPDATE OF ov
+//	), deleted AS (
+//	    DELETE FROM obligation_values_standard AS selected
+//	    USING target
+//	    WHERE selected.id = target.id
+//	    RETURNING selected.id
 //	)
-//	RETURNING id
-func (q *Queries) deleteObligationValue(ctx context.Context, arg deleteObligationValueParams) (string, error) {
+//	SELECT deleted.id, target.namespace_name
+//	FROM deleted JOIN target ON deleted.id = target.id
+func (q *Queries) deleteObligationValue(ctx context.Context, arg deleteObligationValueParams) (deleteObligationValueRow, error) {
 	row := q.db.QueryRow(ctx, deleteObligationValue,
 		arg.ID,
 		arg.NamespaceFqn,
 		arg.Name,
 		arg.Value,
 	)
-	var id string
-	err := row.Scan(&id)
-	return id, err
+	var i deleteObligationValueRow
+	err := row.Scan(&i.ID, &i.NamespaceName)
+	return i, err
 }
 
 const getObligation = `-- name: getObligation :one

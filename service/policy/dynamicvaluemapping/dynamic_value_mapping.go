@@ -7,6 +7,7 @@ import (
 	"log/slog"
 
 	"connectrpc.com/connect/v2"
+	"github.com/opentdf/platform/protocol/go/policy"
 	dvm "github.com/opentdf/platform/protocol/go/policy/dynamicvaluemapping"
 	"github.com/opentdf/platform/protocol/go/policy/dynamicvaluemapping/dynamicvaluemappingconnectv2"
 	"github.com/opentdf/platform/service/logger"
@@ -186,7 +187,9 @@ func (s DynamicValueMappingService) DeleteDynamicValueMapping(ctx context.Contex
 		ObjectID:   id,
 	}
 
-	deleted, err := s.dbClient.DeleteDynamicValueMapping(ctx, id)
+	deleted, err := policydb.AuditedMutation(ctx, &s.dbClient, &auditParams, id, func(tx *policydb.PolicyDBClient) (*policy.DynamicValueMapping, error) {
+		return tx.DeleteDynamicValueMapping(ctx, id)
+	})
 	if err != nil {
 		s.logger.LogPolicyCRUDFailure(ctx, auditParams)
 		return nil, db.StatusifyError(ctx, s.logger, err, db.ErrTextDeletionFailed, slog.String("id", id))

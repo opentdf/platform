@@ -1,6 +1,7 @@
 package audit
 
 import (
+	"encoding/json"
 	"reflect"
 	"testing"
 
@@ -332,4 +333,18 @@ func Test_CreatePolicyEvent_WithUpdated_ZeroValuePropertiesModified_UseOriginalP
 	}
 
 	runWithUpdatedTest(t, params, expected)
+}
+
+func TestPolicyOwnershipIsProcessorMetadata(t *testing.T) {
+	fqns := []string{"https://stored.example"}
+	event, err := CreatePolicyEvent(t.Context(), true, PolicyEventParams{
+		ObjectID: "mapping", ObjectType: ObjectTypeSubjectMapping, ActionType: ActionTypeDelete, ResourceFQNs: fqns,
+	})
+	require.NoError(t, err)
+	fqns[0] = "https://other.example"
+	require.Equal(t, []string{"https://stored.example"}, event.PolicyResourceFQNs)
+	wire, err := json.Marshal(event)
+	require.NoError(t, err)
+	require.NotContains(t, string(wire), "stored.example")
+	require.NotContains(t, event.emittedPayloadMap(), "PolicyResourceFQNs")
 }

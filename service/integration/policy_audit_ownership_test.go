@@ -1,12 +1,15 @@
 package integration
 
 import (
+	"context"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgerrcode"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/opentdf/platform/protocol/go/policy"
 	"github.com/opentdf/platform/protocol/go/policy/namespaces"
+	"github.com/opentdf/platform/protocol/go/policy/obligations"
 	"github.com/opentdf/platform/protocol/go/policy/resourcemapping"
 	"github.com/opentdf/platform/protocol/go/policy/subjectmapping"
 	"github.com/opentdf/platform/service/logger/audit"
@@ -112,4 +115,76 @@ func (s *ResourceMappingsSuite) TestPolicyAuditLocksMappingOwner() {
 	})
 	s.Require().NoError(err)
 	s.Equal([]string{"https://audit-group.example"}, params.ResourceFQNs)
+}
+
+func (s *ObligationsSuite) TestPolicyAuditObligationDeleteLocksNamespaceFirst() {
+	for _, name := range []string{"definition", "value"} {
+		s.Run(name, func() {
+			ctx, cancel := context.WithTimeout(s.T().Context(), 10*time.Second)
+			defer cancel()
+			ns, err := s.db.PolicyClient.CreateNamespace(ctx, &namespaces.CreateNamespaceRequest{Name: name + ".audit-obligation.example"})
+			s.Require().NoError(err)
+			t := s.T()
+			t.Cleanup(func() {
+				cleanup, cancelCleanup := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				defer cancelCleanup()
+				if _, err := s.db.PolicyClient.UnsafeDeleteNamespace(cleanup, ns, ns.GetFqn()); err != nil {
+					t.Errorf("delete obligation audit fixture namespace: %v", err)
+				}
+			})
+			obl, err := s.db.PolicyClient.CreateObligation(ctx, &obligations.CreateObligationRequest{
+				NamespaceId: ns.GetId(), Name: "audit-obligation", Values: []string{"audit-value"},
+			})
+			s.Require().NoError(err)
+			s.Require().Len(obl.GetValues(), 1)
+
+			parent, err := s.db.Client.Pgx.Begin(ctx)
+			s.Require().NoError(err)
+			defer func() { _ = parent.Rollback(ctx) }()
+			_, err = parent.Exec(ctx, "SELECT id FROM attribute_namespaces WHERE id = $1 FOR UPDATE", ns.GetId())
+			s.Require().NoError(err)
+			var pid int32
+			s.Require().NoError(parent.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&pid))
+
+			type deleteResult struct {
+				owners []string
+				err    error
+			}
+			result := make(chan deleteResult, 1)
+			go func() {
+				var owners []string
+				var err error
+				if name == "definition" {
+					_, owners, err = s.db.PolicyClient.DeleteObligationWithAudit(ctx, &obligations.DeleteObligationRequest{Fqn: obl.GetFqn()})
+				} else {
+					_, owners, err = s.db.PolicyClient.DeleteObligationValueWithAudit(ctx, &obligations.DeleteObligationValueRequest{Id: obl.GetValues()[0].GetId()})
+				}
+				result <- deleteResult{owners: owners, err: err}
+			}()
+
+			s.Require().Eventually(func() bool {
+				var waiting bool
+				err := s.db.Client.Pgx.QueryRow(ctx, `
+					SELECT EXISTS (
+						SELECT 1 FROM pg_stat_activity
+						WHERE $1 = ANY(pg_blocking_pids(pid))
+					)
+				`, pid).Scan(&waiting)
+				return err == nil && waiting
+			}, 5*time.Second, 25*time.Millisecond, "the delete should wait on the namespace")
+			_, err = parent.Exec(ctx, "SELECT id FROM obligation_definitions WHERE id = $1 FOR UPDATE NOWAIT", obl.GetId())
+			s.Require().NoError(err, "the waiting delete must leave the definition unlocked")
+			_, err = parent.Exec(ctx, "SELECT id FROM obligation_values_standard WHERE id = $1 FOR UPDATE NOWAIT", obl.GetValues()[0].GetId())
+			s.Require().NoError(err, "the waiting delete must leave the value unlocked")
+			s.Require().NoError(parent.Commit(ctx))
+
+			select {
+			case got := <-result:
+				s.Require().NoError(got.err)
+				s.Equal([]string{ns.GetFqn()}, got.owners)
+			case <-ctx.Done():
+				s.FailNow("delete did not finish after releasing the namespace lock")
+			}
+		})
+	}
 }

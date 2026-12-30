@@ -224,24 +224,28 @@ SET
 WHERE id = @id;
 
 -- name: deleteObligation :one
-WITH target AS (
-    SELECT od.id, n.name AS namespace_name
+WITH candidates AS MATERIALIZED (
+    SELECT od.id, od.namespace_id
     FROM obligation_definitions od
-    JOIN attribute_namespaces n ON od.namespace_id = n.id
-    LEFT JOIN attribute_fqns fqns ON fqns.namespace_id = n.id AND fqns.attribute_id IS NULL AND fqns.value_id IS NULL
-    WHERE
-        -- lookup by obligation id OR by namespace fqn + obligation name
-        (
-            -- lookup by obligation id
-            (sqlc.narg('id')::text IS NOT NULL AND od.id = sqlc.narg('id')::uuid)
-            OR
-            -- lookup by namespace fqn + obligation name
-            (sqlc.narg('namespace_fqn')::text IS NOT NULL AND sqlc.narg('name')::text IS NOT NULL 
-             AND fqns.fqn = sqlc.narg('namespace_fqn')::text
-             AND CONCAT('https://', n.name) = sqlc.narg('namespace_fqn')::text AND od.name = sqlc.narg('name')::text)
-        )
-    FOR UPDATE OF od
+    LEFT JOIN attribute_fqns fqns ON fqns.namespace_id = od.namespace_id AND fqns.attribute_id IS NULL AND fqns.value_id IS NULL
+    WHERE od.id = sqlc.narg('id')::uuid
+       OR (fqns.fqn = sqlc.narg('namespace_fqn')::text AND od.name = sqlc.narg('name')::text)
+), locked_namespaces AS MATERIALIZED (
+    -- Match the lock order of namespace deletion and its cascades.
+    SELECT n.id, n.name
+    FROM attribute_namespaces n
+    WHERE n.id IN (SELECT candidates.namespace_id FROM candidates)
+    ORDER BY n.id
     FOR SHARE OF n
+), target AS (
+    SELECT od.id, n.name AS namespace_name
+    FROM locked_namespaces n
+    JOIN obligation_definitions od ON od.namespace_id = n.id
+    JOIN candidates ON candidates.id = od.id
+    -- Recheck the selector after locking the parent.
+    WHERE od.id = sqlc.narg('id')::uuid
+       OR (CONCAT('https://', n.name) = sqlc.narg('namespace_fqn')::text AND od.name = sqlc.narg('name')::text)
+    FOR UPDATE OF od
 ), deleted AS (
     DELETE FROM obligation_definitions AS selected
     USING target
@@ -516,25 +520,35 @@ LEFT JOIN
     obligation_triggers_agg ota on ov.id = ota.obligation_value_id;
 
 -- name: deleteObligationValue :one
-WITH target AS (
-    SELECT ov.id, n.name AS namespace_name
+WITH candidates AS MATERIALIZED (
+    SELECT ov.id, ov.obligation_definition_id, od.namespace_id
     FROM obligation_values_standard ov
     JOIN obligation_definitions od ON ov.obligation_definition_id = od.id
-    JOIN attribute_namespaces n ON od.namespace_id = n.id
-    LEFT JOIN attribute_fqns fqns ON fqns.namespace_id = n.id AND fqns.attribute_id IS NULL AND fqns.value_id IS NULL
-    WHERE
-        -- lookup by value id OR by namespace fqn + obligation name + value name
-        (
-            -- lookup by value id
-            (sqlc.narg('id')::text IS NOT NULL AND ov.id = sqlc.narg('id')::uuid)
-            OR
-            -- lookup by namespace fqn + obligation name + value
-            (sqlc.narg('namespace_fqn')::text IS NOT NULL AND sqlc.narg('name')::text IS NOT NULL AND sqlc.narg('value')::text IS NOT NULL
-             AND fqns.fqn = sqlc.narg('namespace_fqn')::text
-             AND CONCAT('https://', n.name) = sqlc.narg('namespace_fqn')::text AND od.name = sqlc.narg('name')::text AND ov.value = sqlc.narg('value')::text)
-        )
+    LEFT JOIN attribute_fqns fqns ON fqns.namespace_id = od.namespace_id AND fqns.attribute_id IS NULL AND fqns.value_id IS NULL
+    WHERE ov.id = sqlc.narg('id')::uuid
+       OR (fqns.fqn = sqlc.narg('namespace_fqn')::text AND od.name = sqlc.narg('name')::text AND ov.value = sqlc.narg('value')::text)
+), locked_namespaces AS MATERIALIZED (
+    SELECT n.id, n.name
+    FROM attribute_namespaces n
+    WHERE n.id IN (SELECT candidates.namespace_id FROM candidates)
+    ORDER BY n.id
+    FOR SHARE OF n
+), locked_definitions AS MATERIALIZED (
+    SELECT od.id, od.name, n.name AS namespace_name
+    FROM locked_namespaces n
+    JOIN obligation_definitions od ON od.namespace_id = n.id
+    WHERE od.id IN (SELECT candidates.obligation_definition_id FROM candidates)
+    ORDER BY od.id
+    FOR SHARE OF od
+), target AS (
+    SELECT ov.id, od.namespace_name
+    FROM locked_definitions od
+    JOIN obligation_values_standard ov ON ov.obligation_definition_id = od.id
+    JOIN candidates ON candidates.id = ov.id
+    -- Recheck the selector against the locked namespace and definition.
+    WHERE ov.id = sqlc.narg('id')::uuid
+       OR (CONCAT('https://', od.namespace_name) = sqlc.narg('namespace_fqn')::text AND od.name = sqlc.narg('name')::text AND ov.value = sqlc.narg('value')::text)
     FOR UPDATE OF ov
-    FOR SHARE OF od, n
 ), deleted AS (
     DELETE FROM obligation_values_standard AS selected
     USING target

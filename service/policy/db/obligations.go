@@ -365,7 +365,7 @@ func (c PolicyDBClient) deleteObligationWithOwnership(ctx context.Context, r *ob
 	}
 	nsFQN, oblName := identifier.BreakOblFQN(r.GetFqn())
 	queryParams := deleteObligationParams{
-		ID:           pgtypeText(r.GetId()),
+		ID:           pgtypeUUID(r.GetId()),
 		NamespaceFqn: pgtypeText(normalizeNamespaceFQN(nsFQN)),
 		Name:         pgtypeText(oblName),
 	}
@@ -679,7 +679,7 @@ func (c PolicyDBClient) deleteObligationValueWithOwnership(ctx context.Context, 
 	}
 	nsFQN, oblName, valName := identifier.BreakOblValFQN(r.GetFqn())
 	queryParams := deleteObligationValueParams{
-		ID:           pgtypeText(r.GetId()),
+		ID:           pgtypeUUID(r.GetId()),
 		NamespaceFqn: pgtypeText(normalizeNamespaceFQN(nsFQN)),
 		Name:         pgtypeText(oblName),
 		Value:        pgtypeText(valName),

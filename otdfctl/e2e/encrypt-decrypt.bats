@@ -536,6 +536,13 @@ assert_algorithm_roundtrip() {
 
   assert_equal "$(./otdfctl decrypt --host "$HOST" $DEBUG_LEVEL $WITH_CREDS legacy-config-no-kid.txt.tdf)" "Hello Legacy Config"
   assert_equal "$(./otdfctl decrypt --host "$HOST" $DEBUG_LEVEL $WITH_CREDS legacy-config-with-kid.txt.tdf)" "Hello Legacy Config with KID"
+
+  # The legacy fixture leaves both ML-KEM and hybrid previews disabled.
+  # An explicitly selected session key must fail closed, while RSA still works.
+  run ./otdfctl decrypt --host "$HOST" $DEBUG_LEVEL $WITH_CREDS --session-key-algorithm mlkem:1024 legacy-config-with-kid.txt.tdf
+  assert_failure
+  assert_output --partial "clientPublicKey unsupported type"
+  assert_equal "$(./otdfctl decrypt --host "$HOST" $DEBUG_LEVEL $WITH_CREDS --session-key-algorithm rsa:2048 legacy-config-with-kid.txt.tdf)" "Hello Legacy Config with KID"
 }
 
 # Partial decrypt. The plaintext is distinct per byte position (seq) and spans

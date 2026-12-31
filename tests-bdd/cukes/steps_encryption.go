@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/cucumber/godog"
+	"github.com/opentdf/platform/lib/ocrypto"
 	otdf "github.com/opentdf/platform/sdk"
 	"golang.org/x/oauth2"
 )
@@ -98,6 +99,14 @@ func (s *EncryptionStepDefinitions) encryptPlaintextStoredAs(ctx context.Context
 // userDecryptsStoredAs pulls the user SDK and TDF bytes from scenario state,
 // attempts decrypt, and stashes a decryptResult under the plaintext ref.
 func (s *EncryptionStepDefinitions) userDecryptsStoredAs(ctx context.Context, tokenRef, tdfRef, plainRef string) (context.Context, error) {
+	return s.userDecryptsWithOptions(ctx, tokenRef, tdfRef, plainRef)
+}
+
+func (s *EncryptionStepDefinitions) userDecryptsWithMLKEM(ctx context.Context, tokenRef, tdfRef, plainRef string) (context.Context, error) {
+	return s.userDecryptsWithOptions(ctx, tokenRef, tdfRef, plainRef, otdf.WithSessionEncryptionMechanism(ocrypto.MLKEM1024Key))
+}
+
+func (s *EncryptionStepDefinitions) userDecryptsWithOptions(ctx context.Context, tokenRef, tdfRef, plainRef string, opts ...otdf.TDFReaderOption) (context.Context, error) {
 	scenarioContext := GetPlatformScenarioContext(ctx)
 
 	userSDKAny := scenarioContext.GetObject(tokenRef)
@@ -115,7 +124,7 @@ func (s *EncryptionStepDefinitions) userDecryptsStoredAs(ctx context.Context, to
 	// LoadTDF only parses the ZIP/manifest — it does not contact KAS, so
 	// access-denied (rewrap-forbidden) cannot surface here. KAS rewrap
 	// happens during io.Copy / Reader.Read below.
-	reader, err := userSDK.LoadTDF(bytes.NewReader(tdfBytes))
+	reader, err := userSDK.LoadTDF(bytes.NewReader(tdfBytes), opts...)
 	if err != nil {
 		scenarioContext.RecordObject(plainRef, &decryptResult{err: err})
 		return ctx, nil //nolint:nilerr // error is captured on decryptResult for the assertion step
@@ -241,6 +250,7 @@ func RegisterEncryptionStepDefinitions(ctx *godog.ScenarioContext) {
 	ctx.Step(`^a user token for "([^"]*)" stored as "([^"]*)"$`, stepDefs.userTokenForStoredAs)
 	ctx.Step(`^I encrypt plaintext "([^"]*)" with attributes "([^"]*)" stored as "([^"]*)"$`, stepDefs.encryptPlaintextStoredAs)
 	ctx.Step(`^using token "([^"]*)", decrypt "([^"]*)" stored as "([^"]*)"$`, stepDefs.userDecryptsStoredAs)
+	ctx.Step(`^using token "([^"]*)", decrypt "([^"]*)" with an ML-KEM session key stored as "([^"]*)"$`, stepDefs.userDecryptsWithMLKEM)
 	ctx.Step(`^the decryption stored as "([^"]*)" should succeed with plaintext "([^"]*)"$`, stepDefs.decryptionShouldSucceedWithPlaintext)
 	ctx.Step(`^the decryption stored as "([^"]*)" should be denied$`, stepDefs.decryptionShouldBeDenied)
 }

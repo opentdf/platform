@@ -484,10 +484,17 @@ OPENTDF_SERVICES_KAS_KEYRING='[{"kid":"k1","alg":"rsa:2048"},{"kid":"k2","alg":"
 | `keyring.*.alg`          | (Optional) Associated algorithm. (Allows reusing KID with different algorithms) |          |
 | `keyring.*.legacy`       | Indicates this may be used for TDFs with no key ID; default if all unspecified. | inferred |
 | `preview.ec_tdf_enabled` | Whether tdf based ecc support is enabled.                                       | `false`  |
+| `preview.mlkem_tdf_enabled` | Enable experimental ML-KEM session rewrap and `mlkem-wrapped` TDFs.          | `false`  |
 | `preview.key_management` | Deprecated alias for `key_management`.                                          |          |
 | `root_key`               | Key needed when key management uses the built-in basic key manager.             |          |
 
 The deprecated `preview.key_management` setting remains supported and logs a warning whenever it is configured. A value of `true` enables key management even if the top-level `key_management` field is `false`; a value of `false` does not override the top-level setting.
+
+Experimental post-quantum encryption is provided by `mlkem_tdf_enabled` and `hybrid_tdf_enabled`.
+Setting `preview.hybrid_tdf_enabled` forces `mlkem_tdf_enabled` to be set.
+The sample local configuration file enables ML-KEM only.
+With no configuration, the application still defaults to post-quantum disabled.
+Enabling one or both enables `mlkem-wrapped` TDF KAO support and quantum safe rewrap.
 
 Example:
 

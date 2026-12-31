@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sync"
 	"time"
 
@@ -33,11 +35,57 @@ const (
 	triggeredObligationsHeader    = "X-Required-Obligations"
 )
 
+var clientPublicKeyRejectionPattern = regexp.MustCompile(`(?i)client\s*public\s*key`)
+
+// fallbackSessionKeyCache lazily generates and caches a single rsa:4096 session
+// key pair per SDK instance so repeated fallbacks against older KAS servers do
+// not pay RSA-4096 key generation cost on every decrypt.
+type fallbackSessionKeyCache struct {
+	mu  sync.Mutex
+	key ocrypto.KeyPair
+}
+
+func newFallbackSessionKeyCache() *fallbackSessionKeyCache {
+	return &fallbackSessionKeyCache{}
+}
+
+func (c *fallbackSessionKeyCache) get() (ocrypto.KeyPair, error) {
+	if c == nil {
+		return ocrypto.NewKeyPair(ocrypto.RSA4096Key)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.key != nil {
+		return c.key, nil
+	}
+	kp, err := ocrypto.NewKeyPair(ocrypto.RSA4096Key)
+	if err != nil {
+		return nil, err
+	}
+	c.key = kp
+	return kp, nil
+}
+
+// isClientPublicKeyRejection reports whether err is a KAS InvalidArgument error
+// indicating rejection of the client's session public key (e.g. an older or
+// ML-KEM-disabled KAS rejecting an ML-KEM SPKI).
+func isClientPublicKeyRejection(err error) bool {
+	if err == nil {
+		return false
+	}
+	if connect.CodeOf(err) != connect.CodeInvalidArgument {
+		return false
+	}
+	return clientPublicKeyRejectionPattern.MatchString(err.Error())
+}
+
 type KASClient struct {
 	accessTokenSource auth.AccessTokenSource
 	httpClient        *http.Client
 	connectOptions    []connect.ClientOption
 	sessionKey        ocrypto.KeyPair
+	allowRSAFallback  bool
+	fallbackKeyCache  *fallbackSessionKeyCache
 
 	// Set this to enable legacy, non-batch rewrap requests
 	supportSingleRewrapEndpoint bool
@@ -64,43 +112,101 @@ type additionalRewrapContext struct {
 	Obligations obligationContext `json:"obligations"`
 }
 
-func newKASClient(httpClient *http.Client, options []connect.ClientOption, accessTokenSource auth.AccessTokenSource, sessionKey ocrypto.KeyPair, fulfillableObligations []string) *KASClient {
+func newKASClient(
+	httpClient *http.Client,
+	options []connect.ClientOption,
+	accessTokenSource auth.AccessTokenSource,
+	sessionKey ocrypto.KeyPair,
+	fulfillableObligations []string,
+	allowRSAFallback bool,
+	fallbackKeyCache *fallbackSessionKeyCache,
+) *KASClient {
 	return &KASClient{
 		accessTokenSource:           accessTokenSource,
 		httpClient:                  httpClient,
 		connectOptions:              options,
 		sessionKey:                  sessionKey,
+		allowRSAFallback:            allowRSAFallback,
+		fallbackKeyCache:            fallbackKeyCache,
 		supportSingleRewrapEndpoint: true,
 		fulfillableObligations:      fulfillableObligations,
 	}
 }
 
-// there is no connection caching as of now
-func (k *KASClient) makeRewrapRequest(ctx context.Context, requests []*kas.UnsignedRewrapRequest_WithPolicyRequest, pubKey string) (*kas.RewrapResponse, error) {
+func (k *KASClient) sendRewrapRequest(ctx context.Context, requests []*kas.UnsignedRewrapRequest_WithPolicyRequest, pubKey string) (*kas.RewrapResponse, bool, error) {
 	rewrapRequest, err := k.getRewrapRequest(requests, pubKey)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	kasURL := requests[0].GetKeyAccessObjects()[0].GetKeyAccessObject().GetKasUrl()
 	parsedURL, err := parseBaseURL(kasURL)
 	if err != nil {
-		return nil, fmt.Errorf("cannot parse kas url(%s): %w", kasURL, err)
+		return nil, false, fmt.Errorf("cannot parse kas url(%s): %w", kasURL, err)
 	}
 
 	serviceClient := kasconnect.NewAccessServiceClient(k.httpClient, parsedURL, k.connectOptions...)
 
 	rewrapReq, err := k.newConnectRewrapRequest(rewrapRequest)
 	if err != nil {
-		return nil, fmt.Errorf("error creating rewrap request: %w", err)
+		return nil, false, fmt.Errorf("error creating rewrap request: %w", err)
 	}
 	response, err := serviceClient.Rewrap(ctx, rewrapReq)
 	if err != nil {
-		return upgradeRewrapErrorV1(err, requests)
+		return nil, true, err
 	}
 
 	upgradeRewrapResponseV1(response.Msg, requests)
 
-	return response.Msg, nil
+	return response.Msg, false, nil
+}
+
+// there is no connection caching as of now
+func (k *KASClient) makeRewrapRequest(ctx context.Context, requests []*kas.UnsignedRewrapRequest_WithPolicyRequest, activeKey ocrypto.KeyPair) (*kas.RewrapResponse, ocrypto.KeyPair, error) {
+	pubKey, err := activeKey.PublicKeyInPemFormat()
+	if err != nil {
+		return nil, nil, fmt.Errorf("ocrypto.PublicKeyInPermFormat failed: %w", err)
+	}
+
+	response, isRPCErr, err := k.sendRewrapRequest(ctx, requests, pubKey)
+	if err == nil {
+		return response, activeKey, nil
+	}
+
+	// Inspect the raw connect.Error BEFORE upgradeRewrapErrorV1 runs, because
+	// upgradeRewrapErrorV1 converts single-policy RPC errors into a synthetic
+	// RewrapResponse with a plain error string.
+	if isRPCErr && k.allowRSAFallback && ocrypto.IsMLKEMKeyType(activeKey.GetKeyType()) && isClientPublicKeyRejection(err) {
+		kasURL := requests[0].GetKeyAccessObjects()[0].GetKeyAccessObject().GetKasUrl()
+		getLogger().InfoContext(
+			ctx,
+			"KAS rejected default ML-KEM session key; retrying rewrap once with rsa:4096",
+			slog.String("kas_url", kasURL),
+			slog.String("initial_mechanism", string(activeKey.GetKeyType())),
+			slog.String("fallback_mechanism", string(ocrypto.RSA4096Key)),
+		)
+
+		fallbackKey, keyErr := k.fallbackKeyCache.get()
+		if keyErr != nil {
+			return nil, nil, fmt.Errorf("failed to create fallback %v session key pair: %w", ocrypto.RSA4096Key, keyErr)
+		}
+		fallbackPubKey, keyErr := fallbackKey.PublicKeyInPemFormat()
+		if keyErr != nil {
+			return nil, nil, fmt.Errorf("ocrypto.PublicKeyInPemFormat failed for fallback key: %w", keyErr)
+		}
+
+		activeKey = fallbackKey
+		response, isRPCErr, err = k.sendRewrapRequest(ctx, requests, fallbackPubKey)
+		if err == nil {
+			return response, activeKey, nil
+		}
+	}
+
+	if isRPCErr {
+		resp, upgradeErr := upgradeRewrapErrorV1(err, requests)
+		return resp, activeKey, upgradeErr
+	}
+
+	return nil, nil, err
 }
 
 func (k *KASClient) newConnectRewrapRequest(rewrapReq *kas.RewrapRequest) (*connect.Request[kas.RewrapRequest], error) {
@@ -175,34 +281,34 @@ func (k *KASClient) unwrap(ctx context.Context, requests ...*kas.UnsignedRewrapR
 	if k.sessionKey == nil {
 		return nil, errors.New("session key is nil")
 	}
-	pubKey, err := k.sessionKey.PublicKeyInPemFormat()
-	if err != nil {
-		return nil, fmt.Errorf("ocrypto.PublicKeyInPermFormat failed: %w", err)
-	}
-	response, err := k.makeRewrapRequest(ctx, requests, pubKey)
+	response, activeKey, err := k.makeRewrapRequest(ctx, requests, k.sessionKey)
 	if err != nil {
 		return nil, fmt.Errorf("error making rewrap request to kas: %w", err)
 	}
 
-	return k.handleKeyResponse(response)
+	return k.handleKeyResponseWithKey(response, activeKey)
 }
 
 // handleKeyResponse unwraps a rewrap response with the handler matching the
 // session key type.
 func (k *KASClient) handleKeyResponse(response *kas.RewrapResponse) (map[string][]kaoResult, error) {
+	return k.handleKeyResponseWithKey(response, k.sessionKey)
+}
+
+func (k *KASClient) handleKeyResponseWithKey(response *kas.RewrapResponse, sessionKey ocrypto.KeyPair) (map[string][]kaoResult, error) {
 	switch {
-	case ocrypto.IsECKeyType(k.sessionKey.GetKeyType()):
-		return k.handleECKeyResponse(response)
-	case ocrypto.IsMLKEMKeyType(k.sessionKey.GetKeyType()):
-		return k.handleKEMKeyResponse(response)
+	case ocrypto.IsECKeyType(sessionKey.GetKeyType()):
+		return k.handleECKeyResponseWithKey(response, sessionKey)
+	case ocrypto.IsMLKEMKeyType(sessionKey.GetKeyType()):
+		return k.handleKEMKeyResponseWithKey(response, sessionKey)
 	default:
-		return k.handleRSAKeyResponse(response)
+		return k.handleRSAKeyResponseWithKey(response, sessionKey)
 	}
 }
 
-func (k *KASClient) handleECKeyResponse(response *kas.RewrapResponse) (map[string][]kaoResult, error) {
+func (k *KASClient) handleECKeyResponseWithKey(response *kas.RewrapResponse, sessionKeyPair ocrypto.KeyPair) (map[string][]kaoResult, error) {
 	kasEphemeralPublicKey := response.GetSessionPublicKey()
-	clientPrivateKey, err := k.sessionKey.PrivateKeyInPemFormat()
+	clientPrivateKey, err := sessionKeyPair.PrivateKeyInPemFormat()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get private key: %w", err)
 	}
@@ -256,8 +362,8 @@ func (k *KASClient) retrieveObligationsFromMetadata(metadata map[string]*structp
 	return requiredObligations
 }
 
-func (k *KASClient) handleRSAKeyResponse(response *kas.RewrapResponse) (map[string][]kaoResult, error) {
-	clientPrivateKey, err := k.sessionKey.PrivateKeyInPemFormat()
+func (k *KASClient) handleRSAKeyResponseWithKey(response *kas.RewrapResponse, sessionKey ocrypto.KeyPair) (map[string][]kaoResult, error) {
+	clientPrivateKey, err := sessionKey.PrivateKeyInPemFormat()
 	if err != nil {
 		return nil, fmt.Errorf("ocrypto.PrivateKeyInPemFormat failed: %w", err)
 	}
@@ -275,7 +381,11 @@ func (k *KASClient) handleRSAKeyResponse(response *kas.RewrapResponse) (map[stri
 }
 
 func (k *KASClient) handleKEMKeyResponse(response *kas.RewrapResponse) (map[string][]kaoResult, error) {
-	clientPrivateKey, err := k.sessionKey.PrivateKeyInPemFormat()
+	return k.handleKEMKeyResponseWithKey(response, k.sessionKey)
+}
+
+func (k *KASClient) handleKEMKeyResponseWithKey(response *kas.RewrapResponse, sessionKey ocrypto.KeyPair) (map[string][]kaoResult, error) {
+	clientPrivateKey, err := sessionKey.PrivateKeyInPemFormat()
 	if err != nil {
 		return nil, fmt.Errorf("ocrypto.PrivateKeyInPemFormat failed: %w", err)
 	}

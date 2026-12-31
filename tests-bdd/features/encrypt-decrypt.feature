@@ -31,6 +31,12 @@ Feature: Encrypt and decrypt with ABAC
     And using token "alice_tok", decrypt "tdf1" stored as "plain1"
     Then the decryption stored as "plain1" should succeed with plaintext "hello engineering"
 
+  @mlkem-session
+  Scenario: ML-KEM session rewrap with the local development configuration
+    When I encrypt plaintext "hello ML-KEM" with attributes "https://demo.com/attr/department/value/engineering" stored as "tdf_mlkem"
+    And using token "alice_tok", decrypt "tdf_mlkem" with an ML-KEM session key stored as "plain_mlkem"
+    Then the decryption stored as "plain_mlkem" should succeed with plaintext "hello ML-KEM"
+
   Scenario: ANY_OF deny — finance user cannot decrypt engineering-bound TDF
     When I encrypt plaintext "hello engineering" with attributes "https://demo.com/attr/department/value/engineering" stored as "tdf2"
     And using token "bob_tok", decrypt "tdf2" stored as "plain2"

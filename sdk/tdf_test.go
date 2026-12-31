@@ -531,7 +531,7 @@ func (s *TDFSuite) Test_SimpleTDF() {
 				WithWrappingKeyAlg(ocrypto.EC256Key),
 			},
 			tdfReadOptions: []TDFReaderOption{
-				WithSessionKeyType(ocrypto.EC256Key),
+				WithSessionEncryptionMechanism(ocrypto.EC256Key),
 				WithKasAllowlist([]string{s.kasTestURLLookup["https://d.kas/"]}),
 			},
 		},
@@ -548,7 +548,7 @@ func (s *TDFSuite) Test_SimpleTDF() {
 				WithTargetMode("0.0.0"),
 			},
 			tdfReadOptions: []TDFReaderOption{
-				WithSessionKeyType(ocrypto.EC256Key),
+				WithSessionEncryptionMechanism(ocrypto.EC256Key),
 				WithKasAllowlist([]string{s.kasTestURLLookup["https://d.kas/"]}),
 			},
 			useHex: true,

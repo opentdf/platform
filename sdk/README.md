@@ -18,6 +18,32 @@ replace (
 )
 ```
 
+## Initialization
+
+`sdk.New` reads platform configuration and OIDC discovery metadata. With
+`sdk.WithConnectionValidation()`, it also checks platform health. Each of these
+reads retries once after a transient transport timeout, temporary DNS failure,
+connection reset, or truncated response. The retry waits 250 to 500 milliseconds
+and respects cancellation. Service errors, unhealthy responses, invalid metadata,
+and certificate errors return immediately.
+
+`sdk.WithInitializationContext(ctx)` sets a shared constructor deadline or
+cancellation context. `sdk.WithInitializationAttemptTimeout(15*time.Second)`
+limits each metadata attempt within that context. By default, initialization uses
+`context.Background()` and the existing HTTP client timeout of 120 seconds per
+request. A zero attempt timeout preserves the HTTP client timeout; negative
+values and a nil initialization context are rejected.
+
+`sdk.WithInitializationRetry(false)` disables the additional attempt. These
+options apply only while `sdk.New` runs. Token requests, later resource
+operations, and `SDK.IsHealthy` retain their existing behavior and contexts.
+
+The configured logger records failed attempts and successful recovery with the
+`sdk_initialization` event, stage, attempt, outcome, error class, elapsed time,
+and available DNS, connection, TLS, and first response byte timings. First-attempt
+successes use debug level. These records exclude URLs, headers, credentials,
+payloads, and raw error messages.
+
 ## Quick Start of the Go SDK
 
 This example demonstrates how to create and read TDF (Trusted Data Format) files using the OpenTDF SDK.

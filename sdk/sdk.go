@@ -118,6 +118,8 @@ func New(platformEndpoint string, opts ...Option) (*SDK, error) {
 	// Set default options
 	cfg := &config{
 		tokenExpirationBuffer: defaultTokenExpirationBuffer,
+		initializationContext: context.Background(),
+		initialization:        httputil.InitializationOptions{Retry: true},
 		httpClient: httputil.SafeHTTPClientWithTLSConfig(&tls.Config{
 			MinVersion: tls.VersionTLS12,
 		}),
@@ -130,11 +132,21 @@ func New(platformEndpoint string, opts ...Option) (*SDK, error) {
 	if cfg.tokenExpirationBuffer < 0 {
 		return nil, ErrTokenExpirationBufferInvalid
 	}
+	if cfg.initializationContext == nil {
+		return nil, errors.New("initialization context must not be nil")
+	}
+	if cfg.initialization.AttemptTimeout < 0 {
+		return nil, errors.New("initialization attempt timeout must not be negative")
+	}
+	initCtx := cfg.initializationContext
+	// The constructor context must never become a resource or token context.
+	cfg.initializationContext = nil
 
 	// Set default logger if none provided
 	if cfg.logger == nil {
 		cfg.logger = slog.Default()
 	}
+	cfg.initialization.Logger = cfg.logger
 
 	// Set package-level logger for internal functions
 	setPackageLogger(cfg.logger)
@@ -160,12 +172,12 @@ func New(platformEndpoint string, opts ...Option) (*SDK, error) {
 		}
 		if cfg.shouldValidatePlatformConnectivity {
 			if cfg.coreConn != nil {
-				err = validateHealthyPlatformConnection(cfg.coreConn.Endpoint, cfg.coreConn.Client, cfg.coreConn.Options)
+				err = validateHealthyPlatformConnection(initCtx, cfg.initialization, cfg.coreConn.Endpoint, cfg.coreConn.Client, cfg.coreConn.Options)
 				if err != nil {
 					return nil, err
 				}
 			} else {
-				err = validateHealthyPlatformConnection(platformEndpoint, cfg.httpClient, cfg.extraClientOptions)
+				err = validateHealthyPlatformConnection(initCtx, cfg.initialization, platformEndpoint, cfg.httpClient, cfg.extraClientOptions)
 				if err != nil {
 					return nil, err
 				}
@@ -179,19 +191,19 @@ func New(platformEndpoint string, opts ...Option) (*SDK, error) {
 		var err error
 
 		if cfg.coreConn != nil {
-			pcfg, err = getPlatformConfiguration(cfg.coreConn) // Pick a connection until cfg.wellknownConn is removed
+			pcfg, err = getPlatformConfiguration(initCtx, cfg.initialization, cfg.coreConn) // Pick a connection until cfg.wellknownConn is removed
 			if err != nil {
 				return nil, errors.Join(ErrPlatformConfigFailed, err)
 			}
 		} else {
-			pcfg, err = getPlatformConfiguration(&ConnectRPCConnection{Endpoint: platformEndpoint, Client: cfg.httpClient, Options: cfg.extraClientOptions})
+			pcfg, err = getPlatformConfiguration(initCtx, cfg.initialization, &ConnectRPCConnection{Endpoint: platformEndpoint, Client: cfg.httpClient, Options: cfg.extraClientOptions})
 			if err != nil {
 				return nil, errors.Join(ErrPlatformConfigFailed, err)
 			}
 		}
 		cfg.PlatformConfiguration = pcfg
 		if cfg.tokenEndpoint == "" {
-			cfg.tokenEndpoint, err = getTokenEndpoint(*cfg)
+			cfg.tokenEndpoint, err = getTokenEndpoint(initCtx, *cfg)
 			if err != nil {
 				return nil, err
 			}
@@ -557,33 +569,49 @@ func checkPlatformHealth(
 // WithConnectionValidation is set. Callers pass cfg.extraClientOptions (pre-auth) because the
 // auth and audit interceptors are assembled after this gate fires; the runtime SDK.IsHealthy
 // method uses the post-interceptor s.conn.Options instead.
-func validateHealthyPlatformConnection(platformEndpoint string, httpClient *http.Client, options []connect.ClientOption) error {
-	healthy, err := checkPlatformHealth(context.Background(), platformEndpoint, httpClient, options)
-	if err != nil {
-		return errors.Join(ErrPlatformUnreachable, err)
-	}
-	if !healthy {
-		return ErrPlatformUnreachable
-	}
-	return nil
+func validateHealthyPlatformConnection(ctx context.Context, initialization httputil.InitializationOptions, platformEndpoint string, httpClient *http.Client, options []connect.ClientOption) error {
+	return initialization.Read(ctx, httputil.InitializationHealth, func(ctx context.Context) error {
+		healthy, err := checkPlatformHealth(ctx, platformEndpoint, httpClient, options)
+		if err != nil {
+			return errors.Join(ErrPlatformUnreachable, err)
+		}
+		if !healthy {
+			return ErrPlatformUnreachable
+		}
+		return nil
+	})
 }
 
-func getPlatformConfiguration(conn *ConnectRPCConnection) (PlatformConfiguration, error) {
+func getPlatformConfiguration(ctx context.Context, initialization httputil.InitializationOptions, conn *ConnectRPCConnection) (PlatformConfiguration, error) {
 	req := wellknownconfiguration.GetWellKnownConfigurationRequest{}
 	wellKnownConfig := wellknownconfigurationconnect.NewWellKnownServiceClient(conn.Client, conn.Endpoint, conn.Options...)
 
-	response, err := wellKnownConfig.GetWellKnownConfiguration(context.Background(), connect.NewRequest(&req))
+	var configuration PlatformConfiguration
+	err := initialization.Read(ctx, httputil.InitializationPlatformConfiguration, func(ctx context.Context) error {
+		response, err := wellKnownConfig.GetWellKnownConfiguration(ctx, connect.NewRequest(&req))
+		if err == nil {
+			configuration = response.Msg.GetConfiguration().AsMap()
+		}
+		return err
+	})
 	if err != nil {
 		return nil, errors.Join(errors.New("unable to retrieve config information, and none was provided"), err)
 	}
-	// Get token endpoint
-	configuration := response.Msg.GetConfiguration()
-
-	return configuration.AsMap(), nil
+	return configuration, nil
 }
 
 // TODO: This should be moved to a separate package. We do discovery in ../service/internal/auth/discovery.go
-func getTokenEndpoint(c config) (string, error) {
+func getTokenEndpoint(ctx context.Context, c config) (string, error) {
+	var endpoint string
+	err := c.initialization.Read(ctx, httputil.InitializationOIDCDiscovery, func(ctx context.Context) error {
+		var err error
+		endpoint, err = discoverTokenEndpoint(ctx, c)
+		return err
+	})
+	return endpoint, err
+}
+
+func discoverTokenEndpoint(ctx context.Context, c config) (string, error) {
 	issuerURL, ok := c.PlatformConfiguration["platform_issuer"].(string)
 
 	if !ok {
@@ -595,7 +623,7 @@ func getTokenEndpoint(c config) (string, error) {
 		return "", fmt.Errorf("invalid issuer URL %q: %w", issuerURL, err)
 	}
 
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, oidcConfigURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, oidcConfigURL, nil)
 	if err != nil {
 		return "", err
 	}
@@ -609,6 +637,9 @@ func getTokenEndpoint(c config) (string, error) {
 		return "", err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("OIDC discovery returned HTTP status %d", resp.StatusCode)
+	}
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {

@@ -42,6 +42,16 @@ services:
       from:
         email: true
         username: true
+    # Opt-in entity chain transformers (ERS v2). Off unless listed.
+    # The built-in "delegation" transformer expands RFC 8693 "act" claims into
+    # actor entities appended to the token's entity chain. See docs/Configuring.md.
+    # chain_transformers:
+    #   - name: delegation
+    #     config:
+    #       max_depth: 1             # maximum act nesting depth
+    #       actor_category: SUBJECT  # SUBJECT (actors must be entitled) or ENVIRONMENT (recorded only)
+    #       actor_claims_from: act   # claim that carries the actor object
+    #       require_may_act: false   # require may_act authorization for each actor
   # policy is enabled by default in mode 'all'
   # policy:
   #   enabled: true

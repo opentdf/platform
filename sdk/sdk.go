@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/tls"
 	_ "embed"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -24,6 +23,7 @@ import (
 	"github.com/opentdf/platform/protocol/go/wellknownconfiguration/wellknownconfigurationconnect"
 	"github.com/opentdf/platform/sdk/audit"
 	"github.com/opentdf/platform/sdk/auth"
+	"github.com/opentdf/platform/sdk/auth/oauth"
 	"github.com/opentdf/platform/sdk/httputil"
 	"github.com/opentdf/platform/sdk/internal/zipstream"
 	"github.com/opentdf/platform/sdk/sdkconnect"
@@ -191,14 +191,25 @@ func New(platformEndpoint string, opts ...Option) (*SDK, error) {
 		}
 		cfg.PlatformConfiguration = pcfg
 		if cfg.tokenEndpoint == "" {
-			cfg.tokenEndpoint, err = getTokenEndpoint(*cfg)
+			oidcCfg, err := discoverOIDCConfig(*cfg)
 			if err != nil {
 				return nil, err
+			}
+			cfg.tokenEndpoint = oidcCfg.TokenEndpoint
+			if cfg.clientAuthMethod == "" {
+				method := selectClientAuthMethod(oidcCfg.TokenEndpointAuthMethodsSupported)
+				if method == "" {
+					method = oauth.ClientAuthMethodBasic
+				}
+				cfg.clientAuthMethod = method
 			}
 		}
 	}
 	if cfg.PlatformConfiguration != nil {
 		cfg.PlatformConfiguration["platform_endpoint"] = platformEndpoint
+		if cfg.clientAuthMethod == "" {
+			cfg.clientAuthMethod = selectClientAuthMethod(cfg.PlatformConfiguration.tokenEndpointAuthMethodsSupported())
+		}
 	}
 
 	var uci []connect.Interceptor
@@ -323,73 +334,6 @@ func NewDPoPValidationHTTPClient(base *http.Client, opts ...Option) (*http.Clien
 		}
 	}
 	return auth.NewDPoPHTTPClient(base, key, nil, "")
-}
-
-// buildIDPTokenSource builds the access token source and resolves the DPoP key
-// once, returning it so the caller can give the DPoP transport the same key the
-// token source binds to. The returned key is nil when DPoP is not in effect
-// (no credentials, or no key configured for a custom token source).
-func buildIDPTokenSource(c *config) (auth.AccessTokenSource, jwk.Key, error) {
-	if c.customAccessTokenSource != nil {
-		// A custom token source manages its own credentials, but a configured DPoP
-		// key still drives the resource-request transport.
-		dpopKey, err := resolveDPoPKey(c)
-		if err != nil {
-			return nil, nil, fmt.Errorf("failed to resolve DPoP key: %w", err)
-		}
-		return c.customAccessTokenSource, dpopKey, nil
-	}
-
-	// Surface a conflicting exchange configuration before the uncredentialed
-	// fast-path below, so the misconfiguration is reported instead of silently
-	// producing a nil (uncredentialed) token source.
-	if c.certExchange != nil && c.tokenExchange != nil {
-		return nil, nil, errors.New("cannot do both token exchange and certificate exchange")
-	}
-
-	// There are uses for uncredentialed clients (i.e. consuming the well-known configuration).
-	if c.clientCredentials == nil && c.oauthAccessTokenSource == nil {
-		// DPoP only takes effect once requests are credentialed. If the caller
-		// explicitly configured a DPoP key but supplied no credentials, fail loudly
-		// rather than silently returning an unbound client and downgrading the
-		// caller's expected security posture.
-		if c.dpopJWK != nil || len(c.dpopKeyPEM) > 0 || c.dpopAlgorithm != "" || c.dpopKey != nil {
-			return nil, nil, errors.New("DPoP configured (WithDPoP*) but no client credentials or OAuth token source supplied")
-		}
-		return nil, nil, nil
-	}
-
-	dpopKey, err := resolveDPoPKey(c)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to resolve DPoP key: %w", err)
-	}
-
-	// No DPoP key configured: auto-generate a default ephemeral ES256/P-256 key.
-	if dpopKey == nil {
-		dpopKey, err = generateDPoPKeyForAlg(ES256)
-		if err != nil {
-			return nil, nil, fmt.Errorf("failed to generate default DPoP key: %w", err)
-		}
-	}
-
-	ts, err := buildIDPTokenSourceFromJWK(c, dpopKey)
-	if err != nil {
-		return nil, nil, err
-	}
-	return ts, dpopKey, nil
-}
-
-func buildIDPTokenSourceFromJWK(c *config, key jwk.Key) (auth.AccessTokenSource, error) {
-	switch {
-	case c.oauthAccessTokenSource != nil:
-		return newOAuthAccessTokenSourceFromJWK(c.oauthAccessTokenSource, c.scopes, key), nil
-	case c.certExchange != nil:
-		return newCertExchangeTokenSourceFromJWK(c.logger, *c.certExchange, *c.clientCredentials, c.tokenEndpoint, key, c.tokenExpirationBuffer)
-	case c.tokenExchange != nil:
-		return newIDPTokenExchangeTokenSourceFromJWK(c.logger, *c.tokenExchange, *c.clientCredentials, c.tokenEndpoint, c.scopes, key, c.tokenExpirationBuffer)
-	default:
-		return newIDPAccessTokenSourceFromJWK(*c.clientCredentials, c.tokenEndpoint, c.scopes, key, c.tokenExpirationBuffer)
-	}
 }
 
 func (s SDK) Close() error {
@@ -580,52 +524,6 @@ func getPlatformConfiguration(conn *ConnectRPCConnection) (PlatformConfiguration
 	configuration := response.Msg.GetConfiguration()
 
 	return configuration.AsMap(), nil
-}
-
-// TODO: This should be moved to a separate package. We do discovery in ../service/internal/auth/discovery.go
-func getTokenEndpoint(c config) (string, error) {
-	issuerURL, ok := c.PlatformConfiguration["platform_issuer"].(string)
-
-	if !ok {
-		return "", errors.New("platform_issuer is not set, or is not a string")
-	}
-
-	oidcConfigURL, err := url.JoinPath(issuerURL, ".well-known/openid-configuration")
-	if err != nil {
-		return "", fmt.Errorf("invalid issuer URL %q: %w", issuerURL, err)
-	}
-
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, oidcConfigURL, nil)
-	if err != nil {
-		return "", err
-	}
-
-	client := c.httpClient
-	if client == nil {
-		client = httputil.SafeHTTPClient()
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", err
-	}
-
-	var config map[string]interface{}
-
-	if err = json.Unmarshal(body, &config); err != nil {
-		return "", err
-	}
-	tokenEndpoint, ok := config["token_endpoint"].(string)
-	if !ok {
-		return "", errors.New("token_endpoint not found in well-known configuration")
-	}
-
-	return tokenEndpoint, nil
 }
 
 // StoreKASKeys caches the given values as the public keys associated with the

@@ -3,6 +3,7 @@ package oauth
 import (
 	"crypto/rand"
 	"crypto/rsa"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -174,6 +175,83 @@ func TestGetTokenExchangeRequest_SubjectTokenType(t *testing.T) {
 		}
 		if got := form.Get("subject_token_type"); got == "" {
 			t.Error("subject_token_type must not be empty")
+		}
+	})
+}
+
+func TestGetAccessTokenRequest_ClientAuthMethod(t *testing.T) {
+	raw, err := jwk.FromRaw(mustGenerateRSAKey(t))
+	if err != nil {
+		t.Fatalf("jwk.FromRaw: %v", err)
+	}
+	if err := raw.Set(jwk.AlgorithmKey, jwa.RS256); err != nil {
+		t.Fatalf("set algorithm: %v", err)
+	}
+
+	t.Run("defaults to client_secret_basic", func(t *testing.T) {
+		req, err := getAccessTokenRequest(
+			"https://idp.example.com/token",
+			"",
+			[]string{"openid"},
+			ClientCredentials{ClientID: "my-client", ClientAuth: "my-secret"},
+			&raw,
+		)
+		if err != nil {
+			t.Fatalf("getAccessTokenRequest: %v", err)
+		}
+		user, pass, ok := req.BasicAuth()
+		if !ok || user != "my-client" || pass != "my-secret" {
+			t.Fatalf("BasicAuth = (%q, %q, %v), want (my-client, my-secret, true)", user, pass, ok)
+		}
+		body, _ := io.ReadAll(req.Body)
+		form, _ := url.ParseQuery(string(body))
+		if form.Has("client_id") || form.Has("client_secret") {
+			t.Fatalf("expected no form credentials with basic auth, got %v", form)
+		}
+	})
+
+	t.Run("client_secret_post sends credentials in form body", func(t *testing.T) {
+		req, err := getAccessTokenRequest(
+			"https://idp.example.com/token",
+			"",
+			[]string{"openid"},
+			ClientCredentials{
+				ClientID:   "my-client",
+				ClientAuth: "my-secret",
+				AuthMethod: ClientAuthMethodPost,
+			},
+			&raw,
+		)
+		if err != nil {
+			t.Fatalf("getAccessTokenRequest: %v", err)
+		}
+		if _, _, ok := req.BasicAuth(); ok {
+			t.Fatal("expected no Authorization Basic header with client_secret_post")
+		}
+		body, _ := io.ReadAll(req.Body)
+		form, _ := url.ParseQuery(string(body))
+		if got := form.Get("client_id"); got != "my-client" {
+			t.Errorf("client_id = %q, want my-client", got)
+		}
+		if got := form.Get("client_secret"); got != "my-secret" {
+			t.Errorf("client_secret = %q, want my-secret", got)
+		}
+	})
+
+	t.Run("unsupported auth method returns error", func(t *testing.T) {
+		_, err := getAccessTokenRequest(
+			"https://idp.example.com/token",
+			"",
+			nil,
+			ClientCredentials{
+				ClientID:   "my-client",
+				ClientAuth: "my-secret",
+				AuthMethod: ClientAuthMethod("invalid"),
+			},
+			&raw,
+		)
+		if !errors.Is(err, ErrUnsupportedClientAuthMethod) {
+			t.Fatalf("got error %v, want %v", err, ErrUnsupportedClientAuthMethod)
 		}
 	})
 }

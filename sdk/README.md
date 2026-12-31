@@ -246,3 +246,39 @@ To test, run
 ```sh
 go test ./... -short -race -cover
 ```
+
+## Assertion policies
+
+The SDK verifies assertions by default using configured assertion keys, falling
+back to HS256 with the payload key when no key is selected. Payload key verification
+does not establish a signer's identity. These defaults and the existing
+`WithDisableAssertionVerification` and `WithAssertionVerificationKeys` options
+remain supported.
+
+Use `WithAssertionPolicy` for application-specific checks. The policy receives
+untrusted copies of the complete assertion set and returns a rule for each entry,
+in order. It can reject missing assertions, duplicate IDs, or untrusted signers.
+Each rule explicitly chooses trusted-key verification, payload-key verification,
+or skipping verification. A rule's optional `Validate` callback checks assertion
+contents after the selected verification completes. Any error prevents plaintext
+and decrypted metadata from being returned.
+
+See the [compiled policy example](example_assertion_policy_test.go) for a required
+classification assertion, an application keyring, content validation, and explicit
+handling of optional assertions. A policy can also validate a certificate chain
+against application trust roots and check the signer identity before returning
+its public key. The SDK does not automatically trust embedded keys or certificates,
+fetch certificates, or infer identity from a successful signature check.
+
+Call `Reader.Init(ctx)` to run the policy with your context before using assertions
+from `Manifest()`. Reading also initializes the reader, using a background context.
+`AssertionResults()` reports pending, unchecked, verified, or rejected assertions
+and whether content validation passed. Results are diagnostic; require successful
+initialization before using them. Failed initialization can invoke callbacks again
+on retry. Callbacks should avoid irreversible side effects and must not recursively
+initialize or read the same reader.
+
+A policy cannot be mixed with either legacy assertion option, including explicit
+`false` or empty keys. Existing callers can migrate one integration at a time;
+applications that deliberately skip all assertions must select that mode explicitly
+for every assertion. Skipping assertions does not skip payload integrity checks.

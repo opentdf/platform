@@ -31,6 +31,7 @@ type RewrapAuditEventParams struct {
 	SuspectedTamper bool
 	PolicyVerified  bool
 	KAOID           string
+	KAOType         string
 	TDFFormat       string
 	Algorithm       string
 	PolicyBinding   string
@@ -71,6 +72,9 @@ func createRewrapAuditEvent(ctx context.Context, result ActionResult, params Rew
 	}
 	if params.KAOID != "" {
 		eventMetadata["kao_id"] = params.KAOID
+	}
+	if params.KAOType != "" {
+		eventMetadata["kaoType"] = params.KAOType
 	}
 
 	objectID := params.PolicyID

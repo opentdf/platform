@@ -167,18 +167,29 @@ func (d *DelegatingKeyService) Name() string {
 }
 
 func (d *DelegatingKeyService) Decrypt(ctx context.Context, keyID KeyIdentifier, ciphertext []byte, ephemeralPublicKey []byte) (ocrypto.ProtectedKey, error) {
+	dek, _, err := d.DecryptWithKeyDetails(ctx, keyID, ciphertext, ephemeralPublicKey)
+	return dek, err
+}
+
+// DecryptWithKeyDetails resolves keyID, decrypts ciphertext with the resolved
+// key's manager, and returns both the decrypted key and the resolved KeyDetails.
+// If key lookup succeeded but manager lookup or decryption fails, KeyDetails is
+// still returned alongside the error so callers can attribute telemetry to the
+// resolved key.
+func (d *DelegatingKeyService) DecryptWithKeyDetails(ctx context.Context, keyID KeyIdentifier, ciphertext []byte, ephemeralPublicKey []byte) (ocrypto.ProtectedKey, KeyDetails, error) {
 	keyDetails, err := d.index.FindKeyByID(ctx, keyID)
 	if err != nil {
-		return nil, fmt.Errorf("%w: unable to find key by ID '%s' within index %s: %w", ErrKeyLookup, keyID, d.index, err)
+		return nil, nil, fmt.Errorf("%w: unable to find key by ID '%s' within index %s: %w", ErrKeyLookup, keyID, d.index, err)
 	}
 
 	pcfg := keyDetails.ProviderConfig()
 	manager, err := d.getKeyManager(ctx, pcfg)
 	if err != nil {
-		return nil, fmt.Errorf("%w: unable to get key manager [%s#%s]: %w", ErrKeyManagerUnavailable, pcfg.GetManager(), pcfg.GetName(), err)
+		return nil, keyDetails, fmt.Errorf("%w: unable to get key manager [%s#%s]: %w", ErrKeyManagerUnavailable, pcfg.GetManager(), pcfg.GetName(), err)
 	}
 
-	return manager.Decrypt(ctx, keyDetails, ciphertext, ephemeralPublicKey)
+	dek, err := manager.Decrypt(ctx, keyDetails, ciphertext, ephemeralPublicKey)
+	return dek, keyDetails, err
 }
 
 func (d *DelegatingKeyService) DeriveKey(ctx context.Context, keyID KeyIdentifier, ephemeralPublicKeyBytes []byte, curve elliptic.Curve) (ProtectedKey, error) {

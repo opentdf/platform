@@ -33,6 +33,7 @@ func TestCreateRewrapAuditEventHappyPath(t *testing.T) {
 		Policy:         kasPolicy,
 		IsSuccess:      true,
 		PolicyVerified: true,
+		KAOType:        "wrapped",
 		TDFFormat:      TestTDFFormat,
 		Algorithm:      TestAlgorithm,
 		PolicyBinding:  TestPolicyBinding,
@@ -86,6 +87,7 @@ func TestCreateRewrapAuditEventHappyPath(t *testing.T) {
 		"tdfFormat":        TestTDFFormat,
 		"algorithm":        TestAlgorithm,
 		"sessionKeyType":   sessionKeyType,
+		"kaoType":          "wrapped",
 		"policy_verified":  true,
 		"suspected_tamper": false,
 	}
@@ -137,6 +139,7 @@ func TestCreateRewrapAuditEventOmitsUnverifiedPolicyAttributes(t *testing.T) {
 	require.Equal(t, false, event.EventMetaData["policy_verified"])
 	require.Equal(t, policyID.String(), event.EventMetaData["claimed_policy_uuid"])
 	require.Equal(t, "kao-1", event.EventMetaData["kao_id"])
+	require.NotContains(t, event.EventMetaData, "kaoType")
 }
 
 func TestCreateRewrapAuditEventSupportsLegacyIsSuccess(t *testing.T) {

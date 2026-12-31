@@ -547,8 +547,8 @@ jobs:
       - run: make proto-generate
       - name: generate connect wrappers
         run: make connect-wrapper-generate
-      # Ensure all generated files are staged before checking for diffs
-      - run: git add docs/openapi/* docs/grpc/* || true
+      # Include added and deleted generated documentation in the drift check.
+      - run: git add -A -- docs/openapi docs/grpc
       - name: Restore go.mod after installing protoc-gen-doc
         run: git restore {service,protocol/go}/go.{mod,sum}
       - name: validate go mod tidy
@@ -556,10 +556,9 @@ jobs:
           cd protocol/go
           go mod tidy
           git restore go.sum
-      - run: git diff
-      - run: git diff-files --ignore-submodules
+      - run: git diff --ignore-submodules HEAD
       - name: Check that make proto-generate and connect-wrapper-generate have run before PR submission; see above for error details
-        run: git diff-files --quiet --ignore-submodules
+        run: git diff --quiet --ignore-submodules HEAD
 
   ci:
     permissions:

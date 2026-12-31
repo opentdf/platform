@@ -373,12 +373,26 @@ type TDFReaderConfig struct {
 
 	schemaValidationIntensity SchemaValidationIntensity
 	kasSessionKey             ocrypto.KeyPair
-	kasAllowlist              AllowList // KAS URLs that are allowed to be used for reading TDFs
-	ignoreAllowList           bool      // If true, the kasAllowlist will be ignored, and all KAS URLs will be allowed
+	kasAllowlist              AllowList   // KAS URLs that are allowed to be used for reading TDFs
+	ignoreAllowList           bool        // If true, the kasAllowlist will be ignored, and all KAS URLs will be allowed
+	kasResolver               KASResolver // Optional resolver mapping logical KAS identities to candidate endpoints
+	preserveKASPath           bool        // Copied from the SDK's WithKASPathPrefixPreservation setting
 	fulfillableObligationFQNs []string
 	maxManifestSize           int64 // 0 means no limit; see WithMaxManifestSize
 }
 
+// AllowList is the set of KAS endpoints a reader may contact. Keys are
+// normalized "scheme://host:port" addresses, optionally followed by a KAS path
+// prefix (see Add).
+//
+// By default only the host is compared: a KAS URL is allowed when its
+// "scheme://host:port" key is present, whatever the URL's path. This is safe
+// because, by default, the SDK dials only scheme://host:port.
+//
+// When the SDK honours KAS path prefixes (WithKASPathPrefixPreservation, or a
+// reader configured with WithKASResolver), matching is path-aware: a host key
+// whose value is true allows every path on that host; otherwise the URL's
+// normalized path prefix must match a path-scoped key exactly.
 type AllowList map[string]bool
 
 func getKasAddress(kasURL string) (string, error) {
@@ -420,6 +434,8 @@ func newAllowList(kasList []string) (AllowList, error) {
 	return allowList, nil
 }
 
+// IsAllowed reports whether kasURL's scheme, host and port are on the
+// allowlist. It ignores the path; see AllowList.
 func (a AllowList) IsAllowed(kasURL string) bool {
 	if a == nil {
 		return false // No allowlist, so no URLs are allowed
@@ -432,6 +448,13 @@ func (a AllowList) IsAllowed(kasURL string) bool {
 	return ok
 }
 
+// Add adds kasURL to the allowlist. A URL without a path (or whose path is
+// only "/kas") allows its whole host and is stored as host key = true. A URL
+// with a path prefix, such as "https://gw.example/gateway/kas", is stored as
+// the path-scoped key "https://gw.example:443/gateway" = true; its host key is
+// recorded as false (unless the host is already allowed host-wide) so that
+// host-only matching keeps working while path-aware matching only allows that
+// exact prefix.
 func (a AllowList) Add(kasURL string) error {
 	if a == nil {
 		a = make(AllowList)
@@ -443,8 +466,57 @@ func (a AllowList) Add(kasURL string) error {
 	} else if kasAddress == "" {
 		return fmt.Errorf("kas url(%s) not parsed", kasURL)
 	}
-	a[kasAddress] = true
+
+	prefix, prefixErr := kasURLPathPrefix(kasURL)
+	if prefixErr == nil && prefix == "" {
+		a[kasAddress] = true
+		return nil
+	}
+	if _, ok := a[kasAddress]; !ok {
+		a[kasAddress] = false
+	}
+	// A path that is not a valid KAS prefix keeps host-only matching working
+	// but allows nothing under path-aware matching.
+	if prefixErr == nil {
+		a[kasAddress+prefix] = true
+	}
 	return nil
+}
+
+// allows reports whether kasURL is allowed, using path-aware matching when
+// pathAware is set and host-only matching (IsAllowed) otherwise.
+func (a AllowList) allows(kasURL string, pathAware bool) bool {
+	if !pathAware {
+		return a.IsAllowed(kasURL)
+	}
+	if a == nil {
+		return false
+	}
+	kasAddress, err := getKasAddress(kasURL)
+	if err != nil {
+		return false
+	}
+	prefix, err := kasURLPathPrefix(kasURL)
+	if err != nil {
+		return false
+	}
+	if a[kasAddress] {
+		return true
+	}
+	return prefix != "" && a[kasAddress+prefix]
+}
+
+// kasURLPathPrefix returns the normalized KAS path prefix of kasURL, applying
+// the same scheme default as getKasAddress.
+func kasURLPathPrefix(kasURL string) (string, error) {
+	if !strings.Contains(kasURL, schemeSeperator) {
+		kasURL = schemeHTTPS + schemeSeperator + kasURL
+	}
+	u, err := url.Parse(kasURL)
+	if err != nil {
+		return "", err
+	}
+	return kasPathPrefix(u)
 }
 
 func newTDFReaderConfig(opt ...TDFReaderOption) (*TDFReaderConfig, error) {
@@ -546,6 +618,20 @@ func WithIgnoreAllowlist(ignore bool) TDFReaderOption {
 func WithTDFFulfillableObligationFQNs(fqns []string) TDFReaderOption {
 	return func(c *TDFReaderConfig) error {
 		c.fulfillableObligationFQNs = fqns
+		return nil
+	}
+}
+
+// WithKASResolver configures a pluggable resolver that maps each logical KAS
+// identity from a TDF manifest to an ordered list of candidate network
+// locations. The KAS allowlist is evaluated, path-aware, against the logical
+// KAS URI before the resolver is invoked. Resolved locations are dialed with
+// their path prefix and are not allowlist-checked: the resolver is trusted
+// code that decides where the caller's credentials are sent (see
+// KASResolver). Passing nil preserves default direct-dial behavior.
+func WithKASResolver(r KASResolver) TDFReaderOption {
+	return func(c *TDFReaderConfig) error {
+		c.kasResolver = r
 		return nil
 	}
 }
